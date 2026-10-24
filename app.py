@@ -772,10 +772,10 @@ def generate_chat_title(first_message):
             max_tokens=20
         )
 
-        title = response.choices[0].message.content
-        logging.info("Raw Groq title response: %r", title)
-        title = title.strip().strip('"\'` ')
-
+        message = response.choices[0].message
+        logging.error("Groq message object: %r", message)
+        logging.error("Groq message content: %r", message.content)
+        title = (message.content or "").strip().strip('"\'` ')
         if not title:
             logging.error("Groq returned an empty chat title.")
             return "New Chat"
