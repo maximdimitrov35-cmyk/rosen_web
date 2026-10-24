@@ -1360,7 +1360,7 @@ if st.session_state.page == "update_log":
 
 ## **Version 3.0M — Official Phone Release**
 > **Note:** Instead of w for Website Version, Mobile Version will have a capital M.
-**Expected Release:** December 1, 2026
+> **Expected Release:** December 1, 2026
 
 - Officially release Rosen for phones.
 - Deliver a polished mobile experience.
