@@ -809,7 +809,7 @@ def _generate_and_save_chat_title(chat_id, user_id, first_message):
 
     except Exception:
         logging.exception("Could not save generated chat title")
-        raise
+    
 
 
 def create_chat(first_message):
