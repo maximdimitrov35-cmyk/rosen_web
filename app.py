@@ -789,10 +789,15 @@ def generate_chat_title(first_message):
     return "New Chat"
 
 
-def _generate_and_save_chat_title(chat_id, user_id, first_message):
-    title = generate_chat_title(first_message)
 
+def _generate_and_save_chat_title(chat_id, user_id, first_message):
     try:
+        title = generate_chat_title(first_message)
+
+        if not title or title == "New Chat":
+            logging.error("Chat title generation failed; keeping fallback title.")
+            return
+
         chat_ref = (
             db.collection("users")
             .document(user_id)
@@ -808,7 +813,8 @@ def _generate_and_save_chat_title(chat_id, user_id, first_message):
         logging.info("Generated chat title saved: %s", title)
 
     except Exception:
-        logging.exception("Could not save generated chat title")
+        logging.exception("Chat title generation or Firestore save failed")
+
     
 
 
