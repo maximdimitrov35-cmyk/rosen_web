@@ -761,32 +761,30 @@ def generate_chat_title(first_message):
                 {
                     "role": "system",
                     "content": (
-                        "Generate a concise, meaningful title for an AI chat "
-                        "based ONLY on the user's first message. "
-                        "Use 2-6 words. Preserve important names and subjects. "
-                        "Remove conversational filler. "
-                        "Return ONLY the title, without quotes or explanation."
+                        "Generate a concise title of 2-6 words "
+                        "based only on the user's first message. "
+                        "Return only the title, without quotes."
                     )
                 },
-                {
-                    "role": "user",
-                    "content": first_message[:2000]
-                }
+                {"role": "user", "content": first_message[:2000]}
             ],
             temperature=0.3,
             max_tokens=20
         )
 
-        title = response.choices[0].message.content.strip()
-        title = title.strip('"\'` ')
+        title = response.choices[0].message.content
+        title = title.strip().strip('"\'` ')
 
-        if title and len(title.split()) <= 8:
-            return title[:80]
+        if not title:
+            logging.error("Groq returned an empty chat title.")
+            return "New Chat"
+
+        logging.info("Groq generated chat title: %s", title)
+        return title[:80]
 
     except Exception:
-        logging.exception("Dynamic chat title generation failed")
-
-    return "New Chat"
+        logging.exception("Groq chat title generation failed")
+        return "New Chat"
 
 
 
