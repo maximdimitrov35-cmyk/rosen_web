@@ -773,6 +773,7 @@ def generate_chat_title(first_message):
         )
 
         title = response.choices[0].message.content
+        logging.info("Raw Groq title response: %r", title)
         title = title.strip().strip('"\'` ')
 
         if not title:
