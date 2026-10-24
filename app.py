@@ -789,14 +789,24 @@ def generate_chat_title(first_message):
     return "New Chat"
 
 
-def _generate_and_save_chat_title(chat_id, first_message):
+def _generate_and_save_chat_title(chat_id, user_id, first_message):
     title = generate_chat_title(first_message)
 
     try:
-        get_chat_reference(chat_id).update({
+        chat_ref = (
+            db.collection("users")
+            .document(user_id)
+            .collection("chats")
+            .document(chat_id)
+        )
+
+        chat_ref.update({
             "title": title,
             "updated_at": firestore.SERVER_TIMESTAMP
         })
+
+        logging.info("Generated chat title saved: %s", title)
+
     except Exception:
         logging.exception("Could not save generated chat title")
         raise
@@ -817,6 +827,7 @@ def create_chat(first_message):
     generation_manager.executor.submit(
         _generate_and_save_chat_title,
         chat_ref.id,
+        st.session_state.user["uid"],
         first_message
     )
 
