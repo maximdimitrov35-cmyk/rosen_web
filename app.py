@@ -1302,7 +1302,7 @@ if st.session_state.page == "update_log":
 
 # 🔵 ROSEN AI — FUTURE UPDATES
 
-> **Planned Development Order:** 2.8w → 3.2w → 3.3w → Selected 3.4w Features → 2.99w → 3.0w
+> **Planned Development Order:** 2.8w → 3.2w → 3.3w → Selected 3.4w Features → 2.99w → 3.0M
 
 ---
 
@@ -1358,7 +1358,8 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 3.0w — Official Phone Release**
+## **Version 3.0M — Official Phone Release**
+> **Note:** Instead of w for Website Version, Mobile Version will have a capital M.
 **Expected Release:** December 1, 2026
 
 - Officially release Rosen for phones.
