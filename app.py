@@ -769,7 +769,9 @@ def generate_chat_title(first_message):
                 {"role": "user", "content": first_message[:2000]}
             ],
             temperature=0.3,
-            max_tokens=20
+            max_tokens=100
+            reasoning_effort="low"
+
         )
 
         message = response.choices[0].message
