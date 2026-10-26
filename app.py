@@ -1292,11 +1292,6 @@ with st.sidebar:
         st.caption("Saved chats could not be loaded.")
 
     st.divider()
-    if st.button("📜 Update Log", use_container_width=True):
-        st.session_state.page = "update_log"
-        st.rerun()
-
-    st.divider()
     if st.button("Log out", use_container_width=True):
         logout()
 
