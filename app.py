@@ -1258,10 +1258,13 @@ with st.sidebar:
     st.image("rosen.png", width=120)
     st.subheader("Росен AI")
     st.caption(st.session_state.user.get("email", ""))
-
+    st.divider()
     if st.button("＋ New Chat", use_container_width=True):
         st.session_state.messages = []
         st.session_state.current_chat_id = None
+        st.rerun()
+    if st.button("📜 Update Log", use_container_width=True):
+        st.session_state.page = "update_log"
         st.rerun()
 
     st.divider()
