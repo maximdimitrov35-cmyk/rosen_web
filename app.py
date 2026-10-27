@@ -1456,6 +1456,15 @@ if st.session_state.page == "update_log":
 - Allow users to **choose Rosen's conversational personality**.
 - Introduce customizable interaction styles.
 - Allow users to select their preferred way of interacting with Rosen.
+
+---
+
+## **Version 3.7w - Video Generation**
+**Expected Release:** TBD
+
+- Video Generation from an API key
+- May be cancelled if too difficult to code
+
 """)
     if st.button("← Back to Chat", use_container_width=True):
         st.session_state.page = "chat"
