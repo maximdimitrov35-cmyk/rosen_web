@@ -130,25 +130,32 @@ class GenerationManager:
             self.jobs[job_id]["started_at"] = started_at
         
         try:
-
             api_started_at = time.perf_counter()
             
-            # Updated to support autonomous web research tools natively
+            # Smart Routing logic
+            lowered_conv = conversation.lower()
+            requires_research = any(word in lowered_conv for word in ["search", "look up", "latest", "current", "weather", "news", "today"])
+            
+            selected_model = GROQ_RESEARCH_MODEL if requires_research else GROQ_MODEL
+            tool_payload = [{"type": "web_search"}] if requires_research else None
+            tool_choice_payload = "auto" if requires_research else None
+
+            # Mark if the job switched to research mode
+            with self.lock:
+                self.jobs[job_id]["is_research"] = requires_research
+
             response_stream = groq_client.chat.completions.create(
-                model=GROQ_MODEL,
+                model=selected_model,
                 messages=[{"role": "user", "content": conversation}],
                 stream=True,
-                tools=[{
-                    "type": "web_search"
-                }],
-                tool_choice="auto"
+                tools=tool_payload,
+                tool_choice=tool_choice_payload
             )
 
             for chunk in response_stream:
                 chunk_processing_started = time.perf_counter()
                 first_text_received = False
                 
-                # Check for standard text content or tool execution markers safely
                 if not chunk.choices:
                     continue
                     
@@ -179,6 +186,14 @@ class GenerationManager:
                     )
 
         except Exception as error:
+            logging.exception("Rosen generation failed (job_id=%s)", job_id)
+            with self.lock:
+                self.jobs[job_id]["error"] = str(error)
+        finally:
+            with self.lock:
+                self.jobs[job_id]["total_seconds"] = time.perf_counter() - started_at
+                self.jobs[job_id]["done"] = True
+
 
 
 
