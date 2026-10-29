@@ -230,12 +230,9 @@ class GenerationManager:
                     time.perf_counter() - job["started_at"]
                 )
 
-    def get_job(self, job_id):
-
+        def get_job(self, job_id):
         with self.lock:
-
             job = self.jobs.get(job_id)
-
             if job is None:
                 return None
 
@@ -243,12 +240,14 @@ class GenerationManager:
                 "text": job["text"],
                 "done": job["done"],
                 "error": job["error"],
+                "is_research": job["is_research"],  # Expose to UI
                 "first_text_seconds": job["first_text_seconds"],
                 "first_ui_seconds": job["first_ui_seconds"],
                 "api_first_chunk_seconds": job["api_first_chunk_seconds"],
                 "chunk_processing_seconds": job["chunk_processing_seconds"],
                 "total_seconds": job["total_seconds"]
             }
+
 
 
 @st.cache_resource
@@ -1184,11 +1183,16 @@ def render_active_generation():
                 st.code(job["error"])
             return
 
+        # Show the Research Mode status indicator if switched
+        if job["is_research"]:
+            st.caption("🔍 *Rosen AI is researching the web...*")
+
         if job["text"]:
             generation_manager.mark_first_ui(job_id)
             st.markdown(clean_latex_for_streamlit(job["text"]))
         else:
             st.write("Росен is thinking...")
+
 
     if job["done"]:
         generation_chat_id = st.session_state.get("generation_chat_id")
@@ -1211,8 +1215,10 @@ def render_active_generation():
                 st.session_state.messages.append({
                     "role": "assistant",
                     "content": job["text"],
+                    "type": "text",
                     "timing": timing
                 })
+
 
         st.session_state.generation_job_id = None
         st.session_state.generation_chat_id = None
