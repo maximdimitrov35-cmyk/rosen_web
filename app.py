@@ -133,12 +133,15 @@ class GenerationManager:
         
         try:
             api_started_at = time.perf_counter()
+            
             # Smart Routing logic
             lowered_conv = conversation.lower()
             requires_research = any(word in lowered_conv for word in ["search", "look up", "latest", "current", "weather", "news", "today"])
             
             selected_model = GROQ_RESEARCH_MODEL if requires_research else GROQ_MODEL
-            tool_payload = [{"type": "web_search"}] if requires_research else None
+            
+            # Configured to officially support Groq's background browser search identifier
+            tool_payload = [{"type": "browser_search"}] if requires_research else None
             tool_choice_payload = "auto" if requires_research else None
 
             # Mark if the job switched to research mode
@@ -157,10 +160,16 @@ class GenerationManager:
                 chunk_processing_started = time.perf_counter()
                 first_text_received = False
                 
-                if not chunk.choices:
+                # Double-check option arrays to prevent index crashes
+                if not chunk.choices or len(chunk.choices) == 0:
                     continue
                     
-                chunk_text = chunk.choices[0].delta.content or ""
+                delta = chunk.choices[0].delta
+                if delta is None:
+                    continue
+
+                # Safely extract incoming content strings
+                chunk_text = getattr(delta, "content", "") or ""
 
                 if chunk_text:
                     with self.lock:
@@ -201,9 +210,6 @@ class GenerationManager:
                     time.perf_counter() - started_at
                 )
                 self.jobs[job_id]["done"] = True
-
-
-
 
 
     
