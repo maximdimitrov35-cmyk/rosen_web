@@ -102,6 +102,7 @@ class GenerationManager:
                 "text": "",
                 "done": False,
                 "error": None,
+                "is_research": False,  # New tracker flag
                 "started_at": None,
                 "first_text_seconds": None,
                 "first_ui_seconds": None,
@@ -109,6 +110,7 @@ class GenerationManager:
                 "chunk_processing_seconds": 0.0,
                 "total_seconds": None
             }
+
 
         self.executor.submit(
             self._run_generation,
