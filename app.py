@@ -134,17 +134,16 @@ class GenerationManager:
         try:
             api_started_at = time.perf_counter()
             
-            # Smart Routing logic
+            # Keep keyword detection intact for your UI indicator
             lowered_conv = conversation.lower()
             requires_research = any(word in lowered_conv for word in ["search", "look up", "latest", "current", "weather", "news", "today"])
             
-            selected_model = GROQ_RESEARCH_MODEL if requires_research else GROQ_MODEL
-            
-            # Configured to officially support Groq's background browser search identifier
+            # ALWAYS use your original GPT-OSS model since it natively supports Groq's browser search
+            selected_model = GROQ_MODEL
             tool_payload = [{"type": "browser_search"}] if requires_research else None
             tool_choice_payload = "auto" if requires_research else None
 
-            # Mark if the job switched to research mode
+            # Mark if the job switched to research mode for the UI caption
             with self.lock:
                 self.jobs[job_id]["is_research"] = requires_research
 
@@ -155,6 +154,7 @@ class GenerationManager:
                 tools=tool_payload,
                 tool_choice=tool_choice_payload
             )
+
 
             for chunk in response_stream:
                 chunk_processing_started = time.perf_counter()
