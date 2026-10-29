@@ -118,7 +118,7 @@ class GenerationManager:
 
         return job_id
 
-        def _run_generation(
+    def _run_generation(
         self,
         job_id,
         conversation
