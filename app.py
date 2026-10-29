@@ -204,24 +204,7 @@ class GenerationManager:
 
 
 
-            logging.exception(
-                "Rosen generation failed (job_id=%s)",
-                job_id
-            )
-
-            with self.lock:
-                self.jobs[job_id]["error"] = str(error)
-
-        finally:
-            logging.info(
-                "Rosen generation finished after %.2f seconds",
-                time.perf_counter() - started_at
-            )
-            with self.lock:
-                self.jobs[job_id]["total_seconds"] = (
-                    time.perf_counter() - started_at
-                )
-                self.jobs[job_id]["done"] = True
+    
 
     def mark_first_ui(self, job_id):
         """Record when the first generated text is picked up by the UI."""
