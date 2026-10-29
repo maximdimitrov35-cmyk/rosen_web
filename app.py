@@ -118,7 +118,7 @@ class GenerationManager:
 
         return job_id
 
-    def _run_generation(
+        def _run_generation(
         self,
         job_id,
         conversation
@@ -128,17 +128,31 @@ class GenerationManager:
             self.jobs[job_id]["started_at"] = started_at
         
         try:
-
             api_started_at = time.perf_counter()
+            
+            # Smart Routing: Use your original model unless a web search keyword is detected
+            lowered_conv = conversation.lower()
+            requires_research = any(word in lowered_conv for word in ["search", "look up", "latest", "current", "weather", "news", "today"])
+            
+            selected_model = GROQ_RESEARCH_MODEL if requires_research else GROQ_MODEL
+            tool_payload = [{"type": "web_search"}] if requires_research else None
+            tool_choice_payload = "auto" if requires_research else None
+
             response_stream = groq_client.chat.completions.create(
-                model=GROQ_MODEL,
+                model=selected_model,
                 messages=[{"role": "user", "content": conversation}],
                 stream=True,
+                tools=tool_payload,
+                tool_choice=tool_choice_payload
             )
 
             for chunk in response_stream:
                 chunk_processing_started = time.perf_counter()
                 first_text_received = False
+                
+                if not chunk.choices:
+                    continue
+                    
                 chunk_text = chunk.choices[0].delta.content or ""
 
                 if chunk_text:
@@ -166,6 +180,7 @@ class GenerationManager:
                     )
 
         except Exception as error:
+
 
             logging.exception(
                 "Rosen generation failed (job_id=%s)",
