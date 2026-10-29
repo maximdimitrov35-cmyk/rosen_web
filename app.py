@@ -131,7 +131,6 @@ class GenerationManager:
         
         try:
             api_started_at = time.perf_counter()
-            
             # Smart Routing logic
             lowered_conv = conversation.lower()
             requires_research = any(word in lowered_conv for word in ["search", "look up", "latest", "current", "weather", "news", "today"])
