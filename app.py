@@ -83,6 +83,8 @@ firebase_info = json.loads(
 client = genai.Client(api_key=api_key)  # Retained for non-image documents such as PDFs
 groq_client = Groq(api_key=groq_api_key or st.secrets.get("GROQ_API_KEY", ""))
 GROQ_MODEL = "openai/gpt-oss-20b"
+GROQ_RESEARCH_MODEL = "llama-3.3-70b-versatile"  # <-- Make sure this line is saved in your code!
+
 
 class GenerationManager:
 
