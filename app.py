@@ -221,10 +221,10 @@ class GenerationManager:
                 )
 
         def get_job(self, job_id):
-        with self.lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                return None
+            with self.lock:
+                job = self.jobs.get(job_id)
+                if job is None:
+                    return None
 
             return {
                 "text": job["text"],
