@@ -1169,21 +1169,23 @@ def render_active_generation():
         return
 
     with st.chat_message("assistant", avatar="rosen.png"):
-        if job["error"]:
+        # Safe lookup using .get() to prevent crashes
+        if job.get("error"):
             st.error("Росен had trouble generating a response.")
             with st.expander("Technical error details"):
-                st.code(job["error"])
+                st.code(job.get("error"))
             return
 
         # Show the Research Mode status indicator if switched
-        if job["is_research"]:
+        if job.get("is_research"):
             st.caption("🔍 *Rosen AI is researching the web...*")
 
-        if job["text"]:
+        if job.get("text"):
             generation_manager.mark_first_ui(job_id)
             st.markdown(clean_latex_for_streamlit(job["text"]))
         else:
             st.write("Росен is thinking...")
+
 
 
     if job["done"]:
