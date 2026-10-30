@@ -1212,7 +1212,10 @@ def render_active_generation():
     if job["done"]:
         generation_chat_id = st.session_state.get("generation_chat_id")
         if generation_chat_id and job["text"]:
-            job = generation_manager.get_job(job_id) or job
+            with generation_manager.lock:
+                latest_job = generation_manager.jobs.get(job_id)
+                if latest_job is not None:
+                    job = latest_job.copy()
             timing = {
                 "first_text_seconds": job.get("first_text_seconds"),
                 "first_ui_seconds": job.get("first_ui_seconds"),
