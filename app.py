@@ -1184,9 +1184,10 @@ def render_active_generation():
     if not job_id:
         return
 
-    job = generation_manager.get_job(job_id)
-    if job is None:
-        return
+    with generation_manager.lock:
+        job = generation_manager.jobs.get(job_id)
+        if job is not None:
+            job = job.copy()
 
     with st.chat_message("assistant", avatar="rosen.png"):
         # Safe lookup using .get() to prevent crashes
