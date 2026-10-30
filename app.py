@@ -122,6 +122,20 @@ class GenerationManager:
 
         return job_id
 
+    def get_job(self, job_id):
+        with self.lock:
+            return self.jobs.get(job_id)
+
+    def mark_first_ui(self, job_id):
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job and job["first_ui_seconds"] is None:
+                started_at = job.get("started_at")
+                if started_at is not None:
+                    job["first_ui_seconds"] = (
+                        time.perf_counter() - started_at
+                    )
+
     def _run_generation(
         self,
         job_id,
