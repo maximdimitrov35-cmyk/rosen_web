@@ -1422,7 +1422,10 @@ with st.sidebar:
     st.caption(st.session_state.user.get("email", ""))
     st.divider()
 
-    if st.button("▦  Library", use_container_width=True, key="nav_library"):
+    if st.button("📝  Tasks", use_container_width=True, key="nav_tasks"):
+        st.session_state.page = "tasks"
+        st.rerun()
+    if st.button("📖  Library", use_container_width=True, key="nav_library"):
         st.session_state.page = "library"
         st.rerun()
     if st.button("📜  Update Log", use_container_width=True, key="nav_update_log"):
@@ -1489,6 +1492,18 @@ if st.session_state.page == "library":
     st.title("Library")
     st.caption("Your Library will be available here in a future update.")
     if st.button("⬅ Back to Chat", use_container_width=True, key="library_back"):
+        st.session_state.page = "chat"
+        st.rerun()
+    st.stop()
+
+# ============================================================
+# Tasks (INTENTIONALLY EMPTY FOR NOW)
+# ============================================================
+
+if st.session_state.page == "tasks":
+    st.title("Tasks")
+    st.caption("Your Tasks will be available here in a future update.")
+    if st.button("⬅ Back to Chat", use_container_width=True, key="tasks_back"):
         st.session_state.page = "chat"
         st.rerun()
     st.stop()
