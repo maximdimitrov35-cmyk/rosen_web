@@ -1497,12 +1497,69 @@ if st.session_state.page == "library":
     st.stop()
 
 # ============================================================
-# Tasks (INTENTIONALLY EMPTY FOR NOW)
+# Tasks (INTERACTIVE LIST & CHECKLIST)
 # ============================================================
 
 if st.session_state.page == "tasks":
-    st.title("Tasks")
-    st.caption("Your Tasks will be available here in a future update.")
+    st.title("Tasks 📝")
+    
+    # Initialize session state for memory storage array if it doesn't exist
+    if "tasks_data" not in st.session_state:
+        st.session_state.tasks_data = [
+            {"id": 1, "text": "Set up API keys for AI model", "done": False},
+            {"id": 2, "text": "Build core system prompts", "done": True},
+        ]
+        
+    # 1. NEW INTERACTIVE TASK CREATOR
+    st.markdown("### ＋ Create New Task")
+    with st.form(key="rosen_task_form", clear_on_submit=True):
+        col_input, col_btn = st.columns([0.8, 0.2])
+        with col_input:
+            task_text = st.text_input(
+                "Task description", 
+                label_visibility="collapsed", 
+                placeholder="What needs to get done next, nephew?..."
+            )
+        with col_btn:
+            submit_btn = st.form_submit_button("Add Task", use_container_width=True)
+            
+        if submit_btn and task_text.strip():
+            new_id = max([t["id"] for t in st.session_state.tasks_data], default=0) + 1
+            st.session_state.tasks_data.append({"id": new_id, "text": task_text.strip(), "done": False})
+            st.rerun()
+
+    st.divider()
+
+    # 2. SEPARATED INTERACTIVE CHECKLIST COLUMNS
+    col_active, col_done = st.columns(2)
+
+    with col_active:
+        st.markdown("#### ⏳ Active Tasks")
+        active_items = [t for t in st.session_state.tasks_data if not t["done"]]
+        
+        if not active_items:
+            st.caption("No pending items. Everything is clean!")
+            
+        for item in active_items:
+            # Toggling this checkbox instantly triggers a rerun and updates its dictionary state
+            if st.checkbox(item["text"], value=False, key=f"task_active_{item['id']}"):
+                item["done"] = True
+                st.rerun()
+
+    with col_done:
+        st.markdown("#### ✅ Completed")
+        completed_items = [t for t in st.session_state.tasks_data if t["done"]]
+        
+        if not completed_items:
+            st.caption("Finished tasks will appear here.")
+            
+        for item in completed_items:
+            # Markdown strikethrough updates text formatting to look complete
+            if not st.checkbox(f"~~{item['text']}~~", value=True, key=f"task_done_{item['id']}"):
+                item["done"] = False
+                st.rerun()
+
+    st.write("")
     if st.button("⬅ Back to Chat", use_container_width=True, key="tasks_back"):
         st.session_state.page = "chat"
         st.rerun()
