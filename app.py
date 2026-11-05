@@ -19,7 +19,6 @@ from uuid import uuid4
 from google import genai
 from google.genai import types
 from groq import Groq
-st.write("Groq SDK version:", version("groq"))
 from firebase_admin import credentials, firestore, auth
 
 # ============================================================
