@@ -1,3 +1,88 @@
+# ============================================================
+# Tasks (CLOUD PERSISTED PER-USER CHECKLIST)
+# ============================================================
+
+if st.session_state.page == "tasks":
+    st.title("Tasks 📝")
+    
+    # Securely point to a tasks collection nested under the specific user's UID
+    uid = st.session_state.user["uid"]
+    user_tasks_ref = db.collection("users").document(uid).collection("tasks")
+
+    # 1. NEW INTERACTIVE TASK CREATOR
+    st.markdown("### ＋ Create New Task")
+    with st.form(key="rosen_task_form", clear_on_submit=True):
+        col_input, col_btn = st.columns([0.8, 0.2])
+        with col_input:
+            task_text = st.text_input(
+                "Task description", 
+                label_visibility="collapsed", 
+                placeholder="What needs to get done next, nephew?..."
+            )
+        with col_btn:
+            submit_btn = st.form_submit_button("Add Task", use_container_width=True)
+            
+        if submit_btn and task_text.strip():
+            # Add to user's private collection in Firestore
+            user_tasks_ref.add({
+                "text": task_text.strip(),
+                "done": False,
+                "created_at": firestore.SERVER_TIMESTAMP
+            })
+            st.rerun()
+
+    st.divider()
+
+    # 2. PULL LIVE TASKS FROM FIRESTORE
+    try:
+        # Fetch documents ordered by creation date
+        task_docs = list(user_tasks_ref.order_by("created_at", direction=firestore.Query.ASCENDING).stream())
+    except Exception:
+        # Fallback if index isn't built yet
+        task_docs = list(user_tasks_ref.stream())
+
+    # Separate into working lists
+    active_items = []
+    completed_items = []
+    
+    for doc in task_docs:
+        t_data = doc.to_dict()
+        t_data["id"] = doc.id  # Save document ID for targeted updates
+        if t_data.get("done", False):
+            completed_items.append(t_data)
+        else:
+            active_items.append(t_data)
+
+    # 3. SEPARATED INTERACTIVE CHECKLIST COLUMNS
+    col_active, col_done = st.columns(2)
+
+    with col_active:
+        st.markdown("#### ⏳ Active Tasks")
+        if not active_items:
+            st.caption("No pending items. Everything is clean!")
+            
+        for item in active_items:
+            # Toggling updates this exact document in the user's Firestore cloud directory
+            if st.checkbox(item["text"], value=False, key=f"task_{item['id']}"):
+                user_tasks_ref.document(item["id"]).update({"done": True})
+                st.rerun()
+
+    with col_done:
+        st.markdown("#### ✅ Completed")
+        if not completed_items:
+            st.caption("Finished tasks will appear here.")
+            
+        for item in completed_items:
+            # Unchecking moves it back to the active pile in the cloud
+            if not st.checkbox(f"~~{item['text']}~~", value=True, key=f"task_{item['id']}"):
+                user_tasks_ref.document(item["id"]).update({"done": False})
+                st.rerun()
+
+    st.write("")
+    if st.button("⬅ Back to Chat", use_container_width=True, key="tasks_back"):
+        st.session_state.page = "chat"
+        st.rerun()
+    st.stop()
 import os
 import json
 from datetime import datetime, timedelta
@@ -1500,16 +1585,17 @@ if st.session_state.page == "library":
 # Tasks (INTERACTIVE LIST & CHECKLIST)
 # ============================================================
 
+# ============================================================
+# Tasks (CLOUD PERSISTED PER-USER CHECKLIST)
+# ============================================================
+
 if st.session_state.page == "tasks":
     st.title("Tasks 📝")
     
-    # Initialize session state for memory storage array if it doesn't exist
-    if "tasks_data" not in st.session_state:
-        st.session_state.tasks_data = [
-            {"id": 1, "text": "Set up API keys for AI model", "done": False},
-            {"id": 2, "text": "Build core system prompts", "done": True},
-        ]
-        
+    # Securely point to a tasks collection nested under the specific user's UID
+    uid = st.session_state.user["uid"]
+    user_tasks_ref = db.collection("users").document(uid).collection("tasks")
+
     # 1. NEW INTERACTIVE TASK CREATOR
     st.markdown("### ＋ Create New Task")
     with st.form(key="rosen_task_form", clear_on_submit=True):
@@ -1524,39 +1610,59 @@ if st.session_state.page == "tasks":
             submit_btn = st.form_submit_button("Add Task", use_container_width=True)
             
         if submit_btn and task_text.strip():
-            new_id = max([t["id"] for t in st.session_state.tasks_data], default=0) + 1
-            st.session_state.tasks_data.append({"id": new_id, "text": task_text.strip(), "done": False})
+            # Add to user's private collection in Firestore
+            user_tasks_ref.add({
+                "text": task_text.strip(),
+                "done": False,
+                "created_at": firestore.SERVER_TIMESTAMP
+            })
             st.rerun()
 
     st.divider()
 
-    # 2. SEPARATED INTERACTIVE CHECKLIST COLUMNS
+    # 2. PULL LIVE TASKS FROM FIRESTORE
+    try:
+        # Fetch documents ordered by creation date
+        task_docs = list(user_tasks_ref.order_by("created_at", direction=firestore.Query.ASCENDING).stream())
+    except Exception:
+        # Fallback if index isn't built yet
+        task_docs = list(user_tasks_ref.stream())
+
+    # Separate into working lists
+    active_items = []
+    completed_items = []
+    
+    for doc in task_docs:
+        t_data = doc.to_dict()
+        t_data["id"] = doc.id  # Save document ID for targeted updates
+        if t_data.get("done", False):
+            completed_items.append(t_data)
+        else:
+            active_items.append(t_data)
+
+    # 3. SEPARATED INTERACTIVE CHECKLIST COLUMNS
     col_active, col_done = st.columns(2)
 
     with col_active:
         st.markdown("#### ⏳ Active Tasks")
-        active_items = [t for t in st.session_state.tasks_data if not t["done"]]
-        
         if not active_items:
             st.caption("No pending items. Everything is clean!")
             
         for item in active_items:
-            # Toggling this checkbox instantly triggers a rerun and updates its dictionary state
-            if st.checkbox(item["text"], value=False, key=f"task_active_{item['id']}"):
-                item["done"] = True
+            # Toggling updates this exact document in the user's Firestore cloud directory
+            if st.checkbox(item["text"], value=False, key=f"task_{item['id']}"):
+                user_tasks_ref.document(item["id"]).update({"done": True})
                 st.rerun()
 
     with col_done:
         st.markdown("#### ✅ Completed")
-        completed_items = [t for t in st.session_state.tasks_data if t["done"]]
-        
         if not completed_items:
             st.caption("Finished tasks will appear here.")
             
         for item in completed_items:
-            # Markdown strikethrough updates text formatting to look complete
-            if not st.checkbox(f"~~{item['text']}~~", value=True, key=f"task_done_{item['id']}"):
-                item["done"] = False
+            # Unchecking moves it back to the active pile in the cloud
+            if not st.checkbox(f"~~{item['text']}~~", value=True, key=f"task_{item['id']}"):
+                user_tasks_ref.document(item["id"]).update({"done": False})
                 st.rerun()
 
     st.write("")
@@ -1564,6 +1670,7 @@ if st.session_state.page == "tasks":
         st.session_state.page = "chat"
         st.rerun()
     st.stop()
+
 
 
 # ============================================================
