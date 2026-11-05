@@ -7,7 +7,7 @@ from io import BytesIO
 from PIL import Image
 import time
 import logging
-
+from importlib.metadata import version
 
 import requests
 import streamlit as st
@@ -19,7 +19,7 @@ from uuid import uuid4
 from google import genai
 from google.genai import types
 from groq import Groq
-st.write("Groq SDK version:", groq.__version__)
+st.write("Groq SDK version:", version("groq"))
 from firebase_admin import credentials, firestore, auth
 
 # ============================================================
