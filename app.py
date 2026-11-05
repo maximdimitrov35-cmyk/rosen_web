@@ -722,19 +722,37 @@ def extract_and_save_implicit_memory(uid, user_message, recent_context):
             f"RECENT CONVERSATION (reference only):\\n{recent_context[-5000:]}\\n\\n"
             f"LATEST USER MESSAGE (the only source of new facts):\\n{user_message}"
         )
-        result = groq_client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=[
+                
+        headers = {
+            "Authorization": f"Bearer {groq_api_key or st.secrets.get('GROQ_API_KEY', '')}",
+            "Content-Type": "application/json"
+        }
+
+       
+        payload = {
+            "model": GROQ_MODEL,
+            "messages": [
                 {"role": "system", "content": "You are a cautious personal-memory manager. Return valid JSON only."},
                 {"role": "user", "content": extraction_prompt},
             ],
-            response_format={"type": "json_object"},
-            temperature=0,
-            tool_choice="none"
-        )
-        parsed = json.loads(result.choices[0].message.content or "{}")
-        items = list(existing_items)
-        changed = False
+            "response_format": {"type": "json_object"},
+            "temperature": 0
+        }
+
+       
+        url = "https://groq.com"
+        response = requests.post(url, headers=headers, json=payload, timeout=30)
+
+        if response.status_code != 200:
+            logging.error(f"Groq Memory Extraction Failed ({response.status_code}): {response.text}")
+            return
+
+       
+        response_json = response.json()
+        message_content = response_json["choices"][0]["message"].get("content", "{}")
+        parsed = json.loads(message_content or "{}")
+
+        
 
         updates = parsed.get("update", [])
         if isinstance(updates, list):
