@@ -854,7 +854,7 @@ def generate_chat_title(first_message):
             ],
             temperature=0.3,
             max_tokens=100,
-            reasoning_effort="low"
+            tool_choice="none"
 
         )
 
