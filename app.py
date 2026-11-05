@@ -119,7 +119,7 @@ firebase_info = json.loads(
 client = genai.Client(api_key=api_key)  # Retained for non-image documents such as PDFs
 groq_client = Groq(api_key=groq_api_key or st.secrets.get("GROQ_API_KEY", ""))
 GROQ_MODEL = "openai/gpt-oss-20b"
-GROQ_RESEARCH_MODEL = "llama-3.3-70b-versatile"  # <-- Make sure this line is saved in your code!
+
 
 
 class GenerationManager:
@@ -140,7 +140,6 @@ class GenerationManager:
                 "text": "",
                 "done": False,
                 "error": None,
-                "is_research": False,  # New tracker flag
                 "started_at": None,
                 "first_text_seconds": None,
                 "first_ui_seconds": None,
@@ -183,26 +182,11 @@ class GenerationManager:
         
         try:
             api_started_at = time.perf_counter()
-            
-            # Keep keyword detection intact for your UI indicator
-            lowered_conv = conversation.lower()
-            requires_research = any(word in lowered_conv for word in ["search", "look up", "latest", "current", "weather", "news", "today"])
-            
-            # ALWAYS use your original GPT-OSS model since it natively supports Groq's browser search
-            selected_model = GROQ_MODEL
-            tool_payload = [{"type": "browser_search"}] if requires_research else "none"
-            tool_choice_payload = "auto" if requires_research else "none"
-
-            # Mark if the job switched to research mode for the UI caption
-            with self.lock:
-                self.jobs[job_id]["is_research"] = requires_research
 
             response_stream = groq_client.chat.completions.create(
-                model=selected_model,
+                model=GROQ_MODEL,
                 messages=[{"role": "user", "content": conversation}],
-                stream=True,
-                tools=tool_payload,
-                tool_choice=tool_choice_payload
+                stream=True
             )
 
 
@@ -288,7 +272,6 @@ class GenerationManager:
                 "text": job["text"],
                 "done": job["done"],
                 "error": job["error"],
-                "is_research": job["is_research"],  # Expose to UI
                 "first_text_seconds": job["first_text_seconds"],
                 "first_ui_seconds": job["first_ui_seconds"],
                 "api_first_chunk_seconds": job["api_first_chunk_seconds"],
@@ -1311,9 +1294,6 @@ def render_active_generation():
                 st.code(job.get("error"))
             return
 
-        # Show the Research Mode status indicator if switched
-        if job.get("is_research"):
-            st.caption("🔍 *Rosen AI is researching the web...*")
 
         if job.get("text"):
             generation_manager.mark_first_ui(job_id)
