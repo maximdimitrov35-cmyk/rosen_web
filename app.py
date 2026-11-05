@@ -1457,20 +1457,10 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 2.9w — Memory Management**
+## **Version 2.9w — Memory Management 1**
 - Introduced persistent AI memory functionality.
 - Developed memory storage using Firebase Firestore.
 - Improved Rosen's ability to remember information between conversations.
-
----
-
-# 🟡 ROSEN AI — CURRENT UPDATES
-
-## **Version 2.9.5w — File Handling Improvements**
-**Release Date:** October 23, 2026
-
-- Fixed file handling for various file types, including `.txt` and `.py`.
-- Improved support for additional file formats.
 
 ---
 
@@ -1483,23 +1473,25 @@ if st.session_state.page == "update_log":
 
 ---
 
-# 🔵 ROSEN AI — FUTURE UPDATES
-
-> **Planned Development Order:** 2.8w → 3.2w → 3.3w → Selected 3.4w Features → 2.99w → 3.0M
+# 🟡 ROSEN AI — CURRENT UPDATES
 
 ---
 
-## **Version 2.8w — Mobile UI Improvements**
-**Expected Release:** After 2.9.5w
+## **Version 2.8w - Mobile UI Improvements**
+**Release Date:** November 4th, 2026
 
-- Improve Rosen's visual presentation on phones.
-- Refine the mobile interface for a better user experience.
-- Improve usability on smaller screens.
+- Revamped the UI
+- Made the app more accessible on mobile
+- Improved layout, spacing, and buttons; added a Library button (WIP for 3.3w)
+
+# 🔵 ROSEN AI — FUTURE UPDATES
+
+> **Planned Development Order:** 3.2w → 3.3w → Selected 3.4w Features → 2.99w → 3.0M
 
 ---
 
 ## **Version 3.2w — Massive UI Additions**
-**Expected Release:** TBD
+**Expected Release:** Partly by 7th November, Fully by 12th November.
 
 - Introduce **interactive checklists**.
 - Add **interactive cards and data tables**.
@@ -1507,15 +1499,17 @@ if st.session_state.page == "update_log":
 - Smooth out interface corners.
 - Add clickable buttons and improve responsiveness.
 - Make UI interactions feel faster.
+- Improve response rendering + screenshot formatting
 
 ---
 
-## **Version 3.3w — Memory Management**
-**Expected Release:** TBD
+## **Version 3.3w — Memory Management 2**
+**Expected Release:** November 15th, 2026
 
 - Allow users to **edit saved information**.
 - Allow users to **delete saved information**.
 - Introduce **temporary chats** that are not saved to persistent chat history.
+- All will happen in the new Library button/section
 
 ---
 
