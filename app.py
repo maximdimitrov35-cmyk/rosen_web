@@ -730,6 +730,7 @@ def extract_and_save_implicit_memory(uid, user_message, recent_context):
             ],
             response_format={"type": "json_object"},
             temperature=0,
+            tool_choice="none"
         )
         parsed = json.loads(result.choices[0].message.content or "{}")
         items = list(existing_items)
