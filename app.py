@@ -187,7 +187,7 @@ class GenerationManager:
                 model=GROQ_MODEL,
                 messages=[{"role": "user", "content": conversation}],
                 stream=True,
-                "tool_choice"="none"
+                "tool_choice":"none"
             )
 
 
@@ -855,7 +855,7 @@ def generate_chat_title(first_message):
             ],
             temperature=0.3,
             max_tokens=100,
-            "tool_choice"="none"
+            tool_choice="none"
 
         )
 
