@@ -1471,7 +1471,6 @@ if st.session_state.page == "update_log":
 - Prepared the update log for transfer to Rosen's actual website.
 - Began consolidating past updates and future development plans.
 
----
 
 # 🟡 ROSEN AI — CURRENT UPDATES
 
@@ -1493,13 +1492,13 @@ if st.session_state.page == "update_log":
 ## **Version 3.2w — Massive UI Additions**
 **Expected Release:** Partly by 7th November, Fully by 12th November.
 
-- Introduce **interactive checklists**.
-- Add **interactive cards and data tables**.
-- Introduce **progress bars** and other interactive elements.
-- Smooth out interface corners.
-- Add clickable buttons and improve responsiveness.
-- Make UI interactions feel faster.
-- Improve response rendering + screenshot formatting
+- 3.2.1w: Introduce **interactive checklists**.
+- 3.2.2w: Add **interactive cards and data tables**.
+- 3.2.3w: Introduce **progress bars** and other interactive elements.
+- 3.2.4w: Smooth out interface corners.
+- 3.2.5w: Add clickable buttons and improve responsiveness.
+- 3.2.6w: Make UI interactions feel faster.
+- 3.2.7w: Improve response rendering + screenshot formatting
 
 ---
 
