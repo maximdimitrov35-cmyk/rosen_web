@@ -187,7 +187,7 @@ class GenerationManager:
                 model=GROQ_MODEL,
                 messages=[{"role": "user", "content": conversation}],
                 stream=True,
-                "tool_choice":"none"
+                tool_choice="none"
             )
 
 
