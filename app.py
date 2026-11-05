@@ -190,7 +190,7 @@ class GenerationManager:
             
             # ALWAYS use your original GPT-OSS model since it natively supports Groq's browser search
             selected_model = GROQ_MODEL
-            tool_payload = [{"type": "browser_search"}] if requires_research else None
+            tool_payload = [{"type": "browser_search"}] if requires_research else "none"
             tool_choice_payload = "auto" if requires_research else "none"
 
             # Mark if the job switched to research mode for the UI caption
