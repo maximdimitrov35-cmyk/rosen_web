@@ -1604,6 +1604,8 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
+    st.markdown("*Please delete old and unused chats to save community space*")
+    st.divider()
     with st.expander("Saved Chats", expanded=False):
         try:
             saved_chats = get_saved_chats()
