@@ -2083,8 +2083,8 @@ if st.session_state.page == "update_log":
 
 - Allow users to **edit saved information**.
 - Allow users to **delete saved information**.
-- Introduce **temporary chats** that are not saved to persistent chat history.
-- All will happen in the new Library button/section
+- Introduce **temporary chats** and guest mode with no sign-in that are not saved to storage.
+- Library button will be reworked and/or will have added functionality.
 
 ---
 
