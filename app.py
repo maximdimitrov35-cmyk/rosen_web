@@ -2051,6 +2051,18 @@ if st.session_state.page == "update_log":
 - Made the app more accessible on mobile
 - Improved layout, spacing, and buttons; added a Library button (WIP for 3.3w)
 
+---
+
+## **Version 3.2.1,4,5,6 - UI Additions**
+**Release Date:** Partial Release: November 6th, 2026
+
+- 3.2.1w: Introduced **Interactive Checklists**
+- 3.2.4w: Smoothed out **Interface Corners**
+- 3.2.5w: Added **Clickable Buttons** and **Improved Responsiveness**
+- 3.2.6w: Made UI Interactions feel **Faster**
+
+---
+
 # 🔵 ROSEN AI — FUTURE UPDATES
 
 > **Planned Development Order:** 3.2w → 3.3w → Selected 3.4w Features → 2.99w → 3.0M
@@ -2060,12 +2072,8 @@ if st.session_state.page == "update_log":
 ## **Version 3.2w — Massive UI Additions**
 **Expected Release:** Partly by 7th November, Fully by 12th November.
 
-- 3.2.1w: Introduce **interactive checklists**.
 - 3.2.2w: Add **interactive cards and data tables**.
 - 3.2.3w: Introduce **progress bars** and other interactive elements.
-- 3.2.4w: Smooth out interface corners.
-- 3.2.5w: Add clickable buttons and improve responsiveness.
-- 3.2.6w: Make UI interactions feel faster.
 - 3.2.7w: Improve response rendering + screenshot formatting
 
 ---
