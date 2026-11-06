@@ -605,6 +605,36 @@ def get_messages_collection(chat_id):
         get_chat_reference(chat_id)
         .collection("messages")
     )
+def check_and_mark_first_login():
+    """Checks Firestore to see if this user has viewed the README yet."""
+    if st.session_state.get("guest_mode") or not st.session_state.get("user"):
+        return False
+    
+    uid = st.session_state.user["uid"]
+    user_ref = db.collection("users").document(uid)
+    
+    try:
+        user_doc = user_ref.get()
+        # If the document doesn't exist or doesn't have the flag, it's their first time
+        if not user_doc.exists or "has_seen_readme" not in (user_doc.to_dict() or {}):
+            user_ref.set({"has_seen_readme": True}, merge=True)
+            return True
+        return False
+    except Exception:
+        logging.exception("Failed to check README status")
+        return False
+
+def get_active_chat_count():
+    """Returns the total number of chats the logged-in user currently owns."""
+    if st.session_state.get("guest_mode") or not st.session_state.get("user"):
+        return 0
+    try:
+        # Pulls the active chats list
+        chats = list(get_chats_collection().stream())
+        return len(chats)
+    except Exception:
+        return 0
+
 
 
 # ============================================================
@@ -908,6 +938,11 @@ def create_chat(first_message):
     if st.session_state.get("guest_mode"):
         return None
 
+    # Enforce your strict 8-chat limit constraint
+    if get_active_chat_count() >= 8:
+        st.error("⚠️ Uncle Росен says: You have reached the maximum limit of 8 active chats! Please delete an old or unused conversation in the sidebar before starting a new one.")
+        st.stop()
+
     chat_ref = get_chats_collection().document()
 
     chat_ref.set({
@@ -917,8 +952,6 @@ def create_chat(first_message):
         "next_sequence": 0
     })
 
-    # Generate the title in the background so chat creation
-    # does not have to wait for Groq.
     generation_manager.executor.submit(
         _generate_and_save_chat_title,
         chat_ref.id,
@@ -927,6 +960,7 @@ def create_chat(first_message):
     )
 
     return chat_ref.id
+
 
 
 # ============================================================
@@ -2210,10 +2244,27 @@ if st.session_state.page == "update_log":
 st.title("Росен AI")
 st.caption("Your AI assistant · v2.9.5w Cloud")
 
+if st.session_state.user and "readme_checked" not in st.session_state:
+    st.session_state.is_first_login = check_and_mark_first_login()
+    st.session_state.readme_checked = True
+
+if st.session_state.get("is_first_login"):
+    st.info("""
+    ### 📖 Important Message from Uncle Росен & Maxim
+    
+    Welcome to the app, nephew! To keep things running smoothly and completely free for our family, please obey these rules:
+    
+    1. **Clean up old workspaces:** You are strictly limited to **8 active chats** maximum. Please regularly delete your old or unused chats via the sidebar options to conserve database storage.
+    2. **Keep it concise:** Try to write short, clear messages that get straight to the point without using unnecessary tokens.
+    
+    *Click the sidebar menu to get started or type your first message below!*
+    """)
+
 
 # ============================================================
 # DISPLAY EXISTING MESSAGES
 # ============================================================
+
 
 for message_index, message in enumerate(st.session_state.messages):
     with st.chat_message(message["role"], avatar=("rosen.png" if message["role"] == "assistant" else None)):
