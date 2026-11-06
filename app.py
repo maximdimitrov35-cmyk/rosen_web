@@ -22,6 +22,10 @@ from google.genai import types
 from groq import Groq
 from firebase_admin import credentials, firestore, auth
 
+st.set_page_config(
+    layout="full"
+)
+
 # ============================================================
 # ROSEN UI REDESIGN + MOBILE QUALITY OF LIFE
 # ============================================================
