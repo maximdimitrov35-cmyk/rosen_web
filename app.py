@@ -2065,7 +2065,7 @@ if st.session_state.page == "library":
 # ============================================================
 
 if st.session_state.page == "calendar":
-    st.title("🗓️ Calendar")
+    st.title("🗓️ Calendar V1.0c")
     if st.session_state.get("guest_mode") or not st.session_state.get("user"):
         st.info("Calendar schedules are saved to your account. Log in to create and sync events.")
         if st.button("⬅ Back to Chat", use_container_width=True, key="guest_calendar_back"):
