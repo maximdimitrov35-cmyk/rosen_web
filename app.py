@@ -2428,7 +2428,7 @@ if st.session_state.page == "update_log":
 **Release Date:** November 9th, 2026
 
 - Created task lists and reminders.
-- Introduced schedules and the Calendar.
+- Introduced schedules and the Calendar. (v1.0c)
 - Supported document summarization and question answering.
 - Allowed users to upload PDFs, Word documents, and other supported files.
 
@@ -2437,7 +2437,7 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 1.0c - Calendar Update 1**
+## **Version 2.0c - Calendar Update 1**
 **Expected Release:** November 11th, 2026
 
 - Rework the calendar UI to be an open visualization of each day's tasks.
