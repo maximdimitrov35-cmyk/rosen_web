@@ -2437,6 +2437,15 @@ if st.session_state.page == "update_log":
 
 ---
 
+## **Version 1.0c - Calendar Update 1**
+**Expected Release:** November 11th, 2026
+
+- Rework the calendar UI to be an open visualization of each day's tasks.
+- Add the functionality to view calendar in a week, month, or only a day.
+- Add deadlines and recurring events to the schedule
+
+---
+
 ## **Version 2.99w — Final Bug Fixes**
 **Expected Release:** November 16th, 2026
 
