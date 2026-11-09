@@ -2393,9 +2393,6 @@ if st.session_state.page == "update_log":
 - Prepared the update log for transfer to Rosen's actual website.
 - Began consolidating past updates and future development plans.
 
-
-# 🟡 ROSEN AI — CURRENT UPDATES
-
 ---
 
 ## **Version 2.8w - Mobile UI Improvements**
@@ -2407,60 +2404,50 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 3.2.1,4,5,6 - UI Additions**
-**Release Date:** Partial Release: November 6th, 2026
-
+## **Version 3.2w — Massive UI Additions**
+**Release Date:** November 9th, 2026
 - 3.2.1w: Introduced **Interactive Checklists**
+- 3.2.2w: Added **interactive cards and data tables**.
+- 3.2.3w: Introduced **progress bars** and other interactive elements.
 - 3.2.4w: Smoothed out **Interface Corners**
 - 3.2.5w: Added **Clickable Buttons** and **Improved Responsiveness**
 - 3.2.6w: Made UI Interactions feel **Faster**
+- 3.2.7w: Improved response rendering + screenshot formatting
 
 ---
 
-# 🔵 ROSEN AI — FUTURE UPDATES
+## **Version 3.3w — Guests**
+**Release Date:** November 9th, 2026
 
-> **Planned Development Order:** 3.2w → 3.3w → Selected 3.4w Features → 2.99w → 3.0M
-
----
-
-## **Version 3.2w — Massive UI Additions**
-**Expected Release:** Partly by 7th November, Fully by 12th November.
-
-- 3.2.2w: Add **interactive cards and data tables**.
-- 3.2.3w: Introduce **progress bars** and other interactive elements.
-- 3.2.7w: Improve response rendering + screenshot formatting
-
----
-
-## **Version 3.3w — Memory Management 2**
-**Expected Release:** November 15th, 2026
-
-- Allow users to **edit saved information**.
-- Allow users to **delete saved information**.
-- Introduce **temporary chats** and guest mode with no sign-in that are not saved to storage.
-- Library button will be reworked and/or will have added functionality.
+- Introduced **temporary chats** and guest mode with no sign-in that are not saved to storage.
+- Library button was reworked into the Calendar (3.4w).
 
 ---
 
 ## **Version 3.4w — AI Productivity Tools**
-**Expected Release:** TBD
+**Release Date:** November 9th, 2026
 
-- Create task lists and reminders.
-- Introduce schedules and study plans.
-- Add reusable templates.
-- Support document summarization and question answering.
-- Allow users to upload PDFs, Word documents, and other supported files.
+- Created task lists and reminders.
+- Introduced schedules and the Calendar.
+- Supported document summarization and question answering.
+- Allowed users to upload PDFs, Word documents, and other supported files.
 
-**Note:** Selected features may be implemented before versions 2.99w and 3.0w.
+
+# 🟡 ROSEN AI — CURRENT UPDATES
 
 ---
 
 ## **Version 2.99w — Final Bug Fixes**
-**Expected Release:** Before 3.0w
+**Expected Release:** November 16th, 2026
 
 - Fix remaining bugs before the phone release.
 - Stabilize existing features.
 - Test the application and prepare for release.
+- Optimize and fix issues with 3.2w - 3.4w
+
+---
+
+# 🔵 ROSEN AI — FUTURE UPDATES
 
 ---
 
@@ -2475,7 +2462,7 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 3.1w — Post-Release Bug Fixes**
+## **Version 3.1w/M — Post-Release Bug Fixes**
 **Expected Release:** TBD
 
 - Address issues discovered after the 3.0w release.
@@ -2484,12 +2471,20 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 3.5w — Rosen Voice**
+## **Version 3.5w/M — Rosen Voice**
 **Expected Release:** TBD
 
 - Introduce **speech-to-text functionality**.
 - Allow users to record their voice and send spoken input to Rosen as text.
 - Provide a voice-input experience similar to ChatGPT and Gemini.
+
+---
+
+## **Version 3.5.5w/M - Bug Fix Reservation**
+**Expected Release:** After Version 3.5w/M
+
+- Reserving space and time for bug fixing and troubleshooting.
+- Reserving space and time for optimization
 
 ---
 
@@ -2499,14 +2494,9 @@ if st.session_state.page == "update_log":
 - Allow users to **choose Rosen's conversational personality**.
 - Introduce customizable interaction styles.
 - Allow users to select their preferred way of interacting with Rosen.
+- Possible to be canceled.
 
 ---
-
-## **Version 3.7w - Video Generation**
-**Expected Release:** TBD
-
-- Video Generation from an API key
-- May be cancelled if too difficult to code
 
 """)
     if st.button("← Back to Chat", use_container_width=True):
