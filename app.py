@@ -1268,7 +1268,7 @@ def is_quiz_request(user_text):
 
 
 def render_response_content(content, key_prefix):
-    """Render Markdown plus Rosen's optional interactive UI blocks."""
+    """Render Markdown plus Rosen's optional interactive UI blocks.""",
     """Render Rosen text, interactive quiz payloads, and clickable task lists."""
     content = clean_latex_for_streamlit(content or "")
     quiz_match = re.search(r"\[\[ROSEN_QUIZ\]\](.*?)\[\[\/ROSEN_QUIZ\]\]", content, flags=re.DOTALL)
