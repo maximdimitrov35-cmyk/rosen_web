@@ -2399,6 +2399,34 @@ if st.session_state.page == "calendar":
                     for task in day_tasks:
                         due_t = task["due_local"].strftime("%I:%M %p").lstrip("0")
                         st.markdown(f"⏰ **{task.get('text', '')}**\n`Due {due_t}`")
+        with st.expander("🤝 Share Calendar Access", expanded=False):
+            with st.form("share_calendar_form"):
+                recipient = st.text_input("Recipient Email", placeholder="john.doe@gmail.com")
+        
+                c_s1, c_s2 = st.columns(2)
+                with c_s1:
+                    share_start = st.date_input("Share From Date", value=st.session_state.calendar_view_monday)
+                with c_s2:
+                    share_end = st.date_input("Share To Date", value=st.session_state.calendar_view_monday + timedelta(days=6))
+            
+                send_share_btn = st.form_submit_button("Grant Access", use_container_width=True)
+        
+    if send_share_btn:
+        recipient_clean = recipient.strip().lower()
+        if not recipient_clean or "@" not in recipient_clean:
+            st.error("Please enter a valid email address.")
+        elif share_end < share_start:
+            st.error("End date cannot be earlier than start date.")
+        else:
+            db.collection("calendar_shares").add({
+                "owner_email": current_user_email,
+                "recipient_email": recipient_clean,
+                "start_date": share_start.isoformat(),
+                "end_date": share_end.isoformat(),
+                "created_at": firestore.SERVER_TIMESTAMP,
+            })
+            st.success(f"Successfully shared calendar ({share_start} to {share_end}) with {recipient_clean}!")
+            st.rerun()
         st.write("")
     st.stop()
 
