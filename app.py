@@ -2066,13 +2066,21 @@ if st.session_state.page == "calendar":
     with schedule_tab:
         st.markdown("### Create a schedule")
         with st.form("rosen_calendar_event_form", clear_on_submit=True):
-            event_title = st.text_input("Event title", placeholder="e.g. Study chemistry")
+            event_title = st.text_input("Event title", placeholder="e.g. Biology 111")
             event_date = st.date_input("Date", value=today_local, key="calendar_new_date")
             start_col, end_col = st.columns(2)
             with start_col:
                 event_start = st.time_input("Starts", value=datetime.now(user_tz).replace(second=0, microsecond=0).time(), key="calendar_new_start")
             with end_col:
                 event_end = st.time_input("Ends", value=(datetime.now(user_tz) + timedelta(hours=1)).replace(second=0, microsecond=0).time(), key="calendar_new_end")
+            
+            # New Recurrence Option
+            recurrence_option = st.selectbox(
+                "Repeat", 
+                ["Does not repeat", "Weekly (for 16 weeks / semester)"],
+                index=0
+            )
+            
             event_notes = st.text_area("Notes (optional)", max_chars=500)
             save_event = st.form_submit_button("Save to Calendar", use_container_width=True)
 
@@ -2080,21 +2088,28 @@ if st.session_state.page == "calendar":
             if not event_title.strip():
                 st.error("Give this event a title first.")
             else:
-                start_local = datetime.combine(event_date, event_start, tzinfo=user_tz)
-                end_local = datetime.combine(event_date, event_end, tzinfo=user_tz)
-                if end_local <= start_local:
+                start_local_base = datetime.combine(event_date, event_start, tzinfo=user_tz)
+                end_local_base = datetime.combine(event_date, event_end, tzinfo=user_tz)
+                if end_local_base <= start_local_base:
                     st.error("The end time must be later than the start time.")
                 else:
-                    event_ref.add({
-                        "title": event_title.strip()[:120],
-                        "notes": event_notes.strip()[:500],
-                        "start": start_local.astimezone(timezone.utc),
-                        "end": end_local.astimezone(timezone.utc),
-                        "created_at": firestore.SERVER_TIMESTAMP,
-                    })
-                    st.session_state.calendar_month = event_date.replace(day=1)
-                    st.session_state.calendar_selected_date = event_date
-                    st.success("Event added to your calendar.")
+                    # Determine how many instances to create
+                    total_instances = 16 if recurrence_option == "Weekly (for 16 weeks / semester)" else 1
+                    
+                    for i in range(total_instances):
+                        current_start = start_local_base + timedelta(weeks=i)
+                        current_end = end_local_base + timedelta(weeks=i)
+                        
+                        event_ref.add({
+                            "title": event_title.strip()[:120],
+                            "notes": event_notes.strip()[:500],
+                            "start": current_start.astimezone(timezone.utc),
+                            "end": current_end.astimezone(timezone.utc),
+                            "created_at": firestore.SERVER_TIMESTAMP,
+                        })
+                    
+                    st.session_state.calendar_view_monday = event_date - timedelta(days=event_date.weekday())
+                    st.success(f"Added {total_instances} recurring event(s) to your calendar!")
                     st.rerun()
 
     with calendar_tab:
