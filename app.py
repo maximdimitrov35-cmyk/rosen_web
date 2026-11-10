@@ -2075,11 +2075,43 @@ if st.session_state.page == "calendar":
                 event_end = st.time_input("Ends", value=(datetime.now(user_tz) + timedelta(hours=1)).replace(second=0, microsecond=0).time(), key="calendar_new_end")
             
             # New Recurrence Option
-            recurrence_option = st.selectbox(
+            repeat_type = st.selectbox(
                 "Repeat", 
-                ["Does not repeat", "Weekly (for 16 weeks / semester)"],
+                ["Does not repeat", "Daily", "Weekly", "Monthly", "Yearly"],
                 index=0
             )
+
+            recur_interval = 1
+            end_mode = "Never"
+            end_date_val = today_local + timedelta(days=90)
+            end_occurrences = 16
+
+            if repeat_type != "Does not repeat":
+                with st.expander("⚙️ Custom Recurrence Settings", expanded=True):
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        recur_interval = st.number_input("Repeat every", min_value=1, max_value=99, value=1, step=1)
+                    with c2:
+                        unit_label = {
+                            "Daily": "day(s)", 
+                            "Weekly": "week(s)", 
+                            "Monthly": "month(s)", 
+                            "Yearly": "year(s)"
+                        }[repeat_type]
+                        st.markdown(f"<p style='padding-top: 28px; margin: 0;'>{unit_label}</p>", unsafe_allow_html=True)
+
+                    st.markdown("**Ends**")
+                    end_mode = st.radio(
+                        "Ends condition", 
+                        ["Never", "On date", "After occurrences"], 
+                        label_visibility="collapsed",
+                        horizontal=True
+                    )
+
+                    if end_mode == "On date":
+                        end_date_val = st.date_input("End date", value=today_local + timedelta(days=90))
+                    elif end_mode == "After occurrences":
+                        end_occurrences = st.number_input("Number of occurrences", min_value=1, max_value=365, value=16, step=1)
             
             event_notes = st.text_area("Notes (optional)", max_chars=500)
             save_event = st.form_submit_button("Save to Calendar", use_container_width=True)
@@ -2093,23 +2125,62 @@ if st.session_state.page == "calendar":
                 if end_local_base <= start_local_base:
                     st.error("The end time must be later than the start time.")
                 else:
-                    # Determine how many instances to create
-                    total_instances = 16 if recurrence_option == "Weekly (for 16 weeks / semester)" else 1
+                    generated_starts = []
+                    generated_ends = []
                     
-                    for i in range(total_instances):
-                        current_start = start_local_base + timedelta(weeks=i)
-                        current_end = end_local_base + timedelta(weeks=i)
+                    if repeat_type == "Does not repeat":
+                        generated_starts.append(start_local_base)
+                        generated_ends.append(end_local_base)
+                    else:
+                        cur_start = start_local_base
+                        cur_end = end_local_base
+                        max_safety_limit = 365  # Safety guardrail against infinite loops
+                        count = 0
                         
+                        while count < max_safety_limit:
+                            if end_mode == "After occurrences" and count >= end_occurrences:
+                                break
+                            if end_mode == "On date" and cur_start.date() > end_date_val:
+                                break
+                                
+                            generated_starts.append(cur_start)
+                            generated_ends.append(cur_end)
+                            count += 1
+                            
+                            if repeat_type == "Daily":
+                                cur_start += timedelta(days=recur_interval)
+                                cur_end += timedelta(days=recur_interval)
+                            elif repeat_type == "Weekly":
+                                cur_start += timedelta(weeks=recur_interval)
+                                cur_end += timedelta(weeks=recur_interval)
+                            elif repeat_type == "Monthly":
+                                month = cur_start.month + recur_interval
+                                year = cur_start.year + (month - 1) // 12
+                                month = (month - 1) % 12 + 1
+                                day = min(cur_start.day, calendar_module.monthrange(year, month)[1])
+                                
+                                dur = cur_end - cur_start
+                                cur_start = cur_start.replace(year=year, month=month, day=day)
+                                cur_end = cur_start + dur
+                            elif repeat_type == "Yearly":
+                                dur = cur_end - cur_start
+                                try:
+                                    cur_start = cur_start.replace(year=cur_start.year + recur_interval)
+                                except ValueError:
+                                    cur_start = cur_start.replace(year=cur_start.year + recur_interval, day=28)
+                                cur_end = cur_start + dur
+
+                    for s_dt, e_dt in zip(generated_starts, generated_ends):
                         event_ref.add({
                             "title": event_title.strip()[:120],
                             "notes": event_notes.strip()[:500],
-                            "start": current_start.astimezone(timezone.utc),
-                            "end": current_end.astimezone(timezone.utc),
+                            "start": s_dt.astimezone(timezone.utc),
+                            "end": e_dt.astimezone(timezone.utc),
                             "created_at": firestore.SERVER_TIMESTAMP,
                         })
                     
                     st.session_state.calendar_view_monday = event_date - timedelta(days=event_date.weekday())
-                    st.success(f"Added {total_instances} recurring event(s) to your calendar!")
+                    st.success(f"Successfully added {len(generated_starts)} event instance(s) to your calendar!")
                     st.rerun()
 
     with calendar_tab:
