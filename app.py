@@ -2178,6 +2178,7 @@ if st.session_state.page == "calendar":
 
     user_tz = get_user_timezone()
     today_local = datetime.now(user_tz).date()
+    current_user_email = st.session_state.user.get("email", "").lower()
     
     # Find Monday of the current week
     current_monday = today_local - timedelta(days=today_local.weekday())
@@ -2203,7 +2204,6 @@ if st.session_state.page == "calendar":
             with end_col:
                 event_end = st.time_input("Ends", value=(datetime.now(user_tz) + timedelta(hours=1)).replace(second=0, microsecond=0).time(), key="calendar_new_end")
             
-            # New Recurrence Option
             repeat_type = st.selectbox(
                 "Repeat", 
                 ["Does not repeat", "Daily", "Weekly", "Monthly", "Yearly"],
@@ -2263,7 +2263,7 @@ if st.session_state.page == "calendar":
                     else:
                         cur_start = start_local_base
                         cur_end = end_local_base
-                        max_safety_limit = 365  # Safety guardrail against infinite loops
+                        max_safety_limit = 365
                         count = 0
                         
                         while count < max_safety_limit:
@@ -2334,7 +2334,13 @@ if st.session_state.page == "calendar":
                 today = datetime.now(user_tz).date()
                 st.session_state.calendar_view_monday = today - timedelta(days=today.weekday())
                 st.rerun()
-        # Fetch events and tasks for the 7-day window
+
+        # Fetch own events and tasks for the 7-day window
+        week_start_date = current_monday
+        week_end_date = current_sunday
+        week_start_utc = datetime.combine(week_start_date, datetime.min.time(), tzinfo=user_tz).astimezone(timezone.utc)
+        week_end_utc = datetime.combine(week_end_date, datetime.max.time(), tzinfo=user_tz).astimezone(timezone.utc)
+
         try:
             event_docs = list(event_ref.stream())
             task_docs = list(task_ref.stream())
@@ -2348,6 +2354,36 @@ if st.session_state.page == "calendar":
             start = data.get("start")
             if start:
                 events.append({"id": doc.id, **data, "start_local": start.astimezone(user_tz)})
+
+        # Fetch shared calendar events overlapping this week
+        try:
+            shared_shares = db.collection("calendar_shares")\
+                .where("recipient_email", "==", current_user_email)\
+                .stream()
+
+            for share_doc in shared_shares:
+                s_data = share_doc.to_dict()
+                s_start = datetime.fromisoformat(s_data["start_date"]).date()
+                s_end = datetime.fromisoformat(s_data["end_date"]).date()
+                
+                if s_start <= week_end_date and s_end >= week_start_date:
+                    owner_email = s_data["owner_email"]
+                    owner_events = db.collection("users").document(owner_email).collection("calendar_events")\
+                        .where("start", ">=", week_start_utc)\
+                        .where("start", "<=", week_end_utc)\
+                        .stream()
+                        
+                    for ev in owner_events:
+                        e_dict = ev.to_dict()
+                        e_dict["id"] = ev.id
+                        e_dict["is_shared"] = True
+                        e_dict["owner"] = owner_email
+                        start_dt = e_dict.get("start")
+                        if start_dt:
+                            e_dict["start_local"] = start_dt.astimezone(user_tz)
+                            events.append(e_dict)
+        except Exception:
+            logging.exception("Could not load shared calendar events")
 
         tasks = []
         for doc in task_docs:
@@ -2388,17 +2424,23 @@ if st.session_state.page == "calendar":
                     for event in day_events:
                         start_t = event["start_local"].strftime("%I:%M %p").lstrip("0")
                         
-                        cols_event = st.columns([0.8, 0.2])
-                        with cols_event[0]:
-                            st.markdown(f"📅 **{event.get('title', '')}**\n`{start_t}`")
-                        with cols_event[1]:
-                            if st.button("🚮", key=f"del_ev_{event['id']}", help="Delete event"):
-                                event_ref.document(event["id"]).delete()
-                                st.rerun()
-                                
+                        if event.get("is_shared"):
+                            owner_short = event["owner"].split("@")[0]
+                            st.markdown(f"👥 **{event.get('title', '')}**\n`{start_t} (via {owner_short})`")
+                        else:
+                            cols_event = st.columns([0.8, 0.2])
+                            with cols_event[0]:
+                                st.markdown(f"📅 **{event.get('title', '')}**\n`{start_t}`")
+                            with cols_event[1]:
+                                if st.button("🚮", key=f"del_ev_{event['id']}", help="Delete event"):
+                                    event_ref.document(event["id"]).delete()
+                                    st.rerun()
+                                    
                     for task in day_tasks:
                         due_t = task["due_local"].strftime("%I:%M %p").lstrip("0")
                         st.markdown(f"⏰ **{task.get('text', '')}**\n`Due {due_t}`")
+
+        st.divider()
         with st.expander("🤝 Share Calendar Access", expanded=False):
             with st.form("share_calendar_form"):
                 recipient = st.text_input("Recipient Email", placeholder="john.doe@gmail.com")
@@ -2411,23 +2453,23 @@ if st.session_state.page == "calendar":
             
                 send_share_btn = st.form_submit_button("Grant Access", use_container_width=True)
         
-    if send_share_btn:
-        recipient_clean = recipient.strip().lower()
-        if not recipient_clean or "@" not in recipient_clean:
-            st.error("Please enter a valid email address.")
-        elif share_end < share_start:
-            st.error("End date cannot be earlier than start date.")
-        else:
-            db.collection("calendar_shares").add({
-                "owner_email": current_user_email,
-                "recipient_email": recipient_clean,
-                "start_date": share_start.isoformat(),
-                "end_date": share_end.isoformat(),
-                "created_at": firestore.SERVER_TIMESTAMP,
-            })
-            st.success(f"Successfully shared calendar ({share_start} to {share_end}) with {recipient_clean}!")
-            st.rerun()
-        st.write("")
+        if locals().get("send_share_btn") and send_share_btn:
+            recipient_clean = recipient.strip().lower()
+            if not recipient_clean or "@" not in recipient_clean:
+                st.error("Please enter a valid email address.")
+            elif share_end < share_start:
+                st.error("End date cannot be earlier than start date.")
+            else:
+                db.collection("calendar_shares").add({
+                    "owner_email": current_user_email,
+                    "recipient_email": recipient_clean,
+                    "start_date": share_start.isoformat(),
+                    "end_date": share_end.isoformat(),
+                    "created_at": firestore.SERVER_TIMESTAMP,
+                })
+                st.success(f"Successfully shared calendar ({share_start} to {share_end}) with {recipient_clean}!")
+                st.rerun()
+                
     st.stop()
 
 
