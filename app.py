@@ -2049,8 +2049,12 @@ if st.session_state.page == "calendar":
 
     user_tz = get_user_timezone()
     today_local = datetime.now(user_tz).date()
-    if "calendar_month" not in st.session_state:
-        st.session_state.calendar_month = today_local.replace(day=1)
+    
+    # Find Monday of the current week
+    current_monday = today_local - timedelta(days=today_local.weekday())
+    
+    if "calendar_view_monday" not in st.session_state:
+        st.session_state.calendar_view_monday = current_monday
     if "calendar_selected_date" not in st.session_state:
         st.session_state.calendar_selected_date = today_local
 
@@ -2094,23 +2098,28 @@ if st.session_state.page == "calendar":
                     st.rerun()
 
     with calendar_tab:
-        nav_left, nav_label, nav_right = st.columns([1, 3, 1])
-        with nav_left:
-            if st.button("←", key="calendar_prev_month", use_container_width=True):
-                current = st.session_state.calendar_month
-                st.session_state.calendar_month = (current.replace(day=1) - timedelta(days=1)).replace(day=1)
-                st.rerun()
-        with nav_label:
-            st.markdown(f"### {st.session_state.calendar_month.strftime('%B %Y')}")
-        with nav_right:
-            if st.button("→", key="calendar_next_month", use_container_width=True):
-                current = st.session_state.calendar_month
-                days_in_month = calendar_module.monthrange(current.year, current.month)[1]
-                st.session_state.calendar_month = (current.replace(day=days_in_month) + timedelta(days=1)).replace(day=1)
-                st.rerun()
+        # Week Navigation Header
+        current_monday = st.session_state.calendar_view_monday
+        current_sunday = current_monday + timedelta(days=6)
 
-        month_start = st.session_state.calendar_month
-        month_end = month_start.replace(day=calendar_module.monthrange(month_start.year, month_start.month)[1])
+        nav_prev, nav_title, nav_next, nav_today = st.columns([1, 4, 1, 1])
+        with nav_prev:
+            if st.button("◀ Prev", key="calendar_prev_week", use_container_width=True):
+                st.session_state.calendar_view_monday = current_monday - timedelta(weeks=1)
+                st.rerun()
+        with nav_title:
+            date_range_str = f"{current_monday.strftime('%B %d')} – {current_sunday.strftime('%B %d, %Y')}"
+            st.markdown(f"<h3 style='text-align: center; margin: 0;'>{date_range_str}</h3>", unsafe_allow_html=True)
+        with nav_next:
+            if st.button("Next ▶", key="calendar_next_week", use_container_width=True):
+                st.session_state.calendar_view_monday = current_monday + timedelta(weeks=1)
+                st.rerun()
+        with nav_today:
+            if st.button("Today", key="calendar_today_week", use_container_width=True):
+                today = datetime.now(user_tz).date()
+                st.session_state.calendar_view_monday = today - timedelta(days=today.weekday())
+                st.rerun()
+        # Fetch events and tasks for the 7-day window
         try:
             event_docs = list(event_ref.stream())
             task_docs = list(task_ref.stream())
@@ -2132,204 +2141,38 @@ if st.session_state.page == "calendar":
             if due and not data.get("done"):
                 tasks.append({"id": doc.id, **data, "due_local": due.astimezone(user_tz)})
 
-        weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        header_cols = st.columns(7)
-        for col, day_name in zip(header_cols, weekdays):
-            col.caption(day_name)
+        days_of_week = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+        cols = st.columns(7)
 
-        month_grid = calendar_module.monthcalendar(month_start.year, month_start.month)
-        for week_index, week in enumerate(month_grid):
-            day_cols = st.columns(7)
-            for day_col, day_number in zip(day_cols, week):
-                with day_col:
-                    if day_number == 0:
-                        st.write(" ")
-                        continue
-                    this_date = month_start.replace(day=day_number)
-                    event_count = sum(1 for e in events if e["start_local"].date() == this_date)
-                    task_count = sum(1 for t in tasks if t["due_local"].date() == this_date)
-                    label = f"**{day_number}**"
-                    if event_count:
-                        label += f"\\n📅 {event_count}"
-                    if task_count:
-                        label += f"\\n⏰ {task_count}"
-                    if st.button(f"{day_number}" + (f" · {event_count + task_count}" if event_count + task_count else ""), key=f"calendar_day_{this_date.isoformat()}", use_container_width=True):
-                        st.session_state.calendar_selected_date = this_date
-                        st.rerun()
-
-        selected_date = st.session_state.calendar_selected_date
-        st.divider()
-        st.markdown(f"### {selected_date.strftime('%A, %B %-d, %Y')}")
-        day_events = sorted(
-            [e for e in events if e["start_local"].date() == selected_date],
-            key=lambda e: e["start_local"],
-        )
-        day_tasks = sorted(
-            [t for t in tasks if t["due_local"].date() == selected_date],
-            key=lambda t: t["due_local"],
-        )
-
-        if not day_events and not day_tasks:
-            st.caption("Nothing scheduled for this day.")
-        for event in day_events:
-            with st.container(border=True):
-                start_text = event["start_local"].strftime("%I:%M %p").lstrip("0")
-                end_value = event.get("end")
-                end_text = end_value.astimezone(user_tz).strftime("%I:%M %p").lstrip("0") if end_value else ""
-                st.markdown(f"**📅 {event.get('title', 'Untitled event')}**")
-                st.caption(f"{start_text}" + (f" – {end_text}" if end_text else ""))
-                if event.get("notes"):
-                    st.write(event["notes"])
-                if st.button("Delete event", key=f"delete_calendar_event_{event['id']}"):
-                    event_ref.document(event["id"]).delete()
-                    st.rerun()
-
-        for task in day_tasks:
-            st.markdown(f"⏰ **{task.get('text', 'Task')}** · due {task['due_local'].strftime('%I:%M %p').lstrip('0')}")
-
-    st.stop()
-
-
-# ============================================================
-# Tasks (CLOUD PERSISTED PER-USER CHECKLIST + DEADLINES)
-# ============================================================
-
-if st.session_state.page == "tasks":
-    st.title("Tasks 📝")
-    if st.session_state.get("guest_mode"):
-        st.info("Tasks are available after you log in. Guest mode does not save task data.")
-        if st.button("⬅ Back to Chat", use_container_width=True, key="guest_tasks_back"):
-            st.session_state.page = "calendar"
-            st.rerun()
-        st.stop()
-
-    # Securely point to a tasks collection nested under the specific user's UID
-    user_tasks_ref = get_tasks_collection()
-    user_tz = get_user_timezone()
-    now_local = datetime.now(user_tz)
-    tz_label = getattr(user_tz, "key", "UTC")
-
-    # 1. NEW INTERACTIVE TASK CREATOR
-    st.markdown("### ＋ Create New Task")
-    with st.form(key="rosen_task_form", clear_on_submit=True):
-        task_text = st.text_input(
-            "Task description",
-            label_visibility="collapsed",
-            placeholder="What needs to get done next, nephew?..."
-        )
-        has_deadline = st.checkbox("Set a deadline")
-        col_date, col_time = st.columns(2)
-        with col_date:
-            deadline_date = st.date_input("Due date", value=now_local.date())
-        with col_time:
-            deadline_time = st.time_input(
-                "Due time",
-                value=(now_local + timedelta(hours=1)).time().replace(second=0, microsecond=0),
-                step=300
-            )
-        submit_btn = st.form_submit_button("Add Task", use_container_width=True)
-        st.caption(f"Deadlines use your timezone: {tz_label}")
-
-    if submit_btn and task_text.strip():
-        new_task = {
-            "text": task_text.strip(),
-            "done": False,
-            "deadline": None,
-            "created_at": firestore.SERVER_TIMESTAMP
-        }
-        if has_deadline:
-            deadline_dt = datetime.combine(deadline_date, deadline_time, tzinfo=user_tz)
-            if deadline_dt <= datetime.now(user_tz):
-                st.error("That deadline is already in the past. Pick a later date or time.")
-                new_task = None
-            else:
-                new_task["deadline"] = deadline_dt.astimezone(timezone.utc)
-        if new_task is not None:
-            # Add to user's private collection in Firestore
-            user_tasks_ref.add(new_task)
-            st.session_state.pop("rosen_reminder_cache", None)
-            st.rerun()
-
-    st.divider()
-
-    # Browser notification permission + explanation
-    st.components.v1.html(NOTIFY_BUTTON_HTML, height=50)
-    st.caption(
-        f"You get a notification {REMINDER_LEAD_MINUTES} minutes before a deadline "
-        "while Росен is open in a browser tab."
-    )
-
-    # 2. PULL LIVE TASKS FROM FIRESTORE
-    try:
-        # Fetch documents ordered by creation date
-        task_docs = list(user_tasks_ref.order_by("created_at", direction=firestore.Query.ASCENDING).stream())
-    except Exception:
-        # Fallback if index isn't built yet
-        task_docs = list(user_tasks_ref.stream())
-
-    # Separate into working lists
-    active_items = []
-    completed_items = []
-
-    for doc in task_docs:
-        t_data = doc.to_dict()
-        t_data["id"] = doc.id  # Save document ID for targeted updates
-        if t_data.get("done", False):
-            completed_items.append(t_data)
-        else:
-            active_items.append(t_data)
-
-    # Soonest deadline first; tasks without a deadline stay in creation order at the end.
-    far_future = datetime.max.replace(tzinfo=timezone.utc)
-    active_items.sort(key=lambda t: t.get("deadline") or far_future)
-
-    # 3. SEPARATED INTERACTIVE CHECKLIST COLUMNS
-    col_active, col_done = st.columns(2)
-
-    with col_active:
-        st.markdown("#### ⏳ Active Tasks")
-        if not active_items:
-            st.caption("No pending items. Everything is clean!")
-
-        for item in active_items:
-            row_check, row_delete = st.columns([0.85, 0.15])
-            label = item["text"] + deadline_suffix(item.get("deadline"), user_tz, False)
-            with row_check:
-                # Toggling updates this exact document in the user's Firestore cloud directory
-                if st.checkbox(label, value=False, key=f"task_{item['id']}"):
-                    user_tasks_ref.document(item["id"]).update({"done": True})
-                    st.session_state.pop("rosen_reminder_cache", None)
-                    st.rerun()
-            with row_delete:
-                if st.button("🗑", key=f"delete_task_{item['id']}", help="Delete task"):
-                    user_tasks_ref.document(item["id"]).delete()
-                    st.session_state.pop("rosen_reminder_cache", None)
-                    st.rerun()
-
-    with col_done:
-        st.markdown("#### ✅ Completed")
-        if not completed_items:
-            st.caption("Finished tasks will appear here.")
-
-        for item in completed_items:
-            row_check, row_delete = st.columns([0.85, 0.15])
-            label = f"~~{item['text']}~~" + deadline_suffix(item.get("deadline"), user_tz, True)
-            with row_check:
-                # Unchecking moves it back to the active pile in the cloud
-                if not st.checkbox(label, value=True, key=f"task_{item['id']}"):
-                    user_tasks_ref.document(item["id"]).update({"done": False})
-                    st.session_state.pop("rosen_reminder_cache", None)
-                    st.rerun()
-            with row_delete:
-                if st.button("🗑", key=f"delete_task_{item['id']}", help="Delete task"):
-                    user_tasks_ref.document(item["id"]).delete()
-                    st.session_state.pop("rosen_reminder_cache", None)
-                    st.rerun()
-
-    st.write("")
-    if st.button("⬅ Back to Chat", use_container_width=True, key="tasks_back"):
-        st.session_state.page = "calendar"
-        st.rerun()
+        for i, col in enumerate(cols):
+            day_date = current_monday + timedelta(days=i)
+            is_today = day_date == datetime.now(user_tz).date()
+            
+            with col:
+                header_color = "#8b7cff" if is_today else "inherit"
+                st.markdown(
+                    f"<div style='text-align: center; padding: 6px; border-bottom: 2px solid rgba(140, 130, 190, 0.2);'>"
+                    f"<div style='font-size: 11px; font-weight: bold; opacity: 0.7;'>{days_of_week[i]}</div>"
+                    f"<div style='font-size: 18px; font-weight: bold; color: {header_color};'>{day_date.day}</div>"
+                    f"</div>",
+                    unsafe_allow_html=True
+                )
+                
+                with st.container(height=350):
+                    day_events = [e for e in events if e["start_local"].date() == day_date]
+                    day_tasks = [t for t in tasks if t["due_local"].date() == day_date]
+                    
+                    if not day_events and not day_tasks:
+                        st.caption("No events")
+                    
+                    for event in day_events:
+                        start_t = event["start_local"].strftime("%I:%M %p").lstrip("0")
+                        st.markdown(f"📅 **{event.get('title', '')}**\n`{start_t}`")
+                    
+                    for task in day_tasks:
+                        due_t = task["due_local"].strftime("%I:%M %p").lstrip("0")
+                        st.markdown(f"⏰ **{task.get('text', '')}**\n`Due {due_t}`")
+        st.write("")
     st.stop()
 
 
