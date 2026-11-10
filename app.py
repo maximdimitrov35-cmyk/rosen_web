@@ -1952,8 +1952,8 @@ with st.sidebar:
     if st.button("🗓️Calendar", use_container_width=True, key="nav_calendar"):
         st.session_state.page = "calendar"
         st.rerun()
-    if st.button("📖  Library", use_container_width=True, key="nav_library"):
-        st.session_state.page = "library"
+    if st.button("📝 Tasks", use_container_width=True, key="calendar_manage_tasks"):
+        st.session_state.page = "tasks"
         st.rerun()
     if st.button("📜  Update Log", use_container_width=True, key="nav_update_log"):
         st.session_state.page = "update_log"
@@ -2186,10 +2186,6 @@ if st.session_state.page == "calendar":
 
         for task in day_tasks:
             st.markdown(f"⏰ **{task.get('text', 'Task')}** · due {task['due_local'].strftime('%I:%M %p').lstrip('0')}")
-
-        if st.button("📝 Manage Tasks", use_container_width=True, key="calendar_manage_tasks"):
-            st.session_state.page = "tasks"
-            st.rerun()
 
     st.stop()
 
