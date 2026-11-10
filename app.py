@@ -2159,9 +2159,14 @@ if st.session_state.page == "calendar":
                 )
                 
                 with st.container(height=350):
-                    day_events = [e for e in events if e["start_local"].date() == day_date]
-                    day_tasks = [t for t in tasks if t["due_local"].date() == day_date]
-                    
+                    day_events = sorted(
+                        [e for e in events if e["start_local"].date() == day_date],
+                        key=lambda e: e["start_local"]
+                    )
+                    day_tasks = sorted(
+                        [t for t in tasks if t["due_local"].date() == day_date],
+                        key=lambda t: t["due_local"]
+                    )
                     if not day_events and not day_tasks:
                         st.caption("No events")
                     
