@@ -2172,7 +2172,7 @@ if st.session_state.page == "calendar":
                         with cols_event[0]:
                             st.markdown(f"📅 **{event.get('title', '')}**\n`{start_t}`")
                         with cols_event[1]:
-                            if st.button("🗑️", key=f"del_ev_{event['id']}", help="Delete event"):
+                            if st.button("🚮", key=f"del_ev_{event['id']}", help="Delete event"):
                                 event_ref.document(event["id"]).delete()
                                 st.rerun()
                                 
