@@ -2167,8 +2167,15 @@ if st.session_state.page == "calendar":
                     
                     for event in day_events:
                         start_t = event["start_local"].strftime("%I:%M %p").lstrip("0")
-                        st.markdown(f"📅 **{event.get('title', '')}**\n`{start_t}`")
-                    
+                        
+                        cols_event = st.columns([0.8, 0.2])
+                        with cols_event[0]:
+                            st.markdown(f"📅 **{event.get('title', '')}**\n`{start_t}`")
+                        with cols_event[1]:
+                            if st.button("🗑️", key=f"del_ev_{event['id']}", help="Delete event"):
+                                event_ref.document(event["id"]).delete()
+                                st.rerun()
+                                
                     for task in day_tasks:
                         due_t = task["due_local"].strftime("%I:%M %p").lstrip("0")
                         st.markdown(f"⏰ **{task.get('text', '')}**\n`Due {due_t}`")
