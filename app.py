@@ -2359,18 +2359,34 @@ if st.session_state.page == "calendar":
                 events.append({"id": doc.id, **data, "start_local": start.astimezone(user_tz)})
 
         # Fetch shared calendar events overlapping this week
+        shared_with_me = []
         try:
             shared_shares = db.collection("calendar_shares")\
                 .where("recipient_email", "==", current_user_email)\
                 .stream()
 
+            own_event_ids = {e["id"] for e in events}
+
             for share_doc in shared_shares:
-                s_data = share_doc.to_dict()
-                s_start = datetime.fromisoformat(s_data["start_date"]).date()
-                s_end = datetime.fromisoformat(s_data["end_date"]).date()
-                
-                if s_start <= week_end_date and s_end >= week_start_date:
-                    owner_email = s_data["owner_email"]
+                try:
+                    s_data = share_doc.to_dict() or {}
+                    shared_with_me.append({"ref": share_doc.reference, **s_data})
+
+                    owner_email = s_data.get("owner_email", "")
+                    if not owner_email or owner_email == current_user_email:
+                        continue
+
+                    s_start = datetime.fromisoformat(s_data["start_date"]).date()
+                    s_end = datetime.fromisoformat(s_data["end_date"]).date()
+
+                    if s_start > week_end_date or s_end < week_start_date:
+                        continue
+
+                    # Only fetch events inside the shared dates, never the whole week.
+                    overlap_start = max(week_start_date, s_start)
+                    overlap_end = min(week_end_date, s_end)
+                    share_start_utc = datetime.combine(overlap_start, datetime.min.time(), tzinfo=user_tz).astimezone(timezone.utc)
+                    share_end_utc = datetime.combine(overlap_end, datetime.max.time(), tzinfo=user_tz).astimezone(timezone.utc)
 
                     # Share docs store the owner's UID; legacy docs created before
                     # the UID fix are resolved once by email and patched in place.
@@ -2384,11 +2400,13 @@ if st.session_state.page == "calendar":
                             continue
 
                     owner_events = db.collection("users").document(owner_uid).collection("calendar_events")\
-                        .where("start", ">=", week_start_utc)\
-                        .where("start", "<=", week_end_utc)\
+                        .where("start", ">=", share_start_utc)\
+                        .where("start", "<=", share_end_utc)\
                         .stream()
-                        
+
                     for ev in owner_events:
+                        if ev.id in own_event_ids:
+                            continue
                         e_dict = ev.to_dict()
                         e_dict["id"] = ev.id
                         e_dict["is_shared"] = True
@@ -2397,6 +2415,9 @@ if st.session_state.page == "calendar":
                         if start_dt:
                             e_dict["start_local"] = start_dt.astimezone(user_tz)
                             events.append(e_dict)
+                            own_event_ids.add(ev.id)
+                except Exception:
+                    logging.exception("Could not process calendar share %s", share_doc.id)
         except Exception:
             logging.exception("Could not load shared calendar events")
 
@@ -2462,9 +2483,9 @@ if st.session_state.page == "calendar":
         
                 c_s1, c_s2 = st.columns(2)
                 with c_s1:
-                    share_start = st.date_input("Share From Date", value=st.session_state.calendar_view_monday)
+                    share_start = st.date_input("Share From Date", value=today_local)
                 with c_s2:
-                    share_end = st.date_input("Share To Date", value=st.session_state.calendar_view_monday + timedelta(days=6))
+                    share_end = st.date_input("Share To Date", value=today_local)
             
                 send_share_btn = st.form_submit_button("Grant Access", use_container_width=True)
         
@@ -2485,6 +2506,17 @@ if st.session_state.page == "calendar":
                 if recipient_record is None:
                     st.error("No Rosen account found with that email. Ask them to create an account first.")
                 else:
+                    # Replace any earlier share with this person so only one exists.
+                    try:
+                        previous_shares = db.collection("calendar_shares")\
+                            .where("owner_email", "==", current_user_email)\
+                            .where("recipient_email", "==", recipient_clean)\
+                            .stream()
+                        for old_doc in previous_shares:
+                            old_doc.reference.delete()
+                    except Exception:
+                        logging.exception("Could not clear previous calendar share")
+
                     db.collection("calendar_shares").add({
                         "owner_email": current_user_email,
                         "owner_uid": st.session_state.user["uid"],
@@ -2506,24 +2538,63 @@ if st.session_state.page == "calendar":
                 logging.exception("Could not load granted calendar shares")
                 granted_shares = []
 
-            if not granted_shares:
-                st.caption("You have not shared your calendar with anyone yet.")
-
+            st.markdown("**Access you granted**")
+            granted_by_recipient = {}
             for share_doc in granted_shares:
                 g_data = share_doc.to_dict() or {}
-                try:
-                    g_from = datetime.fromisoformat(g_data.get("start_date", "")).strftime("%b %d, %Y")
-                    g_to = datetime.fromisoformat(g_data.get("end_date", "")).strftime("%b %d, %Y")
-                    g_range = f"{g_from} – {g_to}"
-                except ValueError:
-                    g_range = "unknown dates"
+                granted_by_recipient.setdefault(g_data.get("recipient_email", "Unknown"), []).append((share_doc, g_data))
+
+            if not granted_by_recipient:
+                st.caption("You have not shared your calendar with anyone yet.")
+
+            for g_recipient, g_items in granted_by_recipient.items():
+                g_ranges = []
+                for _, g_data in g_items:
+                    try:
+                        g_from = datetime.fromisoformat(g_data.get("start_date", "")).strftime("%b %d")
+                        g_to = datetime.fromisoformat(g_data.get("end_date", "")).strftime("%b %d, %Y")
+                        g_ranges.append(f"{g_from} – {g_to}")
+                    except (TypeError, ValueError):
+                        g_ranges.append("unknown dates")
+                g_ranges = list(dict.fromkeys(g_ranges))
 
                 share_cols = st.columns([0.8, 0.2])
                 with share_cols[0]:
-                    st.markdown(f"👥 **{g_data.get('recipient_email', 'Unknown')}**\n`{g_range}`")
+                    st.markdown(f"👥 **{g_recipient}**\n`{'; '.join(g_ranges)}`")
                 with share_cols[1]:
-                    if st.button("🚮", key=f"del_share_{share_doc.id}", help="Revoke sharing"):
-                        share_doc.reference.delete()
+                    if st.button("🚮", key=f"del_share_{g_recipient}", help="Revoke all access for this person"):
+                        for old_doc, _ in g_items:
+                            old_doc.reference.delete()
+                        st.rerun()
+
+            st.markdown("**Calendars shared with you**")
+            incoming_by_owner = {}
+            for share in shared_with_me:
+                s_owner = share.get("owner_email", "")
+                if s_owner and s_owner != current_user_email:
+                    incoming_by_owner.setdefault(s_owner, []).append(share)
+
+            if not incoming_by_owner:
+                st.caption("Nobody has shared their calendar with you yet.")
+
+            for s_owner, s_items in incoming_by_owner.items():
+                s_ranges = []
+                for share in s_items:
+                    try:
+                        s_from = datetime.fromisoformat(share.get("start_date", "")).strftime("%b %d")
+                        s_to = datetime.fromisoformat(share.get("end_date", "")).strftime("%b %d, %Y")
+                        s_ranges.append(f"{s_from} – {s_to}")
+                    except (TypeError, ValueError):
+                        s_ranges.append("unknown dates")
+                s_ranges = list(dict.fromkeys(s_ranges))
+
+                share_cols = st.columns([0.8, 0.2])
+                with share_cols[0]:
+                    st.markdown(f"👥 **{s_owner}**\n`{'; '.join(s_ranges)}`")
+                with share_cols[1]:
+                    if st.button("🚮", key=f"del_incoming_{s_owner}", help="Remove this calendar from yours"):
+                        for s_item in s_items:
+                            s_item["ref"].delete()
                         st.rerun()
 
     st.stop()
@@ -2636,6 +2707,7 @@ if st.session_state.page == "update_log":
 - Add the functionality to view calendar in a week, month, or only a day.
 - Add deadlines and recurring events to the schedule
 - Introduced **shared calendar access** — share your calendar with family by email for a chosen date range.
+- Fixed sharing so only the shared dates appear, and either person can review or remove access.
 
 ---
 
