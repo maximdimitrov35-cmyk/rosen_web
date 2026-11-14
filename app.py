@@ -2168,7 +2168,7 @@ if st.session_state.page == "library":
 # ============================================================
 
 if st.session_state.page == "calendar":
-    st.title("🗓️ Calendar v1.0c")
+    st.title("🗓️ Calendar v2.0c")
     if st.session_state.get("guest_mode") or not st.session_state.get("user"):
         st.info("Calendar schedules are saved to your account. Log in to create and sync events.")
         if st.button("⬅ Back to Chat", use_container_width=True, key="guest_calendar_back"):
@@ -2342,7 +2342,10 @@ if st.session_state.page == "calendar":
         week_end_utc = datetime.combine(week_end_date, datetime.max.time(), tzinfo=user_tz).astimezone(timezone.utc)
 
         try:
-            event_docs = list(event_ref.stream())
+            event_docs = list(event_ref\
+                .where("start", ">=", week_start_utc)\
+                .where("start", "<=", week_end_utc)\
+                .stream())
             task_docs = list(task_ref.stream())
         except Exception:
             logging.exception("Could not load calendar data")
@@ -2368,7 +2371,19 @@ if st.session_state.page == "calendar":
                 
                 if s_start <= week_end_date and s_end >= week_start_date:
                     owner_email = s_data["owner_email"]
-                    owner_events = db.collection("users").document(owner_email).collection("calendar_events")\
+
+                    # Share docs store the owner's UID; legacy docs created before
+                    # the UID fix are resolved once by email and patched in place.
+                    owner_uid = s_data.get("owner_uid")
+                    if not owner_uid:
+                        try:
+                            owner_uid = auth.get_user_by_email(owner_email).uid
+                            share_doc.reference.set({"owner_uid": owner_uid}, merge=True)
+                        except Exception:
+                            logging.exception("Could not resolve calendar share owner %s", owner_email)
+                            continue
+
+                    owner_events = db.collection("users").document(owner_uid).collection("calendar_events")\
                         .where("start", ">=", week_start_utc)\
                         .where("start", "<=", week_end_utc)\
                         .stream()
@@ -2459,17 +2474,58 @@ if st.session_state.page == "calendar":
                 st.error("Please enter a valid email address.")
             elif share_end < share_start:
                 st.error("End date cannot be earlier than start date.")
+            elif recipient_clean == current_user_email:
+                st.error("That's your own email — no need to share with yourself.")
             else:
-                db.collection("calendar_shares").add({
-                    "owner_email": current_user_email,
-                    "recipient_email": recipient_clean,
-                    "start_date": share_start.isoformat(),
-                    "end_date": share_end.isoformat(),
-                    "created_at": firestore.SERVER_TIMESTAMP,
-                })
-                st.success(f"Successfully shared calendar ({share_start} to {share_end}) with {recipient_clean}!")
-                st.rerun()
-                
+                try:
+                    recipient_record = auth.get_user_by_email(recipient_clean)
+                except Exception:
+                    recipient_record = None
+
+                if recipient_record is None:
+                    st.error("No Rosen account found with that email. Ask them to create an account first.")
+                else:
+                    db.collection("calendar_shares").add({
+                        "owner_email": current_user_email,
+                        "owner_uid": st.session_state.user["uid"],
+                        "recipient_email": recipient_clean,
+                        "recipient_uid": recipient_record.uid,
+                        "start_date": share_start.isoformat(),
+                        "end_date": share_end.isoformat(),
+                        "created_at": firestore.SERVER_TIMESTAMP,
+                    })
+                    st.success(f"Successfully shared calendar ({share_start} to {share_end}) with {recipient_clean}!")
+                    st.rerun()
+
+        with st.expander("🤝 Manage Sharing", expanded=False):
+            try:
+                granted_shares = list(db.collection("calendar_shares")\
+                    .where("owner_email", "==", current_user_email)\
+                    .stream())
+            except Exception:
+                logging.exception("Could not load granted calendar shares")
+                granted_shares = []
+
+            if not granted_shares:
+                st.caption("You have not shared your calendar with anyone yet.")
+
+            for share_doc in granted_shares:
+                g_data = share_doc.to_dict() or {}
+                try:
+                    g_from = datetime.fromisoformat(g_data.get("start_date", "")).strftime("%b %d, %Y")
+                    g_to = datetime.fromisoformat(g_data.get("end_date", "")).strftime("%b %d, %Y")
+                    g_range = f"{g_from} – {g_to}"
+                except ValueError:
+                    g_range = "unknown dates"
+
+                share_cols = st.columns([0.8, 0.2])
+                with share_cols[0]:
+                    st.markdown(f"👥 **{g_data.get('recipient_email', 'Unknown')}**\n`{g_range}`")
+                with share_cols[1]:
+                    if st.button("🚮", key=f"del_share_{share_doc.id}", help="Revoke sharing"):
+                        share_doc.reference.delete()
+                        st.rerun()
+
     st.stop()
 
 
@@ -2579,6 +2635,7 @@ if st.session_state.page == "update_log":
 - Rework the calendar UI to be an open visualization of each day's tasks.
 - Add the functionality to view calendar in a week, month, or only a day.
 - Add deadlines and recurring events to the schedule
+- Introduced **shared calendar access** — share your calendar with family by email for a chosen date range.
 
 ---
 
