@@ -2890,6 +2890,15 @@ if st.session_state.page == "calendar":
             padding-right: 1rem !important;
         }
         .rosen-week-grid { min-width: 820px; }
+        /* Keep timestamp labels and event blocks on the same vertical grid. */
+        [data-testid="stMainBlockContainer"]:has(.rosen-week-grid)
+        [data-testid="stHorizontalBlock"] [data-testid="stVerticalBlock"] {
+            gap: 0 !important;
+        }
+
+        .rosen-time-label {
+            box-sizing: border-box;
+        }
         .rosen-day-heading {
             text-align:center; font-weight:700; padding:10px 2px;
             border-bottom:2px solid rgba(139,124,255,.35);
@@ -3011,7 +3020,11 @@ if st.session_state.page == "calendar":
                         on_click=select_google_calendar_event,
                         args=(event_id,),
                     )
-                    previous_bottom = max(previous_bottom, visible_top + duration_minutes)
+                    rendered_duration_minutes = block_height * 60 / minutes_per_hour_px
+                    previous_bottom = max(
+                        previous_bottom,
+                        visible_top + rendered_duration_minutes
+                    )
 
                 # Keep the remaining grid height so events retain their time-of-day position.
                 remaining = max(0, grid_end_hour * 60 - previous_bottom)
