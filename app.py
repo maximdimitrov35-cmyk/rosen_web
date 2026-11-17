@@ -2907,7 +2907,8 @@ if st.session_state.page == "calendar":
         .rosen-event-gap { width:100%; }
         </style>
         """, unsafe_allow_html=True)
-
+    def select_google_calendar_event(event_id):
+        st.session_state["google_calendar_selected_event_id"] = str(event_id)
         # Week view: each event is placed vertically according to its start time.
         # The event button opens the editor below the grid.
         grid_start_hour = 6
@@ -3002,14 +3003,14 @@ if st.session_state.page == "calendar":
                         f'}}</style>',
                         unsafe_allow_html=True,
                     )
-                    if st.button(
+                    st.button(
                         f"{time_label} · {title}",
                         key=f"week_event_{event_id}",
                         use_container_width=True,
                         type="secondary",
-                    ):
-                        st.session_state.google_calendar_selected_event_id = event_id
-                        st.rerun()
+                        on_click=select_google_calendar_event,
+                        args=(event_id,),
+                    )
                     previous_bottom = max(previous_bottom, visible_top + duration_minutes)
 
                 # Keep the remaining grid height so events retain their time-of-day position.
@@ -3290,7 +3291,7 @@ if st.session_state.page == "update_log":
 ---
 
 ## **Version 2.0c - Calendar Update 1**
-**Expected Release:** November 11th, 2026
+**Expected Release:** November 20th, 2026
 
 - Rework the calendar UI to be an open visualization of each day's tasks.
 - Add the functionality to view calendar in a week, month, or only a day.
@@ -3301,7 +3302,7 @@ if st.session_state.page == "update_log":
 ---
 
 ## **Version 2.99w — Final Bug Fixes**
-**Expected Release:** November 16th, 2026
+**Expected Release:** November 25th, 2026
 
 - Fix remaining bugs before the phone release.
 - Stabilize existing features.
@@ -3317,7 +3318,7 @@ if st.session_state.page == "update_log":
 ## **Version 3.0M — Official Phone Release**
 > **Note:** Instead of w for Website Version, Mobile Version will have a capital M.
 
-> **Expected Release:** December 1, 2026
+> **Expected Release:** December 31st, 2026
 
 - Officially release Rosen for phones.
 - Deliver a polished mobile experience.
