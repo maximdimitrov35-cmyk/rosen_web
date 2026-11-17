@@ -2907,8 +2907,8 @@ if st.session_state.page == "calendar":
         .rosen-event-gap { width:100%; }
         </style>
         """, unsafe_allow_html=True)
-    def select_google_calendar_event(event_id):
-        st.session_state["google_calendar_selected_event_id"] = str(event_id)
+def select_google_calendar_event(event_id):
+    st.session_state["google_calendar_selected_event_id"] = str(event_id)
         # Week view: each event is placed vertically according to its start time.
         # The event button opens the editor below the grid.
         grid_start_hour = 6
