@@ -5,3 +5,4 @@ requests
 extra-streamlit-components
 pillow
 groq
+cryptography
