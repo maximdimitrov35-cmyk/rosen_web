@@ -2859,8 +2859,8 @@ with calendar_tab:
         </style>
         """, unsafe_allow_html=True)
 
-    def select_google_calendar_event(event_id):
-        st.session_state["google_calendar_selected_event_id"] = str(event_id)
+        def select_google_calendar_event(event_id):
+            st.session_state["google_calendar_selected_event_id"] = str(event_id)
 
         grid_start_hour = 6
         grid_end_hour = 23
