@@ -2809,7 +2809,7 @@ if st.session_state.page == "calendar":
             st.error(f"Google Calendar could not load events: {str(exc)[:220]}")
             events = []
 
-    calendar_tab, create_tab = st.tabs(["🗓️ Week", "＋ Create Event"])
+calendar_tab, create_tab = st.tabs(["🗓️ Week", "＋ Create Event"])
     with calendar_tab:
         st.markdown("""
         <style>
@@ -2818,29 +2818,43 @@ if st.session_state.page == "calendar":
             padding-left: 1rem !important;
             padding-right: 1rem !important;
         }
-        .rosen-week-grid { min-width: 820px; }
-        [data-testid="stMainBlockContainer"]:has(.rosen-week-grid)
-        [data-testid="stHorizontalBlock"] [data-testid="stVerticalBlock"] {
-            gap: 0 !important;
+        .rosen-week-grid { min-width: 860px; }
+        .rosen-time-col {
+            position: relative;
         }
-        .rosen-time-label {
-            height: 72px; color: var(--text-color); opacity: .65;
-            font-size: 12px; text-align: right; padding: 0 7px 0 0;
+        .rosen-time-label-slot {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 120px;
+            box-sizing: border-box;
+            border-top: 1px solid rgba(128,128,128,.2);
+            text-align: right;
+            padding-right: 8px;
+            font-size: 12px;
+            color: var(--text-color);
+            opacity: .7;
+        }
+        .rosen-time-label-slot.half {
+            border-top: 1px dashed rgba(128,128,128,.1);
+        }
+        .rosen-day-col {
+            position: relative;
+            border-left: 1px solid rgba(128,128,128,.18);
             border-top: 1px solid rgba(128,128,128,.18);
+        }
+        .rosen-grid-slot {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 60px;
+            border-bottom: 1px dashed rgba(128,128,128,.1);
             box-sizing: border-box;
         }
         .rosen-day-heading {
             text-align: center; font-weight: 700; padding: 10px 2px;
             border-bottom: 2px solid rgba(139,124,255,.35);
             background: rgba(139,124,255,.06); border-radius: 8px 8px 0 0;
-        }
-        .rosen-allday-row {
-            background: rgba(139,124,255,.03);
-            border: 1px solid rgba(139,124,255,.2);
-            border-radius: 8px;
-            padding: 6px 4px;
-            margin-bottom: 12px;
-            font-size: 12px;
         }
         </style>
         """, unsafe_allow_html=True)
@@ -2850,13 +2864,13 @@ if st.session_state.page == "calendar":
 
         grid_start_hour = 6
         grid_end_hour = 23
-        minutes_per_hour_px = 72
+        minutes_per_hour_px = 120  # Larger time-spans
         grid_height = (grid_end_hour - grid_start_hour) * minutes_per_hour_px
 
         st.markdown('<div class="rosen-week-grid">', unsafe_allow_html=True)
         
-        # 1. Day Headings
-        header_cols = st.columns([0.48, 1, 1, 1, 1, 1, 1, 1], gap="small")
+        # Day Headers
+        header_cols = st.columns([0.5, 1, 1, 1, 1, 1, 1, 1], gap="small")
         with header_cols[0]:
             st.caption("TIME")
         day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -2869,39 +2883,118 @@ if st.session_state.page == "calendar":
                     unsafe_allow_html=True,
                 )
 
-        # 2. Separate All-Day Events Row
-        allday_cols = st.columns([0.48, 1, 1, 1, 1, 1, 1, 1], gap="small")
-        with allday_cols[0]:
-            st.markdown("<div style='font-size:11px;font-weight:600;opacity:0.7;padding-top:6px;text-align:right;'>ALL-DAY</div>", unsafe_allow_html=True)
+        grid_cols = st.columns([0.5, 1, 1, 1, 1, 1, 1, 1], gap="small")
         
-        for day_offset, col in enumerate(allday_cols[1:]):
+        # 1. Timeline Column (Hours & Half-Hours)
+        with grid_cols[0]:
+            time_col_html = [f'<div class="rosen-time-col" style="height: {grid_height}px;">']
+            for hour in range(grid_start_hour, grid_end_hour):
+                top_hour = (hour - grid_start_hour) * minutes_per_hour_px
+                label_hour = datetime.strptime(f"{hour:02d}:00", "%H:%M").strftime("%I %p").lstrip("0")
+                time_col_html.append(f'<div class="rosen-time-label-slot" style="top: {top_hour}px;">{label_hour}</div>')
+                
+                top_half = top_hour + (minutes_per_hour_px / 2)
+                label_half = datetime.strptime(f"{hour:02d}:30", "%H:%M").strftime("%I:%M %p").lstrip("0").lower()
+                time_col_html.append(f'<div class="rosen-time-label-slot half" style="top: {top_half}px;">{label_half}</div>')
+            time_col_html.append('</div>')
+            st.markdown("".join(time_col_html), unsafe_allow_html=True)
+
+        # 2. Day Columns & Events
+        for day_offset, col in enumerate(grid_cols[1:]):
             day = current_monday + timedelta(days=day_offset)
-            day_allday_events = []
+            day_events = []
             for event in events:
                 start_data = event.get("start", {})
-                if "date" in start_data:
-                    start_dt = parse_google_calendar_datetime(start_data.get("date"), user_tz)
-                    end_raw = event.get("end", {}).get("date")
-                    end_dt = parse_google_calendar_datetime(end_raw, user_tz) - timedelta(days=1) if end_raw else start_dt
-                    if start_dt and start_dt.date() <= day <= (end_dt.date() if end_dt else start_dt.date()):
-                        day_allday_events.append(event)
+                start_value = start_data.get("dateTime") or start_data.get("date")
+                start_dt = parse_google_calendar_datetime(start_value, user_tz)
+                if start_dt and start_dt.date() == day:
+                    day_events.append((event, start_dt))
+            day_events.sort(key=lambda item: item[1])
+
             with col:
-                if day_allday_events:
-                    st.markdown('<div class="rosen-allday-row">', unsafe_allow_html=True)
-                    for ad_event in day_allday_events:
-                        ad_id = str(ad_event.get("id", ""))
-                        ad_title = str(ad_event.get("summary", "All day"))
-                        st.button(
-                            f"📌 {ad_title}",
-                            key=f"allday_{ad_id}_{day_offset}",
-                            use_container_width=True,
-                            type="secondary",
-                            on_click=select_google_calendar_event,
-                            args=(ad_id,),
+                # Background grid lines container
+                day_html = [f'<div class="rosen-day-col" style="height: {grid_height}px;">']
+                for hour in range(grid_start_hour, grid_end_hour):
+                    top_h = (hour - grid_start_hour) * minutes_per_hour_px
+                    top_hf = top_h + (minutes_per_hour_px / 2)
+                    day_html.append(f'<div class="rosen-grid-slot" style="top: {top_h}px;"></div>')
+                    day_html.append(f'<div class="rosen-grid-slot" style="top: {top_hf}px; border-bottom: 1px solid rgba(128,128,128,.18);"></div>')
+                day_html.append('</div>')
+                st.markdown("".join(day_html), unsafe_allow_html=True)
+
+                # Absolutely positioned event blocks aligned with exact start/end times
+                for event, start_dt in day_events:
+                    event_id = str(event.get("id", ""))
+                    title = str(event.get("summary", "Untitled event"))
+                    all_day = "date" in event.get("start", {})
+                    
+                    if all_day:
+                        start_mins = grid_start_hour * 60
+                        duration_mins = 45
+                        time_label = "All day"
+                    else:
+                        end_raw = event.get("end", {}).get("dateTime")
+                        end_dt = parse_google_calendar_datetime(end_raw, user_tz) if end_raw else start_dt + timedelta(hours=1)
+                        start_mins = start_dt.hour * 60 + start_dt.minute
+                        end_mins = end_dt.hour * 60 + end_dt.minute if end_raw else start_mins + 60
+                        duration_mins = max(30, end_mins - start_mins)
+                        time_label = (
+                            start_dt.strftime("%I:%M").lstrip("0")
+                            + " – "
+                            + end_dt.strftime("%I:%M%p").lstrip("0").lower()
                         )
-                    st.markdown('</div>', unsafe_allow_html=True)
-                else:
-                    st.markdown('<div style="min-height:28px;"></div>', unsafe_allow_html=True)
+
+                    grid_start_mins = grid_start_hour * 60
+                    top_px = max(0, (start_mins - grid_start_mins) * minutes_per_hour_px / 60)
+                    height_px = max(42, duration_mins * minutes_per_hour_px / 60)
+
+                    color_palette = ["#149FE3", "#7B83CF", "#E87900", "#D81B60", "#159B83", "#8B5CF6"]
+                    color_index = sum(ord(ch) for ch in title) % len(color_palette)
+                    bg_color = color_palette[color_index]
+
+                    event_css_key = f"week_event_{event_id}_{day_offset}"
+                    st.markdown(
+                        f"""
+                        <style>
+                        div[data-testid="stColumn"] div.stButton.st-key-{event_css_key} {{
+                            position: absolute !important;
+                            top: {top_px:.1f}px !important;
+                            left: 4px !important;
+                            right: 4px !important;
+                            width: auto !important;
+                            z-index: 5;
+                        }}
+                        .st-key-{event_css_key} button {{
+                            min-height: {height_px:.1f}px !important;
+                            height: {height_px:.1f}px !important;
+                            white-space: normal !important;
+                            justify-content: flex-start !important;
+                            align-items: flex-start !important;
+                            padding: 6px 8px !important;
+                            background: {bg_color} !important;
+                            color: white !important;
+                            border: 0 !important;
+                            border-radius: 8px !important;
+                            font-size: 11px !important;
+                            font-weight: 600 !important;
+                            width: 100% !important;
+                            box-sizing: border-box !important;
+                            overflow: hidden !important;
+                        }}
+                        </style>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                    st.button(
+                        f"{title}\n{time_label}",
+                        key=event_css_key,
+                        use_container_width=True,
+                        type="secondary",
+                        on_click=select_google_calendar_event,
+                        args=(event_id,),
+                    )
+
+        st.markdown('</div>', unsafe_allow_html=True)
 
         # 3. Main Timed Events Grid (Absolute Positioning + Time Alignment)
 # 3. Main Timed Events Grid (Clean Flex/Grid Layout)
