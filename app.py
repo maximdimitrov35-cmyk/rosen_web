@@ -2938,7 +2938,7 @@ if st.session_state.page == "calendar":
                     end_dt = parse_google_calendar_datetime(end_raw, user_tz) if end_raw else start_dt + timedelta(hours=1)
                     
                     start_mins = start_dt.hour * 60 + start_dt.minute
-                    end_mins = end_dt.hour * 60 + end_mins = end_dt.hour * 60 + end_dt.minute if end_raw else start_mins + 60
+                    end_mins = (end_dt.hour * 60 + end_dt.minute) if end_raw else start_mins + 60
                     duration_mins = max(30, end_mins - start_mins)
                     height_px = max(42, duration_mins * minutes_per_hour_px / 60)
                     
