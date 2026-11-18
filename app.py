@@ -2904,6 +2904,7 @@ if st.session_state.page == "calendar":
                     st.markdown('<div style="min-height:28px;"></div>', unsafe_allow_html=True)
 
         # 3. Main Timed Events Grid (Absolute Positioning + Time Alignment)
+# 3. Main Timed Events Grid (Clean Flex/Grid Layout)
         timeline_cols = st.columns([0.48, 1, 1, 1, 1, 1, 1, 1], gap="small")
         with timeline_cols[0]:
             for hour in range(grid_start_hour, grid_end_hour + 1):
@@ -2925,23 +2926,11 @@ if st.session_state.page == "calendar":
             timed_events.sort(key=lambda item: item[1])
 
             with col:
-                container_key = f"day_col_container_{day_offset}"
                 st.markdown(
-                    f"""
-                    <div style="position: relative; height: {grid_height}px; border-left: 1px solid rgba(128,128,128,.18); background: rgba(128,128,128,0.015);">
-                    """,
+                    '<div style="display: flex; flex-direction: column; gap: 4px; border-left: 1px solid rgba(128,128,128,.18); padding-left: 2px; min-height: ' + str(grid_height) + 'px;">',
                     unsafe_allow_html=True,
                 )
-                # Render hour grid background lines
-                for h_idx, hour in enumerate(range(grid_start_hour, grid_end_hour)):
-                    line_top = h_idx * minutes_per_hour_px
-                    st.markdown(
-                        f"""
-                        <div style="position: absolute; top: {line_top}px; left: 0; right: 0; height: {minutes_per_hour_px}px; border-top: 1px solid rgba(128,128,128,.15); pointer-events: none;"></div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-
+                
                 for event, start_dt in timed_events:
                     event_id = str(event.get("id", ""))
                     title = str(event.get("summary", "Untitled event"))
@@ -2949,11 +2938,7 @@ if st.session_state.page == "calendar":
                     end_dt = parse_google_calendar_datetime(end_raw, user_tz) if end_raw else start_dt + timedelta(hours=1)
                     
                     start_mins = start_dt.hour * 60 + start_dt.minute
-                    end_mins = end_dt.hour * 60 + end_dt.minute
-                    if end_mins <= start_mins:
-                        end_mins = start_mins + 60
-                        
-                    top_px = max(0, (start_mins - grid_start_hour * 60) * minutes_per_hour_px / 60)
+                    end_mins = end_dt.hour * 60 + end_mins = end_dt.hour * 60 + end_dt.minute if end_raw else start_mins + 60
                     duration_mins = max(30, end_mins - start_mins)
                     height_px = max(42, duration_mins * minutes_per_hour_px / 60)
                     
@@ -2971,17 +2956,9 @@ if st.session_state.page == "calendar":
                     st.markdown(
                         f"""
                         <style>
-                        .st-key-{event_css_key} {{
-                            position: absolute !important;
-                            top: {top_px:.1f}px !important;
-                            height: {height_px:.1f}px !important;
-                            left: 3px !important;
-                            right: 3px !important;
-                            z-index: 5 !important;
-                        }}
                         .st-key-{event_css_key} button {{
-                            min-height: 100% !important;
-                            height: 100% !important;
+                            min-height: {height_px:.1f}px !important;
+                            height: {height_px:.1f}px !important;
                             white-space: normal !important;
                             justify-content: flex-start !important;
                             align-items: flex-start !important;
@@ -2992,8 +2969,7 @@ if st.session_state.page == "calendar":
                             border-radius: 8px !important;
                             font-size: 11px !important;
                             font-weight: 600 !important;
-                            line-height: 1.25 !important;
-                            overflow: hidden !important;
+                            width: 100% !important;
                         }}
                         </style>
                         """,
@@ -3009,8 +2985,6 @@ if st.session_state.page == "calendar":
                     )
 
                 st.markdown('</div>', unsafe_allow_html=True)
-
-        st.markdown('</div>', unsafe_allow_html=True)
 
         selected_id = st.session_state.get("google_calendar_selected_event_id")
         selected_event = next(
