@@ -2810,8 +2810,8 @@ if st.session_state.page == "calendar":
             events = []
 
 calendar_tab, create_tab = st.tabs(["🗓️ Week", "＋ Create Event"])
-    with calendar_tab:
-        st.markdown("""
+with calendar_tab:
+    st.markdown("""
         <style>
         [data-testid="stMainBlockContainer"]:has(.rosen-week-grid) {
             max-width: 100% !important;
