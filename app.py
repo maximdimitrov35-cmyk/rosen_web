@@ -2989,7 +2989,7 @@ if st.session_state.page == "calendar":
     st.title("🗓️ Google Calendar")
 
     if st.session_state.get("guest_mode") or not st.session_state.get("user"):
-        st.info("First, go to the Calendar Link Form in the Side Bar to link you Google Email. Then, connect a Google account after signing in to use Calendar. Guest chats remain temporary.")
+        st.info("Connect a Google account after signing in to use Calendar. Guest chats remain temporary.")
         if st.button("⬅ Back to Chat", use_container_width=True, key="guest_calendar_back"):
             st.session_state.page = "chat"
             st.rerun()
@@ -3014,7 +3014,7 @@ if st.session_state.page == "calendar":
 
     connection = get_google_calendar_connection()
     if not connection:
-        st.markdown("Connect your own Google account. Rosen will only access the calendar permissions you approve.")
+        st.markdown("First, enter your Google email linked to your Google Calendar in the form in the sidebar. Then, connect your own Google account. Rosen will only access the calendar permissions you approve.")
         try:
             authorization_url = google_calendar_authorization_url()
             st.link_button("Connect Google Calendar", authorization_url, use_container_width=True)
