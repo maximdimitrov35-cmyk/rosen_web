@@ -2881,13 +2881,15 @@ with st.sidebar:
     st.caption("Guest mode · chats are not saved" if is_guest else st.session_state.user.get("email", ""))
     SIDEBAR_LINKS = [
     ("📅 Google Calendar Link Sign Up Form", "https://forms.gle/WeAF4ex5K1upicbZ7"),
-    st.divider(),
+    
     ("🌐 Rosen Bug Report Tool", "https://forms.gle/SisyTha1Z6jZn3S57"), 
-    st.divider(),
+  
     ("🔏 Rosen Privacy Policy", "https://docs.google.com/document/d/10hJTvvStHUxQ1vODpxcQSDDAw_NlgqvRfe5RHwnkfWI/edit?usp=sharing"),
     ]
-    st.markdown(
-        " · ".join(f"[{label}]({url})" for label, url in SIDEBAR_LINKS)
+    for i, (label, url) in enumerate(SIDEBAR_LINKS):
+        st.markdown(f"[{label}]({url})")
+        if i < len(SIDEBAR_LINKS) - 1:
+            st.divider()
     )
     st.divider()
 
