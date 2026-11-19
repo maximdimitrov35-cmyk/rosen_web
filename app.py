@@ -4240,9 +4240,6 @@ if st.session_state.page == "update_log":
 - Supported document summarization and question answering.
 - Allowed users to upload PDFs, Word documents, and other supported files.
 
-
-# 🟡 ROSEN AI — CURRENT UPDATES
-
 ---
 
 ## **Version 2.0c - Calendar Update 1**
@@ -4266,37 +4263,20 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 2.99w — Final Bug Fixes**
-**Expected Release:** November 25th, 2026
+# 🟡 ROSEN AI — CURRENT UPDATES
 
-- Fix remaining bugs before the phone release.
-- Stabilize existing features.
-- Test the application and prepare for release.
-- Optimize and fix issues with 3.2w - 3.4w
-
+---
+N/A
 ---
 
 # 🔵 ROSEN AI — FUTURE UPDATES
 
 ---
 
-## **Version 3.0M — Official Phone Release**
-> **Note:** Instead of w for Website Version, Mobile Version will have a capital M.
-
-> **Expected Release:** December 31st, 2026
-
-- Officially release Rosen for phones.
-- Deliver a polished mobile experience.
-- Make Rosen accessible to family members through mobile devices.
-
----
-
-## **Version 3.1w/M — Post-Release Bug Fixes**
+## **Version 3.1w — TBD**
 **Expected Release:** TBD
 
-- Address issues discovered after the 3.0w release.
-- Improve stability and reliability.
-- Fix bugs reported after launch.
+- TBD
 
 ---
 
