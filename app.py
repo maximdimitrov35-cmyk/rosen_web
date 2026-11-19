@@ -3425,23 +3425,12 @@ if st.session_state.page == "update_log":
 ---
 
 ## **Version 2.0c - Calendar Update 1**
-**Expected Release:** November 20th, 2026
+**Release Date:** November 19th, 2026
 
 - Rework the calendar UI to be an open visualization of each day's tasks.
-- Add the functionality to view calendar in a week, month, or only a day.
+- Add the functionality to view calendar in a week 
 - Add deadlines and recurring events to the schedule
-- Introduced **shared calendar access** — share your calendar with family by email for a chosen date range.
-- Fixed sharing so only the shared dates appear, and either person can review or remove access.
-
----
-
-## **Version 2.99w — Final Bug Fixes**
-**Expected Release:** November 25th, 2026
-
-- Fix remaining bugs before the phone release.
-- Stabilize existing features.
-- Test the application and prepare for release.
-- Optimize and fix issues with 3.2w - 3.4w
+- Google Calendar being able to sync with Rosen's calendar
 
 ---
 
@@ -3449,27 +3438,17 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 3.0M — Official Phone Release**
-> **Note:** Instead of w for Website Version, Mobile Version will have a capital M.
+## **Version 3.0c - Calendar Update 2**
+**Expected Release:** November 21st 2026
 
-> **Expected Release:** December 31st, 2026
-
-- Officially release Rosen for phones.
-- Deliver a polished mobile experience.
-- Make Rosen accessible to family members through mobile devices.
-
----
-
-## **Version 3.1w/M — Post-Release Bug Fixes**
-**Expected Release:** TBD
-
-- Address issues discovered after the 3.0w release.
-- Improve stability and reliability.
-- Fix bugs reported after launch.
+- Add sharing of calendars between Rosen users and with groups of people
+- Add additional functionality on recurring events
+- Connect tasks to calendar
+- Add the functionality to view the calendar in a month or day
 
 ---
 
-## **Version 3.5w/M — Rosen Voice**
+## **Version 3.5w — Rosen Voice**
 **Expected Release:** TBD
 
 - Introduce **speech-to-text functionality**.
@@ -3478,7 +3457,7 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 3.5.5w/M - Bug Fix Reservation**
+## **Version 3.5.5w - Bug Fix Reservation**
 **Expected Release:** After Version 3.5w/M
 
 - Reserving space and time for bug fixing and troubleshooting.
