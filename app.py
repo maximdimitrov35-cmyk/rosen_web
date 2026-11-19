@@ -2881,7 +2881,7 @@ with st.sidebar:
     st.caption("Guest mode · chats are not saved" if is_guest else st.session_state.user.get("email", ""))
     SIDEBAR_LINKS = [
     ("📅 Google Calendar Sign Up Form", "https://forms.gle/WeAF4ex5K1upicbZ7"),
-    ("🌐 Rosen Bug Report Tool", "https://forms.gle/SisyTha1Z6jZn3S57"), 
+    ("  🌐 Rosen Bug Report Tool", "https://forms.gle/SisyTha1Z6jZn3S57"), 
     ]
     st.markdown(
         " · ".join(f"[{label}]({url})" for label, url in SIDEBAR_LINKS)
