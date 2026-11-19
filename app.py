@@ -2890,7 +2890,7 @@ with st.sidebar:
         st.markdown(f"[{label}]({url})")
         if i < len(SIDEBAR_LINKS) - 1:
             st.divider()
-    )
+    
     st.divider()
 
     if st.button("🗓️Calendar", use_container_width=True, key="nav_calendar"):
