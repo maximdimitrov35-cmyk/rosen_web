@@ -2989,7 +2989,7 @@ if st.session_state.page == "calendar":
     st.title("🗓️ Google Calendar")
 
     if st.session_state.get("guest_mode") or not st.session_state.get("user"):
-        st.info("Connect a Google account after signing in to use Calendar. Guest chats remain temporary.")
+        st.info("First, go to the Calendar Link Form in the Side Bar to link you Google Email. Then, connect a Google account after signing in to use Calendar. Guest chats remain temporary.")
         if st.button("⬅ Back to Chat", use_container_width=True, key="guest_calendar_back"):
             st.session_state.page = "chat"
             st.rerun()
