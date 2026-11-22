@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 import time
 import base64
 from io import BytesIO
+from difflib import SequenceMatcher
 from PIL import Image
-import time
 import logging
 import re
 import secrets
@@ -26,6 +26,18 @@ from google import genai
 from google.genai import types
 from groq import Groq
 from firebase_admin import credentials, firestore, auth
+
+
+def _load_rosen_image_bytes():
+    """Read the logo once per server process; st.image and avatars reuse the bytes."""
+    try:
+        with open("rosen.png", "rb") as handle:
+            return handle.read()
+    except Exception:
+        return None
+
+
+ROSEN_IMAGE = _load_rosen_image_bytes() or "rosen.png"
 
 
 
@@ -497,14 +509,30 @@ def apply_moderation_action(target_uid, target_email, action, reason, duration_d
 
 
 def enforce_account_moderation():
-    """Check account status on every app rerun before showing protected app pages."""
+    """Check account status before showing protected app pages.
+
+    The status document is cached for 60s per account, so ordinary clicks do
+    not cost a Firestore read every time; fresh logins always verify anew."""
     user = st.session_state.get("user")
     if not user or st.session_state.get("guest_mode"):
         return
 
     try:
         ref = moderation_reference(user["uid"])
-        data = get_user_moderation(user["uid"])
+        cache = st.session_state.get("rosen_moderation_cache")
+        if (
+            cache
+            and cache.get("uid") == user["uid"]
+            and time.time() - cache.get("at", 0) < 60
+        ):
+            data = cache.get("data", {})
+        else:
+            data = get_user_moderation(user["uid"])
+            st.session_state.rosen_moderation_cache = {
+                "uid": user["uid"],
+                "at": time.time(),
+                "data": data,
+            }
         status = str(data.get("status", "active")).casefold()
 
         if status == "suspended":
@@ -516,6 +544,14 @@ def enforce_account_moderation():
                     "expires_at": None,
                     "updated_at": firestore.SERVER_TIMESTAMP,
                 }, merge=True)
+                # Refresh the cache so the lifted status is not re-written on
+                # every click until the TTL expires.
+                data = {**data, "status": "active", "reason": None, "expires_at": None}
+                st.session_state.rosen_moderation_cache = {
+                    "uid": user["uid"],
+                    "at": time.time(),
+                    "data": data,
+                }
                 status = "active"
 
         if status in {"banned", "suspended"}:
@@ -547,7 +583,7 @@ def enforce_account_moderation():
                 st.write(f"**Reason:** {data['reason']}")
             st.caption("If you believe this action was made in error, contact Rosen support.")
             if st.button("Return to login", key="moderation_return_to_login"):
-                time.sleep(0.5)
+                time.sleep(0.2)
                 st.rerun()
             st.stop()
 
@@ -627,7 +663,7 @@ enforce_account_moderation()
 # ============================================================
 
 if st.session_state.user is None and not st.session_state.guest_mode:
-    st.image("rosen.png", width=180)
+    st.image(ROSEN_IMAGE, width=180)
     st.title("Росен AI")
     st.caption("Login or create an account")
 
@@ -696,7 +732,7 @@ if st.session_state.user is None and not st.session_state.guest_mode:
                             "email": result["email"]
                         }
 
-                        time.sleep(1.0)
+                        time.sleep(0.35)
                         st.rerun()
 
                     else:
@@ -759,7 +795,7 @@ if st.session_state.user is None and not st.session_state.guest_mode:
                             "email": result["email"]
                         }
 
-                        time.sleep(1.0)
+                        time.sleep(0.35)
                         st.rerun()
 
                     else:
@@ -834,9 +870,13 @@ def get_active_chat_count():
     if st.session_state.get("guest_mode") or not st.session_state.get("user"):
         return 0
     try:
-        # Pulls the active chats list
-        chats = list(get_chats_collection().stream())
-        return len(chats)
+        # A count aggregation charges one query instead of one read per chat.
+        return int(get_chats_collection().count().get()[0].value)
+    except Exception:
+        pass
+    try:
+        # Older firebase-admin versions fall back to streaming the chat list.
+        return len(list(get_chats_collection().stream()))
     except Exception:
         return 0
 
@@ -859,17 +899,24 @@ def get_memory_reference():
 def load_user_memory():
     if st.session_state.get("guest_mode") or not st.session_state.get("user"):
         return []
+    uid = st.session_state.user["uid"]
+    cache = st.session_state.get("rosen_memory_cache")
+    if cache and cache.get("uid") == uid and time.time() - cache.get("at", 0) < 60:
+        return cache.get("items", [])
     try:
         snapshot = get_memory_reference().get()
         if not snapshot.exists:
-            return []
-        items = snapshot.to_dict().get("items", [])
-        if not isinstance(items, list):
-            return []
-        return [item for item in items if isinstance(item, str) and item.strip()][:30]
+            items = []
+        else:
+            items = snapshot.to_dict().get("items", [])
+            if not isinstance(items, list):
+                items = []
+            items = [item for item in items if isinstance(item, str) and item.strip()][:30]
     except Exception:
         logging.exception("Could not load Rosen personal memory")
         return []
+    st.session_state.rosen_memory_cache = {"uid": uid, "at": time.time(), "items": items}
+    return items
 
 
 memory_extraction_executor = ThreadPoolExecutor(max_workers=1)
@@ -903,7 +950,6 @@ def should_check_implicit_memory(user_message):
 
 
 def _normalise_memory_text(value):
-    import re
     value = (value or "").casefold().strip()
     value = re.sub(r"^user\s+", "", value)
     value = re.sub(r"[^a-z0-9]+", " ", value)
@@ -911,7 +957,6 @@ def _normalise_memory_text(value):
 
 
 def _memory_is_duplicate(candidate, existing_items):
-    from difflib import SequenceMatcher
     normalized = _normalise_memory_text(candidate)
     if not normalized:
         return True
@@ -1046,10 +1091,12 @@ def process_memory_command(user_message):
                 return f'A matching memory already exists for "{detail}".'
             items.append(detail[:180])
             memory_ref.set({"items": items[-30:], "updated_at": firestore.SERVER_TIMESTAMP})
+            st.session_state.pop("rosen_memory_cache", None)
             return f'Memory saved: "{detail[:180]}".'
 
         if not detail or detail.casefold() in ("everything", "all", "all my memories"):
             memory_ref.set({"items": [], "updated_at": firestore.SERVER_TIMESTAMP})
+            st.session_state.pop("rosen_memory_cache", None)
             return "All saved personal memories were cleared."
 
         target_norm = _normalise_memory_text(detail)
@@ -1058,6 +1105,7 @@ def process_memory_command(user_message):
         if matching_index is not None:
             removed_item = items.pop(matching_index)
             memory_ref.set({"items": items, "updated_at": firestore.SERVER_TIMESTAMP})
+            st.session_state.pop("rosen_memory_cache", None)
             return f'Memory removed: "{removed_item}".'
         return f'No matching saved memory found for "{detail}".'
     except Exception:
@@ -1095,8 +1143,8 @@ def generate_chat_title(first_message):
         )
 
         message = response.choices[0].message
-        logging.error("Groq message object: %r", message)
-        logging.error("Groq message content: %r", message.content)
+        logging.debug("Groq message object: %r", message)
+        logging.debug("Groq message content: %r", message.content)
         title = (message.content or "").strip().strip('"\'` ')
         if not title:
             logging.error("Groq returned an empty chat title.")
@@ -1156,6 +1204,8 @@ def create_chat(first_message):
         "updated_at": firestore.SERVER_TIMESTAMP,
         "next_sequence": 0
     })
+
+    invalidate_saved_chats_cache()
 
     generation_manager.executor.submit(
         _generate_and_save_chat_title,
@@ -1370,12 +1420,27 @@ def delete_chat(chat_id):
         st.session_state.current_chat_id = None
         st.session_state.messages = []
 
+    invalidate_saved_chats_cache()
+
 
 # ============================================================
 # GET SAVED CHATS
 # ============================================================
 
+def invalidate_saved_chats_cache():
+    st.session_state.pop("rosen_saved_chats_cache", None)
+
+
 def get_saved_chats():
+    uid = st.session_state.user["uid"]
+    cache = st.session_state.get("rosen_saved_chats_cache")
+    if (
+        cache
+        and cache.get("uid") == uid
+        and time.time() - cache.get("at", 0) < 15
+    ):
+        return cache.get("chats", [])
+
     docs = (
         get_chats_collection()
         .order_by("updated_at", direction=firestore.Query.DESCENDING)
@@ -1388,6 +1453,9 @@ def get_saved_chats():
             "id": doc.id,
             "title": data.get("title", "Untitled Chat")
         })
+    st.session_state.rosen_saved_chats_cache = {
+        "uid": uid, "at": time.time(), "chats": chats,
+    }
     return chats
 
 
@@ -1431,13 +1499,14 @@ def generate_image(prompt, status_box):
     return base64.b64decode(image_value)
 
 
-import re
+LATEX_BRACKETS_PATTERN = re.compile(r"\\\[(.*?)\\\]", re.DOTALL)
+
 
 def clean_latex_for_streamlit(text):
     def replace_brackets(match):
         inner_math = match.group(1).replace("\n", " ")
         return f"\n$$\n{inner_math}\n$$\n"
-    return re.sub(r'\\\[(.*?)\\\]', replace_brackets, text, flags=re.DOTALL)
+    return LATEX_BRACKETS_PATTERN.sub(replace_brackets, text)
 
 
 QUIZ_REQUEST_PATTERNS = [
@@ -1452,14 +1521,30 @@ QUIZ_REQUEST_PATTERNS = [
 ]
 
 
+QUIZ_REQUEST_COMPILED = [re.compile(pattern) for pattern in QUIZ_REQUEST_PATTERNS]
+
+
 def is_quiz_request(user_text):
     lowered = (user_text or "").casefold()
-    return any(re.search(pattern, lowered) for pattern in QUIZ_REQUEST_PATTERNS)
+    return any(pattern.search(lowered) for pattern in QUIZ_REQUEST_COMPILED)
+
+
+ROSEN_QUIZ_PATTERN = re.compile(r"\[\[ROSEN_QUIZ\]\](.*?)\[\[\/ROSEN_QUIZ\]\]", re.DOTALL)
+ROSEN_CARD_PATTERN = re.compile(r"\[\[ROSEN_CARD\]\](.*?)\[\[/ROSEN_CARD\]\]", re.DOTALL)
+ROSEN_TABLE_PATTERN = re.compile(r"\[\[ROSEN_TABLE\]\](.*?)\[\[/ROSEN_TABLE\]\]", re.DOTALL)
+ROSEN_PROGRESS_PATTERN = re.compile(r"\[\[ROSEN_PROGRESS\]\](.*?)\[\[/ROSEN_PROGRESS\]\]", re.DOTALL)
+ROSEN_STRUCTURED_PATTERN = re.compile(
+    r"(\[\[ROSEN_CARD\]\].*?\[\[/ROSEN_CARD\]\]|"
+    r"\[\[ROSEN_TABLE\]\].*?\[\[/ROSEN_TABLE\]\]|"
+    r"\[\[ROSEN_PROGRESS\]\].*?\[\[/ROSEN_PROGRESS\]\])",
+    re.DOTALL,
+)
+TASK_LIST_LINE_PATTERN = re.compile(r"^(\s*)([-*+]\s+)\[([ xX])\]\s+(.*)$")
 
 
 def render_response_content(content, key_prefix):
     content = clean_latex_for_streamlit(content or "")
-    quiz_match = re.search(r"\[\[ROSEN_QUIZ\]\](.*?)\[\[\/ROSEN_QUIZ\]\]", content, flags=re.DOTALL)
+    quiz_match = ROSEN_QUIZ_PATTERN.search(content)
     if quiz_match:
         intro = content[:quiz_match.start()].strip()
         if intro:
@@ -1499,10 +1584,6 @@ def render_response_content(content, key_prefix):
 
 
     # Structured UI blocks are optional. Malformed blocks safely fall back to Markdown.
-    card_pattern = re.compile(r"\[\[ROSEN_CARD\]\](.*?)\[\[/ROSEN_CARD\]\]", re.DOTALL)
-    table_pattern = re.compile(r"\[\[ROSEN_TABLE\]\](.*?)\[\[/ROSEN_TABLE\]\]", re.DOTALL)
-    progress_pattern = re.compile(r"\[\[ROSEN_PROGRESS\]\](.*?)\[\[/ROSEN_PROGRESS\]\]", re.DOTALL)
-
     def render_card(raw, index):
         try:
             card = json.loads(raw.strip())
@@ -1567,13 +1648,7 @@ def render_response_content(content, key_prefix):
             st.markdown(raw)
 
     # Split around structured blocks so ordinary Markdown keeps its original order.
-    combined = re.compile(
-        r"(\[\[ROSEN_CARD\]\].*?\[\[/ROSEN_CARD\]\]|"
-        r"\[\[ROSEN_TABLE\]\].*?\[\[/ROSEN_TABLE\]\]|"
-        r"\[\[ROSEN_PROGRESS\]\].*?\[\[/ROSEN_PROGRESS\]\])",
-        re.DOTALL,
-    )
-    structured_parts = combined.split(content)
+    structured_parts = ROSEN_STRUCTURED_PATTERN.split(content)
     if len(structured_parts) > 1:
         for block_index, part in enumerate(structured_parts):
             if not part.strip():
@@ -1592,7 +1667,7 @@ def render_response_content(content, key_prefix):
     lines = content.splitlines()
     ordinary = []
     for line_index, line in enumerate(lines):
-        task = re.match(r"^(\s*)([-*+]\s+)\[([ xX])\]\s+(.*)$", line)
+        task = TASK_LIST_LINE_PATTERN.match(line)
         if task:
             if ordinary:
                 st.markdown("\n".join(ordinary))
@@ -1619,7 +1694,7 @@ def render_active_generation():
         if job is not None:
             job = job.copy()
 
-    with st.chat_message("assistant", avatar="rosen.png"):
+    with st.chat_message("assistant", avatar=ROSEN_IMAGE):
         # Safe lookup using .get() to prevent crashes
         if job.get("error"):
             st.error("Росен had trouble generating a response.")
@@ -1696,7 +1771,7 @@ def logout():
         "google_calendar_oauth_state",
     ):
         st.session_state.pop(calendar_key, None)
-    time.sleep(0.5)
+    time.sleep(0.2)
     st.rerun()
 
 
@@ -2749,6 +2824,11 @@ def build_task_context():
     if st.session_state.get("guest_mode") or not st.session_state.get("user"):
         return "TASKS: Unavailable in guest mode; there are no saved tasks.\n\n", {}
 
+    uid = st.session_state.user["uid"]
+    cache = st.session_state.get("rosen_task_context_cache")
+    if cache and cache.get("uid") == uid and time.time() - cache.get("at", 0) < 30:
+        return cache.get("prompt", ""), cache.get("ref_map", {})
+
     tz = get_user_timezone()
     now_local = datetime.now(tz)
     tz_label = getattr(tz, "key", "UTC")
@@ -2812,6 +2892,9 @@ def build_task_context():
         lines.append(f"{ref}. {clean(task.get('text'))}{due_text(task)}")
 
     prompt = "\n".join(lines) + "\n\n" + TASK_INSTRUCTIONS + "\n\n"
+    st.session_state.rosen_task_context_cache = {
+        "uid": uid, "at": time.time(), "prompt": prompt, "ref_map": ref_map,
+    }
     return prompt, ref_map
 
 
@@ -2864,6 +2947,15 @@ def run_task_action(action, ref_map, tasks_ref, tz):
         return "⚠️ Something went wrong while updating your tasks."
 
 
+TASK_ACTION_TAIL_PATTERN = re.compile(r"\[\[ROSEN_TASK\]\].*$", re.DOTALL)
+
+
+def invalidate_task_caches():
+    """Clear the cached AI task context and deadline reminders after a task changes."""
+    st.session_state.pop("rosen_reminder_cache", None)
+    st.session_state.pop("rosen_task_context_cache", None)
+
+
 def apply_task_actions(text):
     """Run any [[ROSEN_TASK]] blocks in the AI's reply and return the cleaned text
     with a confirmation line for each action."""
@@ -2885,11 +2977,11 @@ def apply_task_actions(text):
         notes.append(run_task_action(action, ref_map, tasks_ref, tz))
 
     cleaned = TASK_ACTION_PATTERN.sub("", text)
-    cleaned = re.sub(r"\[\[ROSEN_TASK\]\].*$", "", cleaned, flags=re.DOTALL).strip()
+    cleaned = TASK_ACTION_TAIL_PATTERN.sub("", cleaned).strip()
     if notes:
         cleaned = (cleaned + "\n\n" + "\n\n".join(notes)).strip()
 
-    st.session_state.pop("rosen_reminder_cache", None)
+    invalidate_task_caches()
     return cleaned
 
 
@@ -2947,7 +3039,7 @@ if st.session_state.page == "tasks":
                 new_task["deadline"] = deadline_dt.astimezone(timezone.utc)
         if new_task is not None:
             user_tasks_ref.add(new_task)
-            st.session_state.pop("rosen_reminder_cache", None)
+            invalidate_task_caches()
             st.rerun()
 
     st.divider()
@@ -2989,12 +3081,12 @@ if st.session_state.page == "tasks":
             with row_check:
                 if st.checkbox(label, value=False, key=f"task_{item['id']}"):
                     user_tasks_ref.document(item["id"]).update({"done": True})
-                    st.session_state.pop("rosen_reminder_cache", None)
+                    invalidate_task_caches()
                     st.rerun()
             with row_delete:
                 if st.button("🗑", key=f"delete_task_{item['id']}", help="Delete task"):
                     user_tasks_ref.document(item["id"]).delete()
-                    st.session_state.pop("rosen_reminder_cache", None)
+                    invalidate_task_caches()
                     st.rerun()
 
     with col_done:
@@ -3008,12 +3100,12 @@ if st.session_state.page == "tasks":
             with row_check:
                 if not st.checkbox(label, value=True, key=f"task_{item['id']}"):
                     user_tasks_ref.document(item["id"]).update({"done": False})
-                    st.session_state.pop("rosen_reminder_cache", None)
+                    invalidate_task_caches()
                     st.rerun()
             with row_delete:
                 if st.button("🗑", key=f"delete_task_{item['id']}", help="Delete task"):
                     user_tasks_ref.document(item["id"]).delete()
-                    st.session_state.pop("rosen_reminder_cache", None)
+                    invalidate_task_caches()
                     st.rerun()
 
     st.write("")
@@ -3062,7 +3154,7 @@ except Exception:
     pass
 
 with st.sidebar:
-    st.image("rosen.png", width=112)
+    st.image(ROSEN_IMAGE, width=112)
     st.subheader("Росен AI")
     is_guest = st.session_state.get("guest_mode", False)
     st.caption("Guest mode · chats are not saved" if is_guest else st.session_state.user.get("email", ""))
@@ -4495,7 +4587,7 @@ html, body { margin: 0; padding: 0; background: transparent; }
 # ============================================================
 
 if st.session_state.page == "update_log":
-    st.image("rosen.png", width=150)
+    st.image(ROSEN_IMAGE, width=150)
     st.title("Rosen.APP Update Log")
     if st.button("⬅ Back to Chat", use_container_width=True):
         st.session_state.page = "chat"
@@ -4610,7 +4702,15 @@ if st.session_state.page == "update_log":
 # 🟡 ROSEN AI — CURRENT UPDATES
 
 ---
-N/A
+
+## **Version 3.2.8w — Performance & Optimization Pass**
+**Release Date:** November 21st, 2026
+
+- Cached the account-status check, saved chats, personal memory, and AI task context — far fewer Firestore reads on every click.
+- Precompiled response-rendering regexes so long chats render faster.
+- The live-response stream no longer polls in the background when idle (less server chatter, better battery).
+- Faster login/logout and one-time logo loading.
+
 ---
 
 # 🔵 ROSEN AI — FUTURE UPDATES
@@ -4699,7 +4799,7 @@ if st.session_state.get("is_first_login"):
 
 
 for message_index, message in enumerate(st.session_state.messages):
-    with st.chat_message(message["role"], avatar=("rosen.png" if message["role"] == "assistant" else None)):
+    with st.chat_message(message["role"], avatar=(ROSEN_IMAGE if message["role"] == "assistant" else None)):
         if message.get("type") == "image":
             image = message.get("image")
             if image is not None:
@@ -4871,8 +4971,10 @@ if user_message or uploaded_files:
     conversation += calendar_prompt
     st.session_state.calendar_action_request = user_message
 
-    for message in st.session_state.messages:
-        conversation += f'{message["role"]}: {message["content"]}\n'
+    conversation += "".join(
+        f'{message["role"]}: {message["content"]}\n'
+        for message in st.session_state.messages
+    )
 
     if not uploaded_files and is_quiz_request(user_message):
         conversation += "\nQUIZ MODE (mandatory for this request): The user explicitly asked to be quizzed. " \
@@ -4908,7 +5010,7 @@ if user_message or uploaded_files:
 
     try:
         if uploaded_files:
-            with st.chat_message("assistant", avatar="rosen.png"):
+            with st.chat_message("assistant", avatar=ROSEN_IMAGE):
                 with st.spinner("Росен is reviewing your files..."):
                     text_file_payloads = ""
                     groq_image_parts = []
@@ -5010,7 +5112,7 @@ if user_message or uploaded_files:
                 save_message(chat_id, "assistant", assistant_text)
 
         elif is_image_request(user_message):
-            with st.chat_message("assistant", avatar="rosen.png"):
+            with st.chat_message("assistant", avatar=ROSEN_IMAGE):
                 with st.spinner("Росен is creating your image..."):
                     status_box = st.empty()
                     generated_image = generate_image(user_message, status_box)
@@ -5038,4 +5140,7 @@ if user_message or uploaded_files:
         st.error("Росен had trouble generating a response. Your message was still saved.")
         st.exception(error)
 
-render_active_generation()
+# Only mount the live-render fragment while a job is active; when idle the
+# fragment stays off the page, so its 0.5s timer produces no reruns at all.
+if st.session_state.get("generation_job_id"):
+    render_active_generation()
