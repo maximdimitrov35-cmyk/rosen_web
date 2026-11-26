@@ -4597,23 +4597,23 @@ if st.session_state.page == "update_log":
 # 🟢 ROSEN AI — PAST UPDATES
 
 ## **Version 2.5w — Cloud Development**
-- Continued development of Rosen's cloud-based website.
+- Continued development of Rosen's cloud-based web app.
 - Improved the web interface and AI integration.
-- Developed cloud-based image generation.
+- Introduced cloud-based image generation.
 
 ---
 
 ## **Version 2.6w — Image Generation Fixes**
-- Fixed a bug that caused code or trace text to appear instead of generated images.
-- Improved image generation reliability.
-- Integrated Firebase storage for generated images.
+- Fixed an issue where code or trace text appeared instead of generated images.
+- Improved the reliability of image generation.
+- Integrated Firebase Storage for generated images.
 
 ---
 
 ## **Version 2.7w — Mobile Functionality Improvements**
-- Fixed mobile image rotation issues.
-- Fixed problems with deleting chats and starting new conversations.
-- Improved update log opening and closing behavior.
+- Fixed image rotation issues on mobile devices.
+- Fixed issues with deleting chats and starting new conversations.
+- Improved how the Update Log opens and closes.
 
 ---
 
@@ -4624,78 +4624,79 @@ if st.session_state.page == "update_log":
 ---
 
 ## **Version 2.9w — Memory Management 1**
-- Introduced persistent AI memory functionality.
-- Developed memory storage using Firebase Firestore.
+- Introduced persistent AI memory.
+- Built memory storage on Firebase Firestore.
 - Improved Rosen's ability to remember information between conversations.
 
 ---
 
 ## **Version 2.9.5w Emergency Bug Fix 1 — Update Log**
-**Release Date:** October 23, 2026
+**Release Date:** October 23rd, 2026
 
-- Fixed the update log.
-- Prepared the update log for transfer to Rosen's actual website.
+- Fixed the Update Log.
+- Prepared the Update Log for transfer to Rosen's website.
 - Began consolidating past updates and future development plans.
 
 ---
 
-## **Version 2.8w - Mobile UI Improvements**
+## **Version 2.8w — Mobile UI Improvements**
 **Release Date:** November 4th, 2026
 
-- Revamped the UI
-- Made the app more accessible on mobile
-- Improved layout, spacing, and buttons; added a Library button (WIP for 3.3w)
+- Redesigned the user interface.
+- Made the app more accessible on mobile devices.
+- Improved layout, spacing, and buttons, and added a Library button (in progress for 3.3w).
 
 ---
 
 ## **Version 3.2w — Massive UI Additions**
 **Release Date:** November 9th, 2026
-- 3.2.1w: Introduced **Interactive Checklists**
+- 3.2.1w: Introduced **interactive checklists**.
 - 3.2.2w: Added **interactive cards and data tables**.
 - 3.2.3w: Introduced **progress bars** and other interactive elements.
-- 3.2.4w: Smoothed out **Interface Corners**
-- 3.2.5w: Added **Clickable Buttons** and **Improved Responsiveness**
-- 3.2.6w: Made UI Interactions feel **Faster**
-- 3.2.7w: Improved response rendering + screenshot formatting
+- 3.2.4w: Refined **interface corners** for a smoother look.
+- 3.2.5w: Added **clickable buttons** and **improved responsiveness**.
+- 3.2.6w: Made UI interactions feel **faster**.
+- 3.2.7w: Improved **response rendering** and screenshot formatting.
+- 3.2.8w (November 21st, 2026): **Performance & optimization pass** — cached account status, saved chats, personal memory, and AI task context for far fewer Firestore reads; precompiled rendering patterns so long chats load faster; stopped background polling when idle; and sped up login and logout.
 
 ---
 
 ## **Version 3.3w — Guests**
 **Release Date:** November 9th, 2026
 
-- Introduced **temporary chats** and guest mode with no sign-in that are not saved to storage.
-- Library button was reworked into the Calendar (3.4w).
+- Introduced **guest mode** with **temporary chats** that require no sign-in and are never saved to storage.
+- Reworked the Library button into the Calendar (3.4w).
 
 ---
 
 ## **Version 3.4w — AI Productivity Tools**
 **Release Date:** November 9th, 2026
 
-- Created task lists and reminders.
-- Introduced schedules and the Calendar. (v1.0c)
-- Supported document summarization and question answering.
-- Allowed users to upload PDFs, Word documents, and other supported files.
+- Introduced task lists and reminders.
+- Introduced schedules and the Calendar (v1.0c).
+- Added document summarization and question answering.
+- Added support for uploading PDFs, Word documents, and other supported files.
 
 ---
 
-## **Version 2.0c - Calendar Update 1**
+## **Version 2.0c — Calendar Update 1**
 **Expected Release:** November 20th, 2026
 
-- Rework the calendar UI to be an open visualization of each day's tasks.
-- Add the functionality to view calendar in a week, month, or only a day.
-- Add deadlines and recurring events to the schedule
+- Reworked the Calendar into a clear, open view of each day's tasks.
+- Added Day, Week, and Month calendar views.
+- Added deadlines and recurring events to the schedule.
 - Introduced **shared calendar access** — share your calendar with family by email for a chosen date range.
 - Fixed sharing so only the shared dates appear, and either person can review or remove access.
 
 ---
 
-## **Version 3.0c - Calendar Update 2**
+## **Version 3.0c — Calendar Update 2**
 **Expected Release:** November 21st, 2026
 
-- Added **event sharing between Rosen users** — pick specific events, share them with another Rosen account by email for a chosen date range, and either side can review or remove access at any time.
-- Added **recurring events** — repeat daily, weekly, every weekday, or monthly when creating an event; see the repeat info when editing, and delete one occurrence or the whole series.
-- Connected **tasks to the calendar** — task deadlines appear as blocks on the calendar and can be marked done right from the calendar.
-- Added **Day and Month views** next to the Week view, with a clickable month grid where every chip opens its event.
+- Added **event sharing between Rosen users** — choose specific events and share them with another Rosen account by email for a chosen date range; either side can review or remove access at any time.
+- Added **recurring events** — repeat daily, weekly, every weekday, or monthly; view repeat details when editing, and delete a single occurrence or the whole series.
+- Connected **tasks to the Calendar** — task deadlines appear as blocks on the Calendar and can be marked done directly from it.
+- Added **Day and Month views** alongside the Week view, with a clickable month grid where every event opens its details.
 
 ---
 
@@ -4703,13 +4704,16 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 3.2.8w — Performance & Optimization Pass**
-**Release Date:** November 21st, 2026
+## **Version 3.1w — Moderation & Account Safety**
+**Release Date:** November 25th, 2026
 
-- Cached the account-status check, saved chats, personal memory, and AI task context — far fewer Firestore reads on every click.
-- Precompiled response-rendering regexes so long chats render faster.
-- The live-response stream no longer polls in the background when idle (less server chatter, better battery).
-- Faster login/logout and one-time logo loading.
+- Introduced a **moderation system** to keep Rosen safe and secure for everyone.
+- Administrators can issue **warnings** to accounts that do not follow Rosen's guidelines; warned users see a notice with the number of warnings and the latest reason.
+- Added **temporary suspensions** from 1 to 365 days, which lift automatically when they expire.
+- Added **permanent bans** for serious or repeated violations; restricted accounts are signed out and shown the reason.
+- Administrators can **restore access** to any suspended or banned account.
+- Every action requires a reason and is recorded in an audit log.
+- Added an admin-only **User Management** page to search accounts by email or ID and apply actions.
 
 ---
 
@@ -4717,27 +4721,20 @@ if st.session_state.page == "update_log":
 
 ---
 
-## **Version 3.1w — TBD**
-**Expected Release:** TBD
-
-- TBD
-
----
-
 ## **Version 3.5w/M — Rosen Voice**
 **Expected Release:** TBD
 
-- Introduce **speech-to-text functionality**.
+- Introduce **speech-to-text**.
 - Allow users to record their voice and send spoken input to Rosen as text.
 - Provide a voice-input experience similar to ChatGPT and Gemini.
 
 ---
 
-## **Version 3.5.5w/M - Bug Fix Reservation**
+## **Version 3.5.5w/M — Bug Fix Reservation**
 **Expected Release:** After Version 3.5w/M
 
-- Reserving space and time for bug fixing and troubleshooting.
-- Reserving space and time for optimization
+- Reserved time for bug fixing and troubleshooting.
+- Reserved time for optimization.
 
 ---
 
@@ -4747,10 +4744,20 @@ if st.session_state.page == "update_log":
 - Allow users to **choose Rosen's conversational personality**.
 - Introduce customizable interaction styles.
 - Allow users to select their preferred way of interacting with Rosen.
-- Possible to be canceled.
+- This update may be canceled.
 
 ---
 
+## **Version 3.7w — 2FA and Revised Authentication**
+**Release Date:** December 1st, 2026
+
+- Introduce **two-factor authentication (2FA)** for Rosen accounts.
+- After entering their password, users will receive a **one-time login code by email** to confirm it's really them.
+- Codes will **expire after 10 minutes** and can only be used once.
+- Limit failed code attempts to protect accounts from guessing.
+- Revise the sign-in flow to add an extra layer of protection beyond passwords.
+
+---
 """)
     if st.button("← Back to Chat", use_container_width=True):
         st.session_state.page = "chat"
