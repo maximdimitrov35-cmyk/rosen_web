@@ -3385,21 +3385,38 @@ try:
       if (root.__rosenSidebarUXInstalled) return;
       root.__rosenSidebarUXInstalled = true;
       const isMobile = () => root.matchMedia('(max-width: 768px)').matches;
-      const closeSidebar = () => {
-        const sidebar = doc.querySelector('[data-testid="stSidebar"]');
-        if (!sidebar) return;
-        const close = sidebar.querySelector('button[aria-label="Close sidebar"]')
-          || doc.querySelector('button[data-testid="stSidebarCollapseButton"]');
-        if (close) close.click();
+      const getSidebar = () => doc.querySelector('[data-testid="stSidebar"]');
+      const isOpen = (sidebar) => {
+        const expanded = sidebar.getAttribute('aria-expanded');
+        if (expanded !== null) return expanded === 'true';
+        return sidebar.getBoundingClientRect().width > 50;
       };
-      // Only close after actual navigation/chat selection, not when opening an expander.
+      const findCloseButton = (sidebar) =>
+        doc.querySelector('[data-testid="stSidebarCollapseButton"] button')
+        || doc.querySelector('button[data-testid="stSidebarCollapseButton"]')
+        || sidebar.querySelector('button[aria-label="Close sidebar"]')
+        || sidebar.querySelector('[data-testid="stSidebarHeader"] button');
+      const closeSidebar = () => {
+        const sidebar = getSidebar();
+        if (!sidebar || !isOpen(sidebar)) return true;
+        const close = findCloseButton(sidebar);
+        if (close) close.click();
+        return false;
+      };
+      // Try a few times, because Streamlit re-renders the page after a click.
+      const closeSoon = () => {
+        [150, 450, 900, 1600].forEach((delay) => root.setTimeout(closeSidebar, delay));
+      };
+      // On mobile, close the sidebar after picking a page or a saved chat.
+      // The "⋮" chat menu is skipped so its Delete option can still be reached.
       doc.addEventListener('click', function (event) {
+        if (!isMobile()) return;
         const button = event.target.closest('[data-testid="stSidebar"] button');
         if (!button) return;
+        if (button.closest('[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarHeader"]')) return;
         const label = (button.innerText || button.getAttribute('aria-label') || '').trim();
-        if (/Calendar|Tasks|Update Log|New Chat|Back to Chat|Log out|Delete chat/i.test(label)) {
-          root.setTimeout(closeSidebar, 300);
-        }
+        if (label === '⋮' || label === '') return;
+        closeSoon();
       }, true);
     })();
     </script>
