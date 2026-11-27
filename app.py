@@ -11,6 +11,10 @@ from PIL import Image
 import logging
 import re
 import secrets
+import hashlib
+import hmac
+import smtplib
+from email.message import EmailMessage
 from urllib.parse import urlencode
 from importlib.metadata import version
 
@@ -659,13 +663,269 @@ enforce_account_moderation()
 
 
 # ============================================================
+# 3.7w — EMAIL VERIFICATION CODES + FRIENDLY AUTH ERRORS
+# ============================================================
+# New accounts must confirm their email with a one-time code before the
+# Firebase account is created. Existing accounts and guests are unaffected.
+
+ROSEN_EMAIL_ADDRESS = st.secrets.get("ROSEN_EMAIL_ADDRESS", "rosen.ai.noreply@gmail.com")
+ROSEN_EMAIL_APP_PASSWORD = st.secrets.get("ROSEN_EMAIL_APP_PASSWORD", "")
+
+VERIFICATION_CODE_LIFETIME = timedelta(minutes=10)
+VERIFICATION_MAX_ATTEMPTS = 5
+VERIFICATION_RESEND_COOLDOWN_SECONDS = 60
+VERIFICATION_MAX_SENDS = 3
+VERIFICATION_SEND_WINDOW = timedelta(minutes=15)
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+FRIENDLY_AUTH_ERRORS = {
+    "INVALID_LOGIN_CREDENTIALS": "Incorrect email or password.",
+    "EMAIL_NOT_FOUND": "Incorrect email or password.",
+    "INVALID_PASSWORD": "Incorrect email or password.",
+    "INVALID_EMAIL": "Please enter a valid email address.",
+    "MISSING_PASSWORD": "Please enter your password.",
+    "USER_DISABLED": "This account has been disabled.",
+    "TOO_MANY_ATTEMPTS_TRY_LATER": "Too many attempts. Please wait a few minutes and try again.",
+    "EMAIL_EXISTS": "An account with this email already exists. Try logging in instead.",
+    "OPERATION_NOT_ALLOWED": "Sign-up is currently unavailable. Please try again later.",
+}
+
+
+def friendly_auth_error(result, fallback):
+    raw = str(result.get("error", {}).get("message", "") or "")
+    # Firebase sometimes appends detail, e.g. "WEAK_PASSWORD : Password should be at least 6 characters"
+    code = raw.split(":")[0].strip()
+    if code == "WEAK_PASSWORD":
+        return "Password must be at least 6 characters."
+    if raw:
+        logging.info("Firebase auth error: %s", raw)
+    return FRIENDLY_AUTH_ERRORS.get(code, fallback)
+
+
+def mask_email(email):
+    name, _, domain = email.partition("@")
+    if not name or not domain:
+        return email
+    return f"{name[0]}•••@{domain}"
+
+
+def verification_reference(email):
+    key = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+    return db.collection("email_verifications").document(key)
+
+
+def hash_verification_code(email, code):
+    return hashlib.sha256(f"{email.strip().lower()}:{code}".encode("utf-8")).hexdigest()
+
+
+def send_verification_email(email, code):
+    if not ROSEN_EMAIL_APP_PASSWORD:
+        raise RuntimeError("ROSEN_EMAIL_APP_PASSWORD is not set in Streamlit secrets.")
+
+    message = EmailMessage()
+    message["Subject"] = f"{code} is your Rosen AI verification code"
+    message["From"] = f"Rosen AI <{ROSEN_EMAIL_ADDRESS}>"
+    message["To"] = email
+    message.set_content(
+        "Welcome to Rosen AI!\n\n"
+        f"Your verification code is: {code}\n\n"
+        "Enter this code in Rosen to finish creating your account. "
+        "It expires in 10 minutes and can only be used once.\n\n"
+        "If you didn't try to create a Rosen AI account, you can ignore this email.\n\n"
+        "— Rosen AI"
+    )
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as server:
+        server.login(ROSEN_EMAIL_ADDRESS, ROSEN_EMAIL_APP_PASSWORD)
+        server.send_message(message)
+
+
+def issue_verification_code(email):
+    """Create, store (hashed) and email a new code. Returns (ok, message)."""
+    reference = verification_reference(email)
+    now = datetime.now(timezone.utc)
+    snapshot = reference.get()
+    existing = snapshot.to_dict() if snapshot.exists else {}
+
+    window_start = existing.get("window_start")
+    send_count = existing.get("send_count", 0)
+    if not window_start or now - window_start > VERIFICATION_SEND_WINDOW:
+        window_start = now
+        send_count = 0
+
+    last_sent = existing.get("last_sent")
+    if last_sent:
+        wait = VERIFICATION_RESEND_COOLDOWN_SECONDS - (now - last_sent).total_seconds()
+        if wait > 0:
+            return False, f"Please wait {int(wait) + 1} seconds before requesting another code."
+
+    if send_count >= VERIFICATION_MAX_SENDS:
+        return False, "Too many codes requested. Please wait 15 minutes and try again."
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+
+    try:
+        send_verification_email(email, code)
+    except Exception:
+        logging.exception("Could not send verification email")
+        return False, "We couldn't send the verification email. Please try again in a moment."
+
+    reference.set({
+        "code_hash": hash_verification_code(email, code),
+        "expires_at": now + VERIFICATION_CODE_LIFETIME,
+        "attempts": 0,
+        "last_sent": now,
+        "window_start": window_start,
+        "send_count": send_count + 1,
+    })
+    return True, f"We sent a 6-digit code to {mask_email(email)}."
+
+
+def check_verification_code(email, code):
+    """Returns (ok, message). Codes are single use and expire after 10 minutes."""
+    reference = verification_reference(email)
+    snapshot = reference.get()
+    if not snapshot.exists:
+        return False, "This code is no longer valid. Please request a new one."
+
+    data = snapshot.to_dict()
+    now = datetime.now(timezone.utc)
+
+    if not data.get("code_hash"):
+        return False, "This code is no longer valid. Please request a new one."
+
+    if now > data.get("expires_at", now):
+        reference.update({"code_hash": firestore.DELETE_FIELD})
+        return False, "This code has expired. Please request a new one."
+
+    attempts = data.get("attempts", 0)
+    if attempts >= VERIFICATION_MAX_ATTEMPTS:
+        reference.update({"code_hash": firestore.DELETE_FIELD})
+        return False, "Too many incorrect attempts. Please request a new code."
+
+    if hmac.compare_digest(data["code_hash"], hash_verification_code(email, code)):
+        reference.delete()
+        return True, ""
+
+    attempts += 1
+    remaining = VERIFICATION_MAX_ATTEMPTS - attempts
+    if remaining <= 0:
+        reference.update({"attempts": attempts, "code_hash": firestore.DELETE_FIELD})
+        return False, "Too many incorrect attempts. Please request a new code."
+
+    reference.update({"attempts": attempts})
+    return False, f"Incorrect code. {remaining} attempt{'s' if remaining != 1 else ''} left."
+
+
+def email_already_registered(email):
+    try:
+        auth.get_user_by_email(email)
+        return True
+    except auth.UserNotFoundError:
+        return False
+
+
+def start_signed_in_session(result):
+    session_cookie = create_session_cookie(result["idToken"])
+    cookie_manager.set(
+        "rosen_session",
+        session_cookie,
+        expires_at=datetime.now() + SESSION_LENGTH,
+        path="/",
+        secure=True,
+        same_site="lax"
+    )
+    st.session_state.force_logged_out = False
+    st.session_state.user = {
+        "uid": result["localId"],
+        "email": result["email"]
+    }
+
+
+def clear_pending_signup():
+    st.session_state.pop("pending_signup", None)
+    st.session_state.pop("signup_notice", None)
+    st.session_state.pop("signup_code_input", None)
+
+
+def render_signup_verification():
+    pending = st.session_state.pending_signup
+    email = pending["email"]
+
+    st.subheader("Verify your email")
+    notice = st.session_state.get("signup_notice")
+    if notice:
+        st.info(notice)
+    else:
+        st.caption(f"We sent a 6-digit code to {mask_email(email)}.")
+    st.caption("The code expires in 10 minutes. Check your spam folder if you don't see it.")
+
+    code = st.text_input("Verification code", max_chars=6, key="signup_code_input")
+
+    if st.button("Verify and create account", use_container_width=True, type="primary"):
+        code = (code or "").strip()
+        if not re.fullmatch(r"\d{6}", code):
+            st.error("Please enter the 6-digit code from the email.")
+        else:
+            ok, message = check_verification_code(email, code)
+            if not ok:
+                st.error(message)
+            else:
+                try:
+                    result = register_user(email, pending["password"])
+                except requests.RequestException:
+                    st.error("Could not connect to the registration service. Please try again.")
+                    return
+
+                if "localId" not in result:
+                    clear_pending_signup()
+                    st.session_state.signup_error = friendly_auth_error(
+                        result, "We couldn't create your account. Please try again."
+                    )
+                    st.rerun()
+
+                try:
+                    auth.update_user(result["localId"], email_verified=True)
+                except Exception:
+                    logging.exception("Could not mark email as verified")
+
+                clear_pending_signup()
+                start_signed_in_session(result)
+                time.sleep(0.35)
+                st.rerun()
+
+    col_resend, col_cancel = st.columns(2)
+    with col_resend:
+        if st.button("Resend code", use_container_width=True):
+            ok, message = issue_verification_code(email)
+            if ok:
+                st.session_state.signup_notice = message
+                st.rerun()
+            st.error(message)
+    with col_cancel:
+        if st.button("Cancel", use_container_width=True):
+            clear_pending_signup()
+            st.rerun()
+
+
+# ============================================================
 # LOGIN / REGISTER
 # ============================================================
 
 if st.session_state.user is None and not st.session_state.guest_mode:
     st.image(ROSEN_IMAGE, width=180)
     st.title("Росен AI")
+
+    if st.session_state.get("pending_signup"):
+        render_signup_verification()
+        st.stop()
+
     st.caption("Login or create an account")
+
+    signup_error = st.session_state.pop("signup_error", None)
+    if signup_error:
+        st.error(signup_error)
 
     if st.button("Continue as Guest", use_container_width=True):
         st.session_state.guest_mode = True
@@ -736,13 +996,9 @@ if st.session_state.user is None and not st.session_state.guest_mode:
                         st.rerun()
 
                     else:
-                        error_message = (
-                            result.get(
-                                "error", {}
-                            ).get(
-                                "message",
-                                "Unknown login error"
-                            )
+                        error_message = friendly_auth_error(
+                            result,
+                            "We couldn't log you in. Please try again."
                         )
 
                         st.error(error_message)
@@ -756,66 +1012,64 @@ if st.session_state.user is None and not st.session_state.guest_mode:
     else:
 
         if st.button("Create Account"):
-
+            email = (email or "").strip()
             if not email or not password:
                 st.error(
                     "Please enter an email and password."
                 )
-
+            elif not EMAIL_PATTERN.match(email):
+                st.error("Please enter a valid email address.")
+            elif len(password) < 6:
+                st.error("Password must be at least 6 characters.")
             else:
                 try:
-                    result = register_user(
-                        email,
-                        password
-                    )
+                    already_registered = email_already_registered(email)
+                except Exception:
+                    logging.exception("Could not check existing account")
+                    already_registered = None
 
-                    if "localId" in result:
-                        session_cookie = (
-                            create_session_cookie(
-                                result["idToken"]
-                            )
-                        )
-
-                        cookie_manager.set(
-                            "rosen_session",
-                            session_cookie,
-                            expires_at=(
-                                datetime.now()
-                                + SESSION_LENGTH
-                            ),
-                            path="/",
-                            secure=True,
-                            same_site="lax"
-                        )
-
-                        st.session_state.force_logged_out = False
-
-                        st.session_state.user = {
-                            "uid": result["localId"],
-                            "email": result["email"]
-                        }
-
-                        time.sleep(0.35)
-                        st.rerun()
-
-                    else:
-                        error_message = (
-                            result.get(
-                                "error", {}
-                            ).get(
-                                "message",
-                                "Unknown registration error"
-                            )
-                        )
-
-                        st.error(error_message)
-
-                except requests.RequestException:
+                if already_registered is None:
                     st.error(
                         "Could not connect to the "
                         "registration service. "
                         "Please try again."
                     )
+                elif already_registered:
+                    st.error(FRIENDLY_AUTH_ERRORS["EMAIL_EXISTS"])
+                elif not ROSEN_EMAIL_APP_PASSWORD:
+                    # Fallback until the Gmail app password is added to secrets:
+                    # create the account straight away, as before 3.7w.
+                    try:
+                        result = register_user(email, password)
+                    except requests.RequestException:
+                        result = None
+                        st.error(
+                            "Could not connect to the "
+                            "registration service. "
+                            "Please try again."
+                        )
+
+                    if result is not None:
+                        if "localId" in result:
+                            start_signed_in_session(result)
+                            time.sleep(0.35)
+                            st.rerun()
+                        else:
+                            st.error(friendly_auth_error(
+                                result,
+                                "We couldn't create your account. Please try again."
+                            ))
+                else:
+                    ok, message = issue_verification_code(email)
+                    if ok:
+                        st.session_state.pending_signup = {
+                            "email": email,
+                            "password": password
+                        }
+                        st.session_state.signup_notice = message
+                        st.rerun()
+                    else:
+                        st.error(message)
 
     st.stop()
 
@@ -4751,11 +5005,12 @@ if st.session_state.page == "update_log":
 ## **Version 3.7w — 2FA and Revised Authentication**
 **Release Date:** December 1st, 2026
 
-- Introduce **two-factor authentication (2FA)** for Rosen accounts.
-- After entering their password, users will receive a **one-time login code by email** to confirm it's really them.
+- Introduce **email verification codes** for new Rosen accounts.
+- When creating an account, users will receive a **one-time 6-digit code by email** from Rosen AI to confirm the email address is really theirs.
 - Codes will **expire after 10 minutes** and can only be used once.
-- Limit failed code attempts to protect accounts from guessing.
-- Revise the sign-in flow to add an extra layer of protection beyond passwords.
+- Limit incorrect code attempts and code resends to protect against guessing and spam.
+- Replace technical sign-in and sign-up errors with **clear, friendly messages** that don't reveal account details.
+- Existing accounts and guest mode are unaffected.
 
 ---
 """)
