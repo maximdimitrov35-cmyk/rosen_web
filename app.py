@@ -4951,7 +4951,7 @@ if st.session_state.page == "update_log":
 ---
 
 ## **Version 2.0c — Calendar Update 1**
-**Expected Release:** November 20th, 2026
+**Release Date:** November 20th, 2026
 
 - Reworked the Calendar into a clear, open view of each day's tasks.
 - Added Day, Week, and Month calendar views.
@@ -4962,16 +4962,12 @@ if st.session_state.page == "update_log":
 ---
 
 ## **Version 3.0c — Calendar Update 2**
-**Expected Release:** November 21st, 2026
+**Release Date:** November 21st, 2026
 
 - Added **event sharing between Rosen users** — choose specific events and share them with another Rosen account by email for a chosen date range; either side can review or remove access at any time.
 - Added **recurring events** — repeat daily, weekly, every weekday, or monthly; view repeat details when editing, and delete a single occurrence or the whole series.
 - Connected **tasks to the Calendar** — task deadlines appear as blocks on the Calendar and can be marked done directly from it.
 - Added **Day and Month views** alongside the Week view, with a clickable month grid where every event opens its details.
-
----
-
-# 🟡 ROSEN AI — CURRENT UPDATES
 
 ---
 
@@ -4985,6 +4981,22 @@ if st.session_state.page == "update_log":
 - Administrators can **restore access** to any suspended or banned account.
 - Every action requires a reason and is recorded in an audit log.
 - Added an admin-only **User Management** page to search accounts by email or ID and apply actions.
+
+---
+
+# 🟡 ROSEN AI — CURRENT UPDATES
+
+---
+
+## **Version 3.8w — Guest Mode Restrictions**
+**Release Date:** November 27th, 2026
+
+- Guests can now send up to **20 messages per session**; after that, Rosen invites them to create a free account to keep chatting.
+- Guests can create up to **2 images per session**.
+- Guests can upload up to **3 files per session**.
+- Added a short **cooldown between guest messages** to prevent spam.
+- Added a **guest banner** above the chat box showing the messages, images and files left, and what a free account unlocks.
+- Signed-in accounts are unaffected.
 
 ---
 
@@ -5151,6 +5163,67 @@ for message_index, message in enumerate(st.session_state.messages):
 # CHAT INPUT
 # ============================================================
 
+# ------------------------------------------------------------
+# 3.8w — Guest mode restrictions
+# Limits apply only to guests and last for the whole browser session
+# (they are not reset by New Chat or by exiting and re-entering guest mode).
+# ------------------------------------------------------------
+GUEST_MESSAGE_LIMIT = 20       # messages per guest session
+GUEST_IMAGE_LIMIT = 2          # generated images per guest session
+GUEST_FILE_LIMIT = 3           # uploaded files per guest session
+GUEST_COOLDOWN_SECONDS = 3     # minimum gap between guest messages
+
+for _guest_key, _guest_default in (
+    ("guest_message_count", 0),
+    ("guest_image_count", 0),
+    ("guest_file_count", 0),
+    ("guest_last_message_at", 0.0),
+):
+    if _guest_key not in st.session_state:
+        st.session_state[_guest_key] = _guest_default
+
+
+def check_guest_limits(message, files):
+    """Return a friendly reason if this guest request is over a limit, else None."""
+    if not st.session_state.get("guest_mode"):
+        return None
+    if st.session_state.guest_message_count >= GUEST_MESSAGE_LIMIT:
+        return (f"You've used all {GUEST_MESSAGE_LIMIT} guest messages for this session. "
+                "Create a free account to keep chatting with Росен.")
+    wait = GUEST_COOLDOWN_SECONDS - (time.time() - st.session_state.guest_last_message_at)
+    if wait > 0:
+        return f"Please wait {int(wait) + 1} second(s) before sending another message."
+    if files and st.session_state.guest_file_count + len(files) > GUEST_FILE_LIMIT:
+        left = max(GUEST_FILE_LIMIT - st.session_state.guest_file_count, 0)
+        return (f"Guests can upload {GUEST_FILE_LIMIT} files per session "
+                f"({left} left). Create a free account for unlimited uploads.")
+    if not files and message and is_image_request(message) \
+            and st.session_state.guest_image_count >= GUEST_IMAGE_LIMIT:
+        return (f"Guests can create {GUEST_IMAGE_LIMIT} images per session. "
+                "Create a free account to make more.")
+    return None
+
+
+def record_guest_usage(message, files):
+    if not st.session_state.get("guest_mode"):
+        return
+    st.session_state.guest_message_count += 1
+    st.session_state.guest_last_message_at = time.time()
+    if files:
+        st.session_state.guest_file_count += len(files)
+    elif message and is_image_request(message):
+        st.session_state.guest_image_count += 1
+
+
+if st.session_state.get("guest_mode"):
+    messages_left = max(GUEST_MESSAGE_LIMIT - st.session_state.guest_message_count, 0)
+    images_left = max(GUEST_IMAGE_LIMIT - st.session_state.guest_image_count, 0)
+    files_left = max(GUEST_FILE_LIMIT - st.session_state.guest_file_count, 0)
+    st.info(
+        f"**Guest mode** · {messages_left} messages · {images_left} images · {files_left} files left this session.  \n"
+        "Create a free account to save chats, use Tasks and Calendar, and remove these limits."
+    )
+
 chat_input = st.chat_input(
     "Message Росен or attach files/screenshots",
     accept_file="multiple",
@@ -5164,8 +5237,15 @@ else:
     user_message = ""
     uploaded_files = []
 
-
+guest_limit_reason = None
 if user_message or uploaded_files:
+    guest_limit_reason = check_guest_limits(user_message, uploaded_files)
+    if guest_limit_reason:
+        st.warning(guest_limit_reason)
+    else:
+        record_guest_usage(user_message, uploaded_files)
+
+if (user_message or uploaded_files) and not guest_limit_reason:
     if not user_message and uploaded_files:
         user_message = "Please analyze the attached file(s)."
 
