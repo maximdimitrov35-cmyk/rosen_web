@@ -5032,7 +5032,7 @@ if st.session_state.page == "update_log":
 ---
 
 ## **Version 3.7w — 2FA and Revised Authentication**
-**Release Date:** December 1st, 2026
+**Release Date:** December 5th, 2026
 
 - Introduce **email verification codes** for new Rosen accounts.
 - When creating an account, users will receive a **one-time 6-digit code by email** from Rosen AI to confirm the email address is really theirs.
