@@ -4859,7 +4859,7 @@ html, body { margin: 0; padding: 0; background: transparent; }
 
 if st.session_state.page == "update_log":
     st.image(ROSEN_IMAGE, width=150)
-    st.title("Rosen.APP Update Log")
+    st.title("Rosen Update Log")
     if st.button("⬅ Back to Chat", use_container_width=True):
         st.session_state.page = "chat"
         st.rerun()
@@ -5000,39 +5000,8 @@ if st.session_state.page == "update_log":
 
 ---
 
-# 🔵 ROSEN AI — FUTURE UPDATES
-
----
-
-## **Version 3.5w/M — Rosen Voice**
-**Expected Release:** TBD
-
-- Introduce **speech-to-text**.
-- Allow users to record their voice and send spoken input to Rosen as text.
-- Provide a voice-input experience similar to ChatGPT and Gemini.
-
----
-
-## **Version 3.5.5w/M — Bug Fix Reservation**
-**Expected Release:** After Version 3.5w/M
-
-- Reserved time for bug fixing and troubleshooting.
-- Reserved time for optimization.
-
----
-
-## **Version 3.6w — Custom Personalities**
-**Expected Release:** TBD
-
-- Allow users to **choose Rosen's conversational personality**.
-- Introduce customizable interaction styles.
-- Allow users to select their preferred way of interacting with Rosen.
-- This update may be canceled.
-
----
-
 ## **Version 3.7w — 2FA and Revised Authentication**
-**Release Date:** December 5th, 2026
+**Release Date:** November 29th, 2026
 
 - Introduce **email verification codes** for new Rosen accounts.
 - When creating an account, users will receive a **one-time 6-digit code by email** from Rosen AI to confirm the email address is really theirs.
@@ -5042,6 +5011,68 @@ if st.session_state.page == "update_log":
 - Existing accounts and guest mode are unaffected.
 
 ---
+
+# 🔵 ROSEN AI — FUTURE UPDATES
+
+---
+
+## **Version 3.5w — Rosen Voice**
+**Expected Release:** Planning Stage - TBD
+
+- Introduce **speech-to-text**.
+- Allow users to record their voice and send spoken input to Rosen as text.
+- Provide a voice-input experience similar to ChatGPT and Gemini.
+
+---
+
+## **Version 3.5.5w — Bug Fix Reservation**
+**Expected Release:** After Version 3.5w/M
+
+- Reserved time for bug fixing and troubleshooting.
+- Reserved time for optimization.
+
+---
+
+## **Version 3.6w — Custom Personalities**
+**Expected Release:** After 4.0w
+
+- Allow users to **choose Rosen's conversational personality**.
+- Introduce customizable interaction styles.
+- Allow users to select their preferred way of interacting with Rosen.
+- This update may be canceled.
+
+---
+
+## **Version 3.7.5w - Advertising**
+**Expected Release:** December 6th, 2026
+
+- Builds on 2FA and ability to send emails
+- Sends emails to users who chose to opt in for update announcements
+- With each new major update, an email will be sent out announcing it.
+- There will be one email per every major change and an email every 2 minor updates.
+
+---
+
+## **Version 3.9w - Reserved for Bug Fix and 4.0w Prep**
+**Expected Release:** After 3.5.5w, before Dec 18th 2026
+
+- Prepares new Authentication system for 4.0w
+- Fixes possible bugs from 3.7.5w and 3.5w
+
+---
+
+## **Version 4.0w - Finances and Notes**
+**Expected Release:** January 1st 2027
+
+- Adding a new Finance page for a user's personal finances and economy
+- Secured by a separate layer of passcodes tied to each user with strict requirements
+- Passwords saved in hash unreadable by the plain human eye
+- All data stored behind the now-called **Hash Pass**
+- Notes tab for one to write all types of notes in
+- Separate Notes section behind the same **Hash Pass** used with Finances
+
+---
+
 """)
     if st.button("← Back to Chat", use_container_width=True):
         st.session_state.page = "chat"
@@ -5065,7 +5096,7 @@ if (
     )
 
 st.title("Росен AI")
-st.caption("Your AI assistant · v3.2w Cloud")
+st.caption("Your AI assistant · v3.8w Cloud")
 
 if st.session_state.user and "readme_checked" not in st.session_state:
     st.session_state.is_first_login = check_and_mark_first_login()
