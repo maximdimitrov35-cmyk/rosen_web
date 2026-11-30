@@ -5044,7 +5044,7 @@ if st.session_state.page == "update_log":
 ---
 
 ## **Version 3.7.5w - Advertising**
-**Expected Release:** December 6th, 2026
+**Next Email:** December 1st, 2026
 
 - Builds on 2FA and ability to send emails
 - Sends emails to users who chose to opt in for update announcements
