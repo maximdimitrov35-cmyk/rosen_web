@@ -4863,10 +4863,8 @@ if st.session_state.page == "update_log":
     if st.button("⬅ Back to Chat", use_container_width=True):
         st.session_state.page = "chat"
         st.rerun()
-    st.markdown("""
-
-# 🟢 ROSEN AI — PAST UPDATES
-
+    with st.expander("🟢 ROSEN AI — PAST UPDATES", expanded=False):
+        st.markdown("""
 ## **Version 2.5w — Cloud Development**
 - Continued development of Rosen's cloud-based web app.
 - Improved the web interface and AI integration.
@@ -4982,7 +4980,9 @@ if st.session_state.page == "update_log":
 - Every action requires a reason and is recorded in an audit log.
 - Added an admin-only **User Management** page to search accounts by email or ID and apply actions.
 
----
+""")
+
+    st.markdown("""
 
 # 🟡 ROSEN AI — CURRENT UPDATES
 
@@ -5342,6 +5342,14 @@ if (user_message or uploaded_files) and not guest_limit_reason:
         memory_action_notice = process_memory_command(user_message)
 
     conversation = ROSEN_PERSONALITY + "\n\n" + ROSEN_UI_INSTRUCTIONS + "\n\n"
+    # Only greet the user as Maxim when the signed-in account is on the admin allowlist.
+    if is_admin_user():
+        conversation += "CURRENT USER: This is Maxim, your creator. You may greet him by name.\n\n"
+    else:
+        conversation += (
+            "CURRENT USER: This is NOT Maxim. Never call them Maxim or assume they created you. "
+            "Only use a name they have told you or that is in their personal memory.\n\n"
+        )
     saved_memory = load_user_memory()
     if saved_memory:
         conversation += (
