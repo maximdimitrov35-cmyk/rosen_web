@@ -1100,13 +1100,12 @@ if st.session_state.user is None and not st.session_state.guest_mode:
                 logging.exception("Could not prepare Google sign-in")
         google_url = st.session_state.get("google_auth_start_url")
         if google_url:
-            st.link_button("Continue with Google", google_url, use_container_width=True)
+            st.markdown(f'<a href="{google_url}" target="_top" style="display:inline-flex;align-items:center;justify-content:center;width:100%;padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid rgba(140,130,190,0.35);background:transparent;color:inherit;text-decoration:none;font-weight:500;margin-bottom:0.5rem;">Continue with Google</a>', unsafe_allow_html=True)
         else:
             st.button("Continue with Google", use_container_width=True, disabled=True)
     else:
         if st.button("Continue with Google", use_container_width=True):
             st.error("Google sign-in is not configured yet. Add GOOGLE_AUTH_CLIENT_ID, GOOGLE_AUTH_CLIENT_SECRET, and GOOGLE_AUTH_REDIRECT_URI to Streamlit Secrets.")
-
     google_auth_error = st.session_state.pop("google_auth_error", None)
     if google_auth_error:
         st.error(google_auth_error)
