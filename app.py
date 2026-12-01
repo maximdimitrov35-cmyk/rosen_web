@@ -926,6 +926,7 @@ def handle_google_auth_callback():
             or expires_at.replace(tzinfo=expires_at.tzinfo or timezone.utc) < datetime.now(timezone.utc)
         ):
             finish("Google sign-in expired or could not be verified. Please try again.")
+            print("GOOGLE_AUTH_ERROR:", repr(e), flush=True)
             return
 
         token_response = requests.post(
