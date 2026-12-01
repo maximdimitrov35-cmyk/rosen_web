@@ -926,7 +926,6 @@ def handle_google_auth_callback():
             or expires_at.replace(tzinfo=expires_at.tzinfo or timezone.utc) < datetime.now(timezone.utc)
         ):
             finish("Google sign-in expired or could not be verified. Please try again.")
-            print("GOOGLE_AUTH_ERROR:", repr(e), flush=True)
             return
 
         token_response = requests.post(
@@ -984,10 +983,12 @@ def handle_google_auth_callback():
         except Exception:
             pass
         st.rerun()
-    except requests.RequestException:
+    except requests.RequestException as e:
+        print("GOOGLE_AUTH_REQUEST_ERROR:", repr(e), flush=True)
         logging.exception("Google sign-in network request failed")
         finish("Could not connect to Google or Firebase. Please try again.")
-    except Exception:
+    except Exception as e:
+        print("GOOGLE_AUTH_ERROR:", repr(e), flush=True)
         logging.exception("Google sign-in callback failed")
         finish("Google sign-in could not be completed. Check the Google OAuth configuration and try again.")
 
