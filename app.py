@@ -628,6 +628,50 @@ if "current_chat_id" not in st.session_state:
 if "page" not in st.session_state:
     st.session_state.page = "chat"
 
+
+# ------------------------------------------------------------
+# Button callbacks (speed-up): Streamlit runs on_click callbacks
+# BEFORE the script reruns, so a click now costs ONE run of the app
+# instead of two (button press run + st.rerun()).
+# ------------------------------------------------------------
+
+def _go_to_page(page):
+    st.session_state.page = page
+
+
+def _pop_state(*keys):
+    for key in keys:
+        st.session_state.pop(key, None)
+
+
+def _start_new_chat():
+    st.session_state.messages = []
+    st.session_state.current_chat_id = None
+    st.session_state.page = "chat"
+
+
+def _continue_as_guest():
+    st.session_state.guest_mode = True
+    st.session_state.user = None
+    st.session_state.messages = []
+    st.session_state.current_chat_id = None
+    st.session_state.page = "chat"
+
+
+def _open_saved_chat(chat_id):
+    load_chat(chat_id)
+    st.session_state.page = "chat"
+
+
+def _delete_task_doc(tasks_ref, task_id):
+    tasks_ref.document(task_id).delete()
+    invalidate_task_caches()
+
+
+def _delete_calendar_share(grant_id):
+    get_calendar_share_collection().document(grant_id).delete()
+    pop_calendar_share_caches()
+
 if "force_logged_out" not in st.session_state:
     st.session_state.force_logged_out = False
 
@@ -1215,13 +1259,7 @@ if st.session_state.user is None and not st.session_state.guest_mode:
     if signup_error:
         st.error(signup_error)
 
-    if st.button("Continue as Guest", use_container_width=True):
-        st.session_state.guest_mode = True
-        st.session_state.user = None
-        st.session_state.messages = []
-        st.session_state.current_chat_id = None
-        st.session_state.page = "chat"
-        st.rerun()
+    st.button("Continue as Guest", use_container_width=True, on_click=_continue_as_guest)
 
     if google_auth_configured():
         # Built fresh on every run (no Firestore), so the link never goes stale.
@@ -3553,9 +3591,7 @@ if st.session_state.page == "tasks":
     st.title("Tasks 📝")
     if st.session_state.get("guest_mode"):
         st.info("Tasks are available after you log in. Guest mode does not save task data.")
-        if st.button("⬅ Back to Calendar", use_container_width=True, key="guest_tasks_back"):
-            st.session_state.page = "calendar"
-            st.rerun()
+        st.button("⬅ Back to Calendar", use_container_width=True, key="guest_tasks_back", on_click=_go_to_page, args=("calendar",))
         st.stop()
 
     user_tasks_ref = get_tasks_collection()
@@ -3644,10 +3680,10 @@ if st.session_state.page == "tasks":
                     invalidate_task_caches()
                     st.rerun()
             with row_delete:
-                if st.button("🗑", key=f"delete_task_{item['id']}", help="Delete task"):
-                    user_tasks_ref.document(item["id"]).delete()
-                    invalidate_task_caches()
-                    st.rerun()
+                st.button(
+                    "🗑", key=f"delete_task_{item['id']}", help="Delete task",
+                    on_click=_delete_task_doc, args=(user_tasks_ref, item["id"]),
+                )
 
     with col_done:
         st.markdown("#### ✅ Completed")
@@ -3663,15 +3699,13 @@ if st.session_state.page == "tasks":
                     invalidate_task_caches()
                     st.rerun()
             with row_delete:
-                if st.button("🗑", key=f"delete_task_{item['id']}", help="Delete task"):
-                    user_tasks_ref.document(item["id"]).delete()
-                    invalidate_task_caches()
-                    st.rerun()
+                st.button(
+                    "🗑", key=f"delete_task_{item['id']}", help="Delete task",
+                    on_click=_delete_task_doc, args=(user_tasks_ref, item["id"]),
+                )
 
     st.write("")
-    if st.button("⬅ Back to Calendar", use_container_width=True, key="tasks_back"):
-        st.session_state.page = "calendar"
-        st.rerun()
+    st.button("⬅ Back to Calendar", use_container_width=True, key="tasks_back", on_click=_go_to_page, args=("calendar",))
     st.stop()
 
 # ============================================================
@@ -3749,26 +3783,14 @@ with st.sidebar:
     
     st.divider()
 
-    if st.button("🗓️Calendar", use_container_width=True, key="nav_calendar"):
-        st.session_state.page = "calendar"
-        st.rerun()
-    if st.button("📝 Tasks", use_container_width=True, key="calendar_manage_tasks"):
-        st.session_state.page = "tasks"
-        st.rerun()
-    if st.button("📜  Update Log", use_container_width=True, key="nav_update_log"):
-        st.session_state.page = "update_log"
-        st.rerun()
+    st.button("🗓️Calendar", use_container_width=True, key="nav_calendar", on_click=_go_to_page, args=("calendar",))
+    st.button("📝 Tasks", use_container_width=True, key="calendar_manage_tasks", on_click=_go_to_page, args=("tasks",))
+    st.button("📜  Update Log", use_container_width=True, key="nav_update_log", on_click=_go_to_page, args=("update_log",))
 
     # This control is rendered only for accounts on the server-side admin allowlist.
     if not is_guest and is_admin_user():
-        if st.button("🛡️ User Management", use_container_width=True, key="nav_admin"):
-            st.session_state.page = "admin"
-            st.rerun()
-    if st.button("＋  New Chat", use_container_width=True, key="nav_new_chat"):
-        st.session_state.messages = []
-        st.session_state.current_chat_id = None
-        st.session_state.page = "chat"
-        st.rerun()
+        st.button("🛡️ User Management", use_container_width=True, key="nav_admin", on_click=_go_to_page, args=("admin",))
+    st.button("＋  New Chat", use_container_width=True, key="nav_new_chat", on_click=_start_new_chat)
 
     st.divider()
     with st.expander("Saved Chats", expanded=False):
@@ -3782,16 +3804,17 @@ with st.sidebar:
                 for chat in saved_chats:
                     cols = st.columns([0.8, 0.2])
                     with cols[0]:
-                        if st.button(chat["title"], key=f'load_{chat["id"]}', use_container_width=True):
-                            load_chat(chat["id"])
-                            st.session_state.page = "chat"
-                            st.rerun()
+                        st.button(
+                            chat["title"], key=f'load_{chat["id"]}', use_container_width=True,
+                            on_click=_open_saved_chat, args=(chat["id"],),
+                        )
                     with cols[1]:
                         with st.popover("⋮", use_container_width=True):
                             st.write(f"**{chat['title']}**")
-                            if st.button("Delete chat", key=f'delete_{chat["id"]}', use_container_width=True):
-                                delete_chat(chat["id"])
-                                st.rerun()
+                            st.button(
+                                "Delete chat", key=f'delete_{chat["id"]}', use_container_width=True,
+                                on_click=delete_chat, args=(chat["id"],),
+                            )
             except Exception:
                 st.caption("Saved chats could not be loaded.")
 
@@ -3965,9 +3988,7 @@ if st.session_state.page == "admin":
                 logging.exception("Could not load moderation history")
                 st.caption("Moderation history is temporarily unavailable.")
 
-    if st.button("⬅ Back to Chat", use_container_width=True, key="admin_back_to_chat"):
-        st.session_state.page = "chat"
-        st.rerun()
+    st.button("⬅ Back to Chat", use_container_width=True, key="admin_back_to_chat", on_click=_go_to_page, args=("chat",))
     st.stop()
 
 
@@ -3993,9 +4014,7 @@ except Exception:
 if st.session_state.page == "library":
     st.title("Library")
     st.caption("Your Library will be available here in a future update.")
-    if st.button("⬅ Back to Chat", use_container_width=True, key="library_back"):
-        st.session_state.page = "chat"
-        st.rerun()
+    st.button("⬅ Back to Chat", use_container_width=True, key="library_back", on_click=_go_to_page, args=("chat",))
     st.stop()
 
 
@@ -4008,9 +4027,7 @@ if st.session_state.page == "calendar":
 
     if st.session_state.get("guest_mode") or not st.session_state.get("user"):
         st.info("Connect a Google account after signing in to use Calendar. Guest chats remain temporary.")
-        if st.button("⬅ Back to Chat", use_container_width=True, key="guest_calendar_back"):
-            st.session_state.page = "chat"
-            st.rerun()
+        st.button("⬅ Back to Chat", use_container_width=True, key="guest_calendar_back", on_click=_go_to_page, args=("chat",))
         st.stop()
 
     handle_google_calendar_oauth_callback()
@@ -4040,9 +4057,7 @@ if st.session_state.page == "calendar":
             logging.exception("Could not create Google Calendar authorization URL")
             st.error("Could not start Google sign-in. Check the OAuth configuration.")
         st.caption("Each Rosen account stores its own encrypted Google refresh token.")
-        if st.button("⬅ Back to Chat", use_container_width=True, key="calendar_unconnected_back"):
-            st.session_state.page = "chat"
-            st.rerun()
+        st.button("⬅ Back to Chat", use_container_width=True, key="calendar_unconnected_back", on_click=_go_to_page, args=("chat",))
         st.stop()
 
     connected_email = connection.get("google_email") or "Google account"
@@ -4104,17 +4119,14 @@ if st.session_state.page == "calendar":
 
     nav_prev, nav_title, nav_next, nav_today = st.columns([1, 4, 1, 1])
     with nav_prev:
-        if st.button("◀ Prev", key="google_calendar_prev", use_container_width=True):
-            shift_calendar_anchor(-1)
-            st.rerun()
+        st.button("◀ Prev", key="google_calendar_prev", use_container_width=True,
+                  on_click=shift_calendar_anchor, args=(-1,))
     with nav_next:
-        if st.button("Next ▶", key="google_calendar_next", use_container_width=True):
-            shift_calendar_anchor(1)
-            st.rerun()
+        st.button("Next ▶", key="google_calendar_next", use_container_width=True,
+                  on_click=shift_calendar_anchor, args=(1,))
     with nav_today:
-        if st.button("Today", key="google_calendar_today", use_container_width=True):
-            reset_calendar_anchor_today()
-            st.rerun()
+        st.button("Today", key="google_calendar_today", use_container_width=True,
+                  on_click=reset_calendar_anchor_today)
 
     # Resolve the visible date range for the current view, then fetch once.
     if view == "Week":
@@ -4712,13 +4724,9 @@ html, body { margin: 0; padding: 0; background: transparent; }
                     st.success("Task marked as done.")
                     st.rerun()
             with col_open:
-                if st.button("📝 Open Tasks page", key="calendar_task_open", use_container_width=True):
-                    st.session_state.page = "tasks"
-                    st.rerun()
+                st.button("📝 Open Tasks page", key="calendar_task_open", use_container_width=True, on_click=_go_to_page, args=("tasks",))
             with col_close:
-                if st.button("Close", key="calendar_task_close", use_container_width=True):
-                    st.session_state.pop("calendar_selected_task_id", None)
-                    st.rerun()
+                st.button("Close", key="calendar_task_close", use_container_width=True, on_click=_pop_state, args=("calendar_selected_task_id",))
         else:
             selected_ref = st.session_state.get("google_calendar_selected_event_id")
             if selected_ref and str(selected_ref).startswith("shared|"):
@@ -4753,14 +4761,10 @@ html, body { margin: 0; padding: 0; background: transparent; }
                         "To put something of yours on their calendar, share an event "
                         "back with them in the 👥 Share tab."
                     )
-                    if st.button("Close", key="shared_event_close"):
-                        st.session_state.pop("google_calendar_selected_event_id", None)
-                        st.rerun()
+                    st.button("Close", key="shared_event_close", on_click=_pop_state, args=("google_calendar_selected_event_id",))
                 else:
                     st.caption("That shared event is no longer available.")
-                    if st.button("Close", key="shared_event_close_missing"):
-                        st.session_state.pop("google_calendar_selected_event_id", None)
-                        st.rerun()
+                    st.button("Close", key="shared_event_close_missing", on_click=_pop_state, args=("google_calendar_selected_event_id",))
             else:
                 selected_id = st.session_state.get("google_calendar_selected_event_id")
                 selected_event = next(
@@ -4912,12 +4916,8 @@ html, body { margin: 0; padding: 0; background: transparent; }
                                 except Exception as exc:
                                     st.error(f"Could not delete event: {str(exc)[:200]}")
                         with cancel_col:
-                            if st.button("Cancel", key=f"week_cancel_delete_{selected_id}"):
-                                st.session_state.pop(delete_key, None)
-                                st.rerun()
-                    if st.button("Close event", key=f"week_close_event_{selected_id}"):
-                        st.session_state.pop("google_calendar_selected_event_id", None)
-                        st.rerun()
+                            st.button("Cancel", key=f"week_cancel_delete_{selected_id}", on_click=_pop_state, args=(delete_key,))
+                    st.button("Close event", key=f"week_close_event_{selected_id}", on_click=_pop_state, args=("google_calendar_selected_event_id",))
                 else:
                     st.caption("Select an event, task, or shared block to see its details.")
 
@@ -5120,10 +5120,10 @@ html, body { margin: 0; padding: 0; background: transparent; }
                         f"{grant.get('start_date', '?')} → {grant.get('end_date', '?')}"
                     )
                 with grant_button:
-                    if st.button("Revoke", key=f"revoke_share_{grant['id']}", use_container_width=True):
-                        get_calendar_share_collection().document(grant["id"]).delete()
-                        pop_calendar_share_caches()
-                        st.rerun()
+                    st.button(
+                        "Revoke", key=f"revoke_share_{grant['id']}", use_container_width=True,
+                        on_click=_delete_calendar_share, args=(grant["id"],),
+                    )
 
             st.markdown("#### Shared with you")
             incoming_grants = get_shared_with_me()
@@ -5138,10 +5138,10 @@ html, body { margin: 0; padding: 0; background: transparent; }
                         f"{grant.get('start_date', '?')} → {grant.get('end_date', '?')}"
                     )
                 with grant_button:
-                    if st.button("Remove", key=f"remove_share_{grant['id']}", use_container_width=True):
-                        get_calendar_share_collection().document(grant["id"]).delete()
-                        pop_calendar_share_caches()
-                        st.rerun()
+                    st.button(
+                        "Remove", key=f"remove_share_{grant['id']}", use_container_width=True,
+                        on_click=_delete_calendar_share, args=(grant["id"],),
+                    )
             if incoming_grants:
                 st.caption(
                     "Want them to see something of yours? Share an event back with them above."
@@ -5153,9 +5153,7 @@ html, body { margin: 0; padding: 0; background: transparent; }
         "Use the 👥 Share tab to share events with other Rosen users; other calendars "
         "are managed in Google Calendar."
     )
-    if st.button("⬅ Back to Chat", use_container_width=True, key="google_calendar_back"):
-        st.session_state.page = "chat"
-        st.rerun()
+    st.button("⬅ Back to Chat", use_container_width=True, key="google_calendar_back", on_click=_go_to_page, args=("chat",))
     st.stop()
 
 
@@ -5166,9 +5164,7 @@ html, body { margin: 0; padding: 0; background: transparent; }
 if st.session_state.page == "update_log":
     st.image(ROSEN_IMAGE, width=150)
     st.title("Rosen Update Log")
-    if st.button("⬅ Back to Chat", use_container_width=True):
-        st.session_state.page = "chat"
-        st.rerun()
+    st.button("⬅ Back to Chat", use_container_width=True, on_click=_go_to_page, args=("chat",))
     with st.expander("🟢 ROSEN AI — PAST UPDATES", expanded=False):
         st.markdown("""
 ## **Version 2.5w — Cloud Development**
@@ -5391,9 +5387,7 @@ if st.session_state.page == "update_log":
 ---
 
 """)
-    if st.button("← Back to Chat", use_container_width=True):
-        st.session_state.page = "chat"
-        st.rerun()
+    st.button("← Back to Chat", use_container_width=True, on_click=_go_to_page, args=("chat",))
     st.stop()
 
 
