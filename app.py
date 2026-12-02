@@ -3584,131 +3584,6 @@ def apply_task_actions(text):
 
 
 # ============================================================
-# Tasks (CLOUD PERSISTED PER-USER CHECKLIST + DEADLINES)
-# ============================================================
-
-if st.session_state.page == "tasks":
-    st.title("Tasks 📝")
-    if st.session_state.get("guest_mode"):
-        st.info("Tasks are available after you log in. Guest mode does not save task data.")
-        st.button("⬅ Back to Calendar", use_container_width=True, key="guest_tasks_back", on_click=_go_to_page, args=("calendar",))
-        st.stop()
-
-    user_tasks_ref = get_tasks_collection()
-    user_tz = get_user_timezone()
-    now_local = datetime.now(user_tz)
-    tz_label = getattr(user_tz, "key", "UTC")
-
-    st.markdown("### ＋ Create New Task")
-    with st.form(key="rosen_task_form", clear_on_submit=True):
-        task_text = st.text_input(
-            "Task description",
-            label_visibility="collapsed",
-            placeholder="What needs to get done next, nephew?..."
-        )
-        has_deadline = st.checkbox("Set a deadline")
-        col_date, col_time = st.columns(2)
-        with col_date:
-            deadline_date = st.date_input("Due date", value=now_local.date())
-        with col_time:
-            deadline_time = st.time_input(
-                "Due time",
-                value=(now_local + timedelta(hours=1)).time().replace(second=0, microsecond=0),
-                step=300
-            )
-        submit_btn = st.form_submit_button("Add Task", use_container_width=True)
-        st.caption(f"Deadlines use your timezone: {tz_label}")
-
-    if submit_btn and task_text.strip():
-        new_task = {
-            "text": task_text.strip(),
-            "done": False,
-            "deadline": None,
-            "created_at": firestore.SERVER_TIMESTAMP
-        }
-        if has_deadline:
-            deadline_dt = datetime.combine(deadline_date, deadline_time, tzinfo=user_tz)
-            if deadline_dt <= datetime.now(user_tz):
-                st.error("That deadline is already in the past. Pick a later date or time.")
-                new_task = None
-            else:
-                new_task["deadline"] = deadline_dt.astimezone(timezone.utc)
-        if new_task is not None:
-            user_tasks_ref.add(new_task)
-            invalidate_task_caches()
-            st.rerun()
-
-    st.divider()
-    st.components.v1.html(NOTIFY_BUTTON_HTML, height=50)
-    st.caption(
-        f"You get a notification {REMINDER_LEAD_MINUTES} minutes before a deadline "
-        "while Росен is open in a browser tab."
-    )
-
-    try:
-        task_docs = list(user_tasks_ref.order_by("created_at", direction=firestore.Query.ASCENDING).stream())
-    except Exception:
-        task_docs = list(user_tasks_ref.stream())
-
-    active_items = []
-    completed_items = []
-
-    for doc in task_docs:
-        t_data = doc.to_dict()
-        t_data["id"] = doc.id
-        if t_data.get("done", False):
-            completed_items.append(t_data)
-        else:
-            active_items.append(t_data)
-
-    far_future = datetime.max.replace(tzinfo=timezone.utc)
-    active_items.sort(key=lambda t: t.get("deadline") or far_future)
-
-    col_active, col_done = st.columns(2)
-
-    with col_active:
-        st.markdown("#### ⏳ Active Tasks")
-        if not active_items:
-            st.caption("No pending items. Everything is clean!")
-
-        for item in active_items:
-            row_check, row_delete = st.columns([0.85, 0.15])
-            label = item["text"] + deadline_suffix(item.get("deadline"), user_tz, False)
-            with row_check:
-                if st.checkbox(label, value=False, key=f"task_{item['id']}"):
-                    user_tasks_ref.document(item["id"]).update({"done": True})
-                    invalidate_task_caches()
-                    st.rerun()
-            with row_delete:
-                st.button(
-                    "🗑", key=f"delete_task_{item['id']}", help="Delete task",
-                    on_click=_delete_task_doc, args=(user_tasks_ref, item["id"]),
-                )
-
-    with col_done:
-        st.markdown("#### ✅ Completed")
-        if not completed_items:
-            st.caption("Finished tasks will appear here.")
-
-        for item in completed_items:
-            row_check, row_delete = st.columns([0.85, 0.15])
-            label = f"~~{item['text']}~~" + deadline_suffix(item.get("deadline"), user_tz, True)
-            with row_check:
-                if not st.checkbox(label, value=True, key=f"task_{item['id']}"):
-                    user_tasks_ref.document(item["id"]).update({"done": False})
-                    invalidate_task_caches()
-                    st.rerun()
-            with row_delete:
-                st.button(
-                    "🗑", key=f"delete_task_{item['id']}", help="Delete task",
-                    on_click=_delete_task_doc, args=(user_tasks_ref, item["id"]),
-                )
-
-    st.write("")
-    st.button("⬅ Back to Calendar", use_container_width=True, key="tasks_back", on_click=_go_to_page, args=("calendar",))
-    st.stop()
-
-# ============================================================
 # SIDEBAR
 # ============================================================
 
@@ -3841,6 +3716,138 @@ if not st.session_state.rosen_sidebar_initialised:
         st.session_state.rosen_sidebar_initialised = True
     except Exception:
         pass
+
+
+# ============================================================
+# Tasks (CLOUD PERSISTED PER-USER CHECKLIST + DEADLINES)
+# ============================================================
+
+if st.session_state.page == "tasks":
+    st.title("Tasks 📝")
+    st.button("⬅ Back to Chat", use_container_width=True, key="tasks_back_chat_top", on_click=_go_to_page, args=("chat",))
+    if st.session_state.get("guest_mode"):
+        st.info("Tasks are available after you log in. Guest mode does not save task data.")
+        st.button("⬅ Back to Chat", use_container_width=True, key="guest_tasks_back_chat", on_click=_go_to_page, args=("chat",))
+        st.button("🗓️ Back to Calendar", use_container_width=True, key="guest_tasks_back", on_click=_go_to_page, args=("calendar",))
+        st.stop()
+
+    user_tasks_ref = get_tasks_collection()
+    user_tz = get_user_timezone()
+    now_local = datetime.now(user_tz)
+    tz_label = getattr(user_tz, "key", "UTC")
+
+    st.markdown("### ＋ Create New Task")
+    with st.form(key="rosen_task_form", clear_on_submit=True):
+        task_text = st.text_input(
+            "Task description",
+            label_visibility="collapsed",
+            placeholder="What needs to get done next, nephew?..."
+        )
+        has_deadline = st.checkbox("Set a deadline")
+        col_date, col_time = st.columns(2)
+        with col_date:
+            deadline_date = st.date_input("Due date", value=now_local.date())
+        with col_time:
+            deadline_time = st.time_input(
+                "Due time",
+                value=(now_local + timedelta(hours=1)).time().replace(second=0, microsecond=0),
+                step=300
+            )
+        submit_btn = st.form_submit_button("Add Task", use_container_width=True)
+        st.caption(f"Deadlines use your timezone: {tz_label}")
+
+    if submit_btn and task_text.strip():
+        new_task = {
+            "text": task_text.strip(),
+            "done": False,
+            "deadline": None,
+            "created_at": firestore.SERVER_TIMESTAMP
+        }
+        if has_deadline:
+            deadline_dt = datetime.combine(deadline_date, deadline_time, tzinfo=user_tz)
+            if deadline_dt <= datetime.now(user_tz):
+                st.error("That deadline is already in the past. Pick a later date or time.")
+                new_task = None
+            else:
+                new_task["deadline"] = deadline_dt.astimezone(timezone.utc)
+        if new_task is not None:
+            user_tasks_ref.add(new_task)
+            invalidate_task_caches()
+            st.rerun()
+
+    st.divider()
+    st.components.v1.html(NOTIFY_BUTTON_HTML, height=50)
+    st.caption(
+        f"You get a notification {REMINDER_LEAD_MINUTES} minutes before a deadline "
+        "while Росен is open in a browser tab."
+    )
+
+    try:
+        task_docs = list(user_tasks_ref.order_by("created_at", direction=firestore.Query.ASCENDING).stream())
+    except Exception:
+        task_docs = list(user_tasks_ref.stream())
+
+    active_items = []
+    completed_items = []
+
+    for doc in task_docs:
+        t_data = doc.to_dict()
+        t_data["id"] = doc.id
+        if t_data.get("done", False):
+            completed_items.append(t_data)
+        else:
+            active_items.append(t_data)
+
+    far_future = datetime.max.replace(tzinfo=timezone.utc)
+    active_items.sort(key=lambda t: t.get("deadline") or far_future)
+
+    col_active, col_done = st.columns(2)
+
+    with col_active:
+        st.markdown("#### ⏳ Active Tasks")
+        if not active_items:
+            st.caption("No pending items. Everything is clean!")
+
+        for item in active_items:
+            row_check, row_delete = st.columns([0.85, 0.15])
+            label = item["text"] + deadline_suffix(item.get("deadline"), user_tz, False)
+            with row_check:
+                if st.checkbox(label, value=False, key=f"task_{item['id']}"):
+                    user_tasks_ref.document(item["id"]).update({"done": True})
+                    invalidate_task_caches()
+                    st.rerun()
+            with row_delete:
+                st.button(
+                    "🗑", key=f"delete_task_{item['id']}", help="Delete task",
+                    on_click=_delete_task_doc, args=(user_tasks_ref, item["id"]),
+                )
+
+    with col_done:
+        st.markdown("#### ✅ Completed")
+        if not completed_items:
+            st.caption("Finished tasks will appear here.")
+
+        for item in completed_items:
+            row_check, row_delete = st.columns([0.85, 0.15])
+            label = f"~~{item['text']}~~" + deadline_suffix(item.get("deadline"), user_tz, True)
+            with row_check:
+                if not st.checkbox(label, value=True, key=f"task_{item['id']}"):
+                    user_tasks_ref.document(item["id"]).update({"done": False})
+                    invalidate_task_caches()
+                    st.rerun()
+            with row_delete:
+                st.button(
+                    "🗑", key=f"delete_task_{item['id']}", help="Delete task",
+                    on_click=_delete_task_doc, args=(user_tasks_ref, item["id"]),
+                )
+
+    st.write("")
+    col_back_chat, col_back_calendar = st.columns(2)
+    with col_back_chat:
+        st.button("⬅ Back to Chat", use_container_width=True, key="tasks_back_chat", on_click=_go_to_page, args=("chat",))
+    with col_back_calendar:
+        st.button("🗓️ Back to Calendar", use_container_width=True, key="tasks_back", on_click=_go_to_page, args=("calendar",))
+    st.stop()
 
 
 # ============================================================
