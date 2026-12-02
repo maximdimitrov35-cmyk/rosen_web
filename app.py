@@ -6043,18 +6043,84 @@ if st.session_state.get("guest_mode"):
         "Create a free account to save chats, use Tasks and Calendar, and remove these limits."
     )
 
+# ---- 3.5w Rosen Voice: speech-to-text (signed-in users only) ----
+VOICE_MODEL = "whisper-large-v3"
+VOICE_MAX_BYTES = 24 * 1024 * 1024  # Groq's upload limit is 25 MB (~12 min at 16 kHz)
+CHAT_INPUT_KEY = "rosen_chat_input"
+voice_enabled = bool(st.session_state.get("user")) and not st.session_state.get("guest_mode")
+
+
+def transcribe_voice(audio_file):
+    """Turn a recording into text in the language spoken (auto-detected)."""
+    audio_bytes = audio_file.getvalue()
+    if len(audio_bytes) > VOICE_MAX_BYTES:
+        return None, "That recording is too long. Try a shorter one."
+    try:
+        result = groq_client.audio.transcriptions.create(
+            file=("voice.wav", audio_bytes),
+            model=VOICE_MODEL,
+            temperature=0.0,
+        )
+    except Exception:
+        return None, "Rosen couldn't hear that one. Please try recording again."
+    text = (getattr(result, "text", "") or "").strip()
+    if not text:
+        return None, "Rosen didn't catch any words. Please try recording again."
+    return text, None
+
+
+def _clear_voice_transcript():
+    st.session_state[CHAT_INPUT_KEY] = ""
+    st.session_state.voice_transcript_shown = False
+
+
+# A transcript waiting from the last run goes into the message box (not sent).
+if "voice_transcript_pending" in st.session_state:
+    st.session_state[CHAT_INPUT_KEY] = st.session_state.pop("voice_transcript_pending")
+    st.session_state.voice_transcript_shown = True
+
+voice_notice = st.session_state.pop("voice_notice", None)
+if voice_notice:
+    st.warning(voice_notice)
+
+if voice_enabled and st.session_state.get("voice_transcript_shown"):
+    voice_col_text, voice_col_clear = st.columns([6, 1])
+    with voice_col_text:
+        st.caption("🎙️ Your transcript is in the message box. Edit it if you like, then send.")
+    with voice_col_clear:
+        st.button("✕", key="voice_clear_transcript", help="Remove the transcript and record again",
+                  on_click=_clear_voice_transcript)
+
 chat_input = st.chat_input(
     "Message Росен or attach files/screenshots",
+    key=CHAT_INPUT_KEY,
     accept_file="multiple",
-    file_type=["png", "jpg", "jpeg", "txt", "py", "csv", "json", "pdf"]
+    file_type=["png", "jpg", "jpeg", "txt", "py", "csv", "json", "pdf"],
+    accept_audio=voice_enabled,
 )
 
 if chat_input:
     user_message = chat_input.text.strip()
     uploaded_files = chat_input.files
+    voice_recording = getattr(chat_input, "audio", None) if voice_enabled else None
+    st.session_state.voice_transcript_shown = False
 else:
     user_message = ""
     uploaded_files = []
+    voice_recording = None
+
+if voice_recording is not None:
+    transcript, voice_error = transcribe_voice(voice_recording)
+    if voice_error:
+        st.session_state.voice_notice = voice_error
+        if user_message:
+            st.session_state.voice_transcript_pending = user_message
+    else:
+        combined = f"{user_message} {transcript}".strip() if user_message else transcript
+        st.session_state.voice_transcript_pending = combined
+        if uploaded_files:
+            st.session_state.voice_notice = "Your attached files weren't sent with the recording. Attach them again before sending."
+    st.rerun()
 
 guest_limit_reason = None
 if user_message or uploaded_files:
