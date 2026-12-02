@@ -990,49 +990,65 @@ def handle_google_auth_callback():
             finish("Google sign-in expired or could not be verified. Please try again.")
             return
 
-        token_response = requests.post(
-            "https://oauth2.googleapis.com/token",
-            data={
-                "code": code,
-                "client_id": google_auth_secret("GOOGLE_AUTH_CLIENT_ID"),
-                "client_secret": google_auth_secret("GOOGLE_AUTH_CLIENT_SECRET"),
-                "redirect_uri": google_auth_secret("GOOGLE_AUTH_REDIRECT_URI"),
-                "grant_type": "authorization_code",
-            },
-            timeout=20,
-        )
-        token_response.raise_for_status()
-        google_id_token = token_response.json().get("id_token")
-        if not google_id_token:
-            raise RuntimeError("Google did not return an identity token.")
+        # Streamlit can rerun the page while this callback is still working
+        # (the cookie component does this on a fresh page load). Google's code
+        # can only be exchanged ONCE, so a second run used to fail with
+        # "Could not connect to Google or Firebase" even though Firebase had
+        # already created the account. Remember the finished exchange for
+        # this code and reuse it instead of exchanging the code again.
+        previous_exchange = st.session_state.get("google_auth_exchange") or {}
+        if previous_exchange.get("code") == str(code) and previous_exchange.get("result"):
+            firebase_result = previous_exchange["result"]
+        else:
+            token_response = requests.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": google_auth_secret("GOOGLE_AUTH_CLIENT_ID"),
+                    "client_secret": google_auth_secret("GOOGLE_AUTH_CLIENT_SECRET"),
+                    "redirect_uri": google_auth_secret("GOOGLE_AUTH_REDIRECT_URI"),
+                    "grant_type": "authorization_code",
+                },
+                timeout=20,
+            )
+            if token_response.status_code == 400 and "invalid_grant" in token_response.text:
+                # The one-time Google code was already used (usually by an
+                # earlier, interrupted run of this same sign-in).
+                finish("That Google sign-in link was already used. Tap Continue with Google again.")
+                return
+            token_response.raise_for_status()
+            google_id_token = token_response.json().get("id_token")
+            if not google_id_token:
+                raise RuntimeError("Google did not return an identity token.")
 
-        firebase_response = requests.post(
-            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp",
-            params={"key": firebase_web_api_key},
-            json={
-                "postBody": urlencode({
-                    "id_token": google_id_token,
-                    "providerId": "google.com",
-                }),
-                "requestUri": google_auth_secret("GOOGLE_AUTH_REDIRECT_URI"),
-                "returnSecureToken": True,
-                "returnIdpCredential": False,
-            },
-            timeout=20,
-        )
-        firebase_result = firebase_response.json()
-        if "localId" not in firebase_result or "idToken" not in firebase_result:
-            error_code = (firebase_result.get("error") or {}).get("message", "")
-            if "ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" in error_code or "EMAIL_EXISTS" in error_code:
-                finish("An account already exists with this email using password sign-in. Sign in to that account first; Google account linking can be added separately.")
-            else:
-                logging.warning("Firebase Google sign-in rejected: %s", error_code or "unknown error")
-                finish(
-                    "Firebase could not complete Google sign-in "
-                    f"({error_code or 'unknown error'}). Check that the Google provider is enabled "
-                    "in Firebase Authentication and that your OAuth client ID is allowed there."
-                )
-            return
+            firebase_response = requests.post(
+                "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp",
+                params={"key": firebase_web_api_key},
+                json={
+                    "postBody": urlencode({
+                        "id_token": google_id_token,
+                        "providerId": "google.com",
+                    }),
+                    "requestUri": google_auth_secret("GOOGLE_AUTH_REDIRECT_URI"),
+                    "returnSecureToken": True,
+                    "returnIdpCredential": False,
+                },
+                timeout=20,
+            )
+            firebase_result = firebase_response.json()
+            if "localId" not in firebase_result or "idToken" not in firebase_result:
+                error_code = (firebase_result.get("error") or {}).get("message", "")
+                if "ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" in error_code or "EMAIL_EXISTS" in error_code:
+                    finish("An account already exists with this email using password sign-in. Sign in to that account first; Google account linking can be added separately.")
+                else:
+                    logging.warning("Firebase Google sign-in rejected: %s", error_code or "unknown error")
+                    finish(
+                        "Firebase could not complete Google sign-in "
+                        f"({error_code or 'unknown error'}). Check that the Google provider is enabled "
+                        "in Firebase Authentication and that your OAuth client ID is allowed there."
+                    )
+                return
+            st.session_state.google_auth_exchange = {"code": str(code), "result": firebase_result}
 
         # Google sign-in is the email verification step; do not send a Rosen 3.7w code.
         user_record = auth.get_user(firebase_result["localId"])
@@ -1048,6 +1064,7 @@ def handle_google_auth_callback():
 
         start_signed_in_session(firebase_result)
         clear_pending_signup()
+        st.session_state.pop("google_auth_exchange", None)
         st.session_state.pop("google_auth_error", None)
         st.session_state.guest_mode = False
         st.session_state.page = "chat"
