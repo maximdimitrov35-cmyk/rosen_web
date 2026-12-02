@@ -5286,12 +5286,6 @@ if st.session_state.page == "update_log":
 - Every action requires a reason and is recorded in an audit log.
 - Added an admin-only **User Management** page to search accounts by email or ID and apply actions.
 
-""")
-
-    st.markdown("""
-
-# 🟡 ROSEN AI — CURRENT UPDATES
-
 ---
 
 ## **Version 3.8w — Guest Mode Restrictions**
@@ -5315,6 +5309,33 @@ if st.session_state.page == "update_log":
 - Limit incorrect code attempts and code resends to protect against guessing and spam.
 - Replace technical sign-in and sign-up errors with **clear, friendly messages** that don't reveal account details.
 - Existing accounts and guest mode are unaffected.
+
+""")
+
+    st.markdown("""
+
+# 🟡 ROSEN AI — CURRENT UPDATES
+
+---
+
+## **Version 3.7.5w - Advertising**
+**Next Email:** December 1st, 2026
+
+- Builds on 2FA and ability to send emails
+- Sends emails to users who chose to opt in for update announcements
+- With each new major update, an email will be sent out announcing it.
+- There will be one email per every major change and an email every 2 minor updates.
+
+---
+
+## **Version 3.7.6w — Google Sign-In**
+**Release Date:** December 1st, 2026
+
+- Added **Continue with Google** — sign in or create a Rosen account with your Google account.
+- Google sign-in opens **in the same tab**: pick your Google account and you're taken straight back to Rosen, signed in.
+- Google accounts **skip the email verification code**, since Google has already confirmed the email address.
+- You **stay signed in** after refreshing the page, just like with a regular login.
+- Fixed: creating an account no longer resets if you leave the app or tab to check your email for the verification code.
 
 ---
 
@@ -5346,16 +5367,6 @@ if st.session_state.page == "update_log":
 - Introduce customizable interaction styles.
 - Allow users to select their preferred way of interacting with Rosen.
 - This update may be canceled.
-
----
-
-## **Version 3.7.5w - Advertising**
-**Next Email:** December 1st, 2026
-
-- Builds on 2FA and ability to send emails
-- Sends emails to users who chose to opt in for update announcements
-- With each new major update, an email will be sent out announcing it.
-- There will be one email per every major change and an email every 2 minor updates.
 
 ---
 
