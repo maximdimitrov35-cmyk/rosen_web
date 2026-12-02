@@ -774,6 +774,21 @@ def send_verification_email(email, code, purpose="signup"):
     message = EmailMessage()
     message["From"] = f"Rosen AI <{ROSEN_EMAIL_ADDRESS}>"
     message["To"] = email
+    if purpose == "password_reset":
+        message["Subject"] = f"{code} is your Rosen AI password code"
+        message.set_content(
+            f"Your Rosen AI password code is: {code}\n\n"
+            "Enter this code in Rosen to set a new password for your account. "
+            "If you signed up with Google, this adds a password so you can also "
+            "log in with email and password. It expires in 10 minutes and can only be used once.\n\n"
+            "If you didn't ask for this, you can ignore this email — nothing changes.\n\n"
+            "— Rosen AI"
+        )
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as server:
+            server.login(ROSEN_EMAIL_ADDRESS, ROSEN_EMAIL_APP_PASSWORD)
+            server.send_message(message)
+        return
+
     if purpose == "hash_pass":
         message["Subject"] = f"{code} is your Rosen Hash Pass recovery code"
         message.set_content(
@@ -972,6 +987,105 @@ def google_auth_start_url():
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
 
 
+def account_sign_in_methods(email):
+    """Firebase provider ids for this email, e.g. {"password", "google.com"}. None if unknown."""
+    try:
+        record = auth.get_user_by_email((email or "").strip())
+    except auth.UserNotFoundError:
+        return set()
+    except Exception:
+        logging.exception("Could not look up sign-in methods")
+        return None
+    return {info.provider_id for info in (record.provider_data or [])}
+
+
+PASSWORD_RESET_PARAM = "pwreset"
+
+
+def _open_password_reset():
+    st.query_params[PASSWORD_RESET_PARAM] = "1"
+
+
+def _close_password_reset():
+    try:
+        del st.query_params[PASSWORD_RESET_PARAM]
+    except Exception:
+        pass
+
+
+def render_password_reset():
+    """Forgot password / add a password to a Google account, via an emailed code.
+    Kept stateless (email is typed again with the code) so leaving the tab to
+    check email can't reset it; ?pwreset=1 keeps this screen open on return."""
+    st.subheader("Set a new password")
+    st.caption(
+        "Forgot your password, or signed up with Google and want to log in with "
+        "email and password too? We'll email you a code."
+    )
+    reset_email = st.text_input("Email", key="pwreset_email").strip()
+    if st.button("Send code", use_container_width=True, key="pwreset_send"):
+        if not EMAIL_PATTERN.match(reset_email):
+            st.error("Please enter a valid email address.")
+        else:
+            methods = account_sign_in_methods(reset_email)
+            if methods is None:
+                st.error("Could not connect to the login service. Please try again.")
+            elif not methods and not email_exists_quietly(reset_email):
+                # Same message either way, so this can't be used to find accounts.
+                st.success("If there's a Rosen account with that email, a code is on its way.")
+            else:
+                ok, message = issue_verification_code(reset_email, purpose="password_reset")
+                if ok:
+                    st.success("If there's a Rosen account with that email, a code is on its way.")
+                else:
+                    st.error(message)
+
+    with st.form("pwreset_form", clear_on_submit=False):
+        reset_code = st.text_input("6-digit code from your email", max_chars=6)
+        new_password = st.text_input("New password", type="password")
+        confirm_password = st.text_input("Confirm new password", type="password")
+        submitted = st.form_submit_button("Set password", use_container_width=True)
+    if submitted:
+        if not EMAIL_PATTERN.match(reset_email):
+            st.error("Please enter your email above.")
+        elif len(new_password or "") < 6:
+            st.error("Password must be at least 6 characters.")
+        elif new_password != confirm_password:
+            st.error("The two passwords don't match.")
+        else:
+            ok, message = check_verification_code(reset_email, (reset_code or "").strip(), purpose="password_reset")
+            if not ok:
+                st.error(message)
+            else:
+                try:
+                    record = auth.get_user_by_email(reset_email)
+                    # Adding a password to a Google account links email/password
+                    # sign-in to the SAME Firebase account; Google keeps working.
+                    auth.update_user(record.uid, password=new_password, email_verified=True)
+                    _close_password_reset()
+                    st.session_state.signup_error = None
+                    st.session_state.password_reset_done = (
+                        "Password set. You can log in with your email and password now"
+                        " (Continue with Google still works too)."
+                    )
+                    st.rerun()
+                except auth.UserNotFoundError:
+                    st.error("That code is no longer valid. Please request a new one.")
+                except Exception:
+                    logging.exception("Could not set password")
+                    st.error("Could not set your password. Please try again.")
+
+    st.button("⬅ Back to login", key="pwreset_back", on_click=_close_password_reset)
+
+
+def email_exists_quietly(email):
+    try:
+        auth.get_user_by_email(email)
+        return True
+    except Exception:
+        return False
+
+
 def handle_google_auth_callback():
     """Complete Google OAuth through Firebase Auth; this bypasses Rosen's 3.7w email code."""
     try:
@@ -1127,14 +1241,15 @@ def _pending_signup_fernet(token):
     return Fernet(base64.urlsafe_b64encode(key))
 
 
-def save_pending_signup(email, password):
+def save_pending_signup(email, password, kind="signup"):
     token = secrets.token_urlsafe(24)
     _pending_signup_ref(token).set({
         "email": email,
         "password_encrypted": _pending_signup_fernet(token).encrypt(password.encode("utf-8")).decode("ascii"),
         "expires_at": datetime.now(timezone.utc) + VERIFICATION_CODE_LIFETIME,
+        "kind": kind,
     })
-    st.session_state.pending_signup = {"email": email, "password": password, "resume_token": token}
+    st.session_state.pending_signup = {"email": email, "password": password, "resume_token": token, "kind": kind}
     try:
         st.query_params[PENDING_SIGNUP_PARAM] = token
     except Exception:
@@ -1180,6 +1295,7 @@ def restore_pending_signup():
                 "email": data["email"],
                 "password": password,
                 "resume_token": str(token),
+                "kind": data.get("kind", "signup"),
             }
             return
     except Exception:
@@ -1211,8 +1327,15 @@ def clear_pending_signup():
 def render_signup_verification():
     pending = st.session_state.pending_signup
     email = pending["email"]
+    adding_password = pending.get("kind") == "add_password"
+    code_purpose = "password_reset" if adding_password else "signup"
 
     st.subheader("Verify your email")
+    if adding_password:
+        st.caption(
+            "This account was made with Google and has no password yet. "
+            "Enter the code to make the password you just typed your Rosen password."
+        )
     notice = st.session_state.get("signup_notice")
     if notice:
         st.info(notice)
@@ -1222,14 +1345,38 @@ def render_signup_verification():
 
     code = st.text_input("Verification code", max_chars=6, key="signup_code_input")
 
-    if st.button("Verify and create account", use_container_width=True, type="primary"):
+    verify_label = "Verify and log in" if adding_password else "Verify and create account"
+    if st.button(verify_label, use_container_width=True, type="primary"):
         code = (code or "").strip()
         if not re.fullmatch(r"\d{6}", code):
             st.error("Please enter the 6-digit code from the email.")
         else:
-            ok, message = check_verification_code(email, code)
+            ok, message = check_verification_code(email, code, purpose=code_purpose)
             if not ok:
                 st.error(message)
+            elif adding_password:
+                # Same Firebase account, same data: just add the typed password.
+                try:
+                    record = auth.get_user_by_email(email)
+                    auth.update_user(record.uid, password=pending["password"], email_verified=True)
+                    result = login_user(email, pending["password"])
+                except requests.RequestException:
+                    st.error("Could not connect to the login service. Please try again.")
+                    return
+                except Exception:
+                    logging.exception("Could not add a password to the Google account")
+                    st.error("We couldn't set your password. Please try again.")
+                    return
+                if "localId" not in result:
+                    clear_pending_signup()
+                    st.session_state.signup_error = friendly_auth_error(
+                        result, "We couldn't log you in. Please try again."
+                    )
+                    st.rerun()
+                clear_pending_signup()
+                start_signed_in_session(result)
+                time.sleep(0.35)
+                st.rerun()
             else:
                 try:
                     result = register_user(email, pending["password"])
@@ -1257,7 +1404,7 @@ def render_signup_verification():
     col_resend, col_cancel = st.columns(2)
     with col_resend:
         if st.button("Resend code", use_container_width=True):
-            ok, message = issue_verification_code(email)
+            ok, message = issue_verification_code(email, purpose=code_purpose)
             if ok:
                 refresh_pending_signup_expiry()
                 st.session_state.signup_notice = message
@@ -1289,7 +1436,15 @@ if st.session_state.user is None and not st.session_state.guest_mode:
         render_signup_verification()
         st.stop()
 
+    if st.query_params.get(PASSWORD_RESET_PARAM) == "1":
+        render_password_reset()
+        st.stop()
+
     st.caption("Login or create an account")
+
+    password_reset_done = st.session_state.pop("password_reset_done", None)
+    if password_reset_done:
+        st.success(password_reset_done)
 
     signup_error = st.session_state.pop("signup_error", None)
     if signup_error:
@@ -1305,10 +1460,25 @@ if st.session_state.user is None and not st.session_state.guest_mode:
             logging.exception("Could not prepare Google sign-in")
             google_url = None
         if google_url:
-            # target="_top" = same tab, whole page. Streamlit Cloud shows Rosen inside
-            # an iframe and Google refuses to load inside iframes.
+            # Phones: target="_top" = same tab, whole page (Streamlit Cloud shows
+            # Rosen inside an iframe and Google refuses to load inside iframes).
+            # Computers: the same-tab link doesn't fire there, so open Google in a
+            # new tab; that tab comes back to Rosen signed in.
             from html import escape as _html_escape
-            st.markdown(f'<a href="{_html_escape(google_url, quote=True)}" target="_top" rel="noopener" style="display:inline-flex;align-items:center;justify-content:center;width:100%;padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid rgba(140,130,190,0.35);background:transparent;color:inherit;text-decoration:none;font-weight:500;margin-bottom:0.5rem;">Continue with Google</a>', unsafe_allow_html=True)
+            _href = _html_escape(google_url, quote=True)
+            _style = "display:inline-flex;align-items:center;justify-content:center;width:100%;padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid rgba(140,130,190,0.35);background:transparent;color:inherit;text-decoration:none;font-weight:500;margin-bottom:0.5rem;"
+            st.markdown(
+                "<style>"
+                ".rosen-google-desktop{display:inline-flex !important;}"
+                ".rosen-google-mobile{display:none !important;}"
+                "@media (max-width: 768px), (hover: none) and (pointer: coarse){"
+                ".rosen-google-desktop{display:none !important;}"
+                ".rosen-google-mobile{display:inline-flex !important;}}"
+                "</style>"
+                f'<a class="rosen-google-mobile" href="{_href}" target="_top" rel="noopener" style="{_style}">Continue with Google</a>'
+                f'<a class="rosen-google-desktop" href="{_href}" target="_blank" rel="noopener" style="{_style}">Continue with Google</a>',
+                unsafe_allow_html=True,
+            )
         else:
             st.button("Continue with Google", use_container_width=True, disabled=True)
     else:
@@ -1334,6 +1504,8 @@ if st.session_state.user is None and not st.session_state.guest_mode:
     )
 
     if account_mode == "Login":
+
+        st.button("Forgot password? / Add a password", key="open_pwreset", on_click=_open_password_reset)
 
         if st.button("Login"):
 
@@ -1383,8 +1555,21 @@ if st.session_state.user is None and not st.session_state.guest_mode:
                             result,
                             "We couldn't log you in. Please try again."
                         )
-
-                        st.error(error_message)
+                        methods = account_sign_in_methods(email)
+                        if methods and "password" not in methods and "google.com" in methods:
+                            # First manual login on a Google account: email a one-time
+                            # code, then save the password they just typed.
+                            if len(password) < 6:
+                                st.error("Password must be at least 6 characters.")
+                            else:
+                                ok, message = issue_verification_code(email.strip(), purpose="password_reset")
+                                if ok:
+                                    save_pending_signup(email.strip(), password, kind="add_password")
+                                    st.session_state.signup_notice = message
+                                    st.rerun()
+                                st.error(message)
+                        else:
+                            st.error(error_message)
 
                 except requests.RequestException:
                     st.error(
