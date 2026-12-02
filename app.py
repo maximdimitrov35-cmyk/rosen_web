@@ -754,8 +754,12 @@ def mask_email(email):
     return f"{name[0]}•••@{domain}"
 
 
-def verification_reference(email):
-    key = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+def verification_reference(email, purpose="signup"):
+    normalized = email.strip().lower()
+    # Sign-up keeps its original document key; other purposes (e.g. Hash Pass
+    # recovery) get their own document so the two codes never clash.
+    raw_key = normalized if purpose == "signup" else f"{purpose}:{normalized}"
+    key = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
     return db.collection("email_verifications").document(key)
 
 
@@ -763,14 +767,29 @@ def hash_verification_code(email, code):
     return hashlib.sha256(f"{email.strip().lower()}:{code}".encode("utf-8")).hexdigest()
 
 
-def send_verification_email(email, code):
+def send_verification_email(email, code, purpose="signup"):
     if not ROSEN_EMAIL_APP_PASSWORD:
         raise RuntimeError("ROSEN_EMAIL_APP_PASSWORD is not set in Streamlit secrets.")
 
     message = EmailMessage()
-    message["Subject"] = f"{code} is your Rosen AI verification code"
     message["From"] = f"Rosen AI <{ROSEN_EMAIL_ADDRESS}>"
     message["To"] = email
+    if purpose == "hash_pass":
+        message["Subject"] = f"{code} is your Rosen Hash Pass recovery code"
+        message.set_content(
+            f"Your Rosen Hash Pass recovery code is: {code}\n\n"
+            "Enter this code in Rosen to set a new Hash Pass. "
+            "It expires in 10 minutes and can only be used once.\n\n"
+            "If you didn't ask to reset your Hash Pass, you can ignore this email — "
+            "your current Hash Pass still works.\n\n"
+            "— Rosen AI"
+        )
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as server:
+            server.login(ROSEN_EMAIL_ADDRESS, ROSEN_EMAIL_APP_PASSWORD)
+            server.send_message(message)
+        return
+
+    message["Subject"] = f"{code} is your Rosen AI verification code"
     message.set_content(
         "Welcome to Rosen AI!\n\n"
         f"Your verification code is: {code}\n\n"
@@ -785,9 +804,9 @@ def send_verification_email(email, code):
         server.send_message(message)
 
 
-def issue_verification_code(email):
+def issue_verification_code(email, purpose="signup"):
     """Create, store (hashed) and email a new code. Returns (ok, message)."""
-    reference = verification_reference(email)
+    reference = verification_reference(email, purpose)
     now = datetime.now(timezone.utc)
     snapshot = reference.get()
     existing = snapshot.to_dict() if snapshot.exists else {}
@@ -810,7 +829,7 @@ def issue_verification_code(email):
     code = f"{secrets.randbelow(1_000_000):06d}"
 
     try:
-        send_verification_email(email, code)
+        send_verification_email(email, code, purpose)
     except Exception:
         logging.exception("Could not send verification email")
         return False, "We couldn't send the verification email. Please try again in a moment."
@@ -826,9 +845,9 @@ def issue_verification_code(email):
     return True, f"We sent a 6-digit code to {mask_email(email)}."
 
 
-def check_verification_code(email, code):
+def check_verification_code(email, code, purpose="signup"):
     """Returns (ok, message). Codes are single use and expire after 10 minutes."""
-    reference = verification_reference(email)
+    reference = verification_reference(email, purpose)
     snapshot = reference.get()
     if not snapshot.exists:
         return False, "This code is no longer valid. Please request a new one."
@@ -3601,6 +3620,130 @@ def apply_task_actions(text):
 
 
 # ============================================================
+# 3.9w — HASH PASS (separate per-user passcode for 4.0w Finances & Notes)
+# "Door" model: the passcode gates the pages; it does not encrypt the data.
+# Only a salted scrypt hash is stored — never the passcode itself.
+# ============================================================
+
+HASH_PASS_PAGES = {"finances_notes"}
+HASH_PASS_MIN_LENGTH = 8
+HASH_PASS_MAX_ATTEMPTS = 5
+HASH_PASS_LOCKOUT = timedelta(minutes=15)
+HASH_PASS_IDLE_SECONDS = 15 * 60
+HASH_PASS_SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
+
+
+def hash_pass_reference():
+    uid = st.session_state.user["uid"]
+    return db.collection("users").document(uid).collection("security").document("hash_pass")
+
+
+def _hash_pass_digest(passcode, salt_hex, params=None):
+    params = params or HASH_PASS_SCRYPT
+    return hashlib.scrypt(
+        passcode.encode("utf-8"),
+        salt=bytes.fromhex(salt_hex),
+        n=int(params["n"]), r=int(params["r"]), p=int(params["p"]),
+        dklen=32,
+    ).hex()
+
+
+def hash_pass_requirements_error(passcode, confirm=None):
+    passcode = passcode or ""
+    if len(passcode) < HASH_PASS_MIN_LENGTH:
+        return f"Your Hash Pass must be at least {HASH_PASS_MIN_LENGTH} characters."
+    if not any(ch.isalpha() for ch in passcode):
+        return "Your Hash Pass must include at least one letter."
+    if not any(ch.isdigit() for ch in passcode):
+        return "Your Hash Pass must include at least one number."
+    if confirm is not None and passcode != confirm:
+        return "The two Hash Passes don't match."
+    return None
+
+
+def get_hash_pass_record():
+    try:
+        snapshot = hash_pass_reference().get()
+        return snapshot.to_dict() if snapshot.exists else None
+    except Exception:
+        logging.exception("Could not load Hash Pass")
+        return None
+
+
+def save_hash_pass(passcode):
+    salt_hex = secrets.token_bytes(16).hex()
+    now = datetime.now(timezone.utc)
+    record = get_hash_pass_record() or {}
+    hash_pass_reference().set({
+        "salt": salt_hex,
+        "hash": _hash_pass_digest(passcode, salt_hex),
+        "scrypt": dict(HASH_PASS_SCRYPT),
+        "created_at": record.get("created_at") or now,
+        "updated_at": now,
+        "failed_attempts": 0,
+        "locked_until": None,
+    })
+
+
+def hash_pass_lock_remaining(record):
+    locked_until = (record or {}).get("locked_until")
+    if not isinstance(locked_until, datetime):
+        return 0
+    return max(0, int((locked_until - datetime.now(timezone.utc)).total_seconds()))
+
+
+def verify_hash_pass(passcode):
+    """Returns (ok, message). 5 wrong tries lock Hash Pass for 15 minutes."""
+    record = get_hash_pass_record()
+    if not record or not record.get("hash") or not record.get("salt"):
+        return False, "You haven't set a Hash Pass yet."
+    remaining = hash_pass_lock_remaining(record)
+    if remaining:
+        return False, f"Too many wrong tries. Hash Pass is locked for {remaining // 60 + 1} more minute(s)."
+    expected = record["hash"]
+    actual = _hash_pass_digest(passcode or "", record["salt"], record.get("scrypt"))
+    if hmac.compare_digest(expected, actual):
+        hash_pass_reference().update({"failed_attempts": 0, "locked_until": None})
+        return True, ""
+    attempts = int(record.get("failed_attempts", 0) or 0) + 1
+    if attempts >= HASH_PASS_MAX_ATTEMPTS:
+        hash_pass_reference().update({
+            "failed_attempts": 0,
+            "locked_until": datetime.now(timezone.utc) + HASH_PASS_LOCKOUT,
+        })
+        return False, "Too many wrong tries. Hash Pass is locked for 15 minutes."
+    hash_pass_reference().update({"failed_attempts": attempts})
+    left = HASH_PASS_MAX_ATTEMPTS - attempts
+    return False, f"Wrong Hash Pass. {left} attempt{'s' if left != 1 else ''} left."
+
+
+def unlock_hash_pass():
+    st.session_state.hash_pass_unlocked_at = time.time()
+    st.session_state.hash_pass_last_active = time.time()
+
+
+def lock_hash_pass():
+    for key in ("hash_pass_unlocked_at", "hash_pass_last_active", "hash_pass_mode", "hash_pass_recovery_sent"):
+        st.session_state.pop(key, None)
+
+
+def hash_pass_is_unlocked():
+    if not st.session_state.get("hash_pass_unlocked_at"):
+        return False
+    last_active = st.session_state.get("hash_pass_last_active", 0)
+    if time.time() - last_active > HASH_PASS_IDLE_SECONDS:
+        lock_hash_pass()
+        st.info("Hash Pass locked after 15 minutes of inactivity.")
+        return False
+    st.session_state.hash_pass_last_active = time.time()
+    return True
+
+
+def _set_hash_pass_mode(mode):
+    st.session_state.hash_pass_mode = mode
+
+
+# ============================================================
 # SIDEBAR
 # ============================================================
 
@@ -3677,6 +3820,8 @@ with st.sidebar:
 
     st.button("🗓️Calendar", use_container_width=True, key="nav_calendar", on_click=_go_to_page, args=("calendar",))
     st.button("📝 Tasks", use_container_width=True, key="calendar_manage_tasks", on_click=_go_to_page, args=("tasks",))
+    if not is_guest:
+        st.button("💰 Finances & Notes", use_container_width=True, key="nav_finances_notes", on_click=_go_to_page, args=("finances_notes",))
     st.button("📜  Update Log", use_container_width=True, key="nav_update_log", on_click=_go_to_page, args=("update_log",))
 
     # This control is rendered only for accounts on the server-side admin allowlist.
@@ -3733,6 +3878,129 @@ if not st.session_state.rosen_sidebar_initialised:
         st.session_state.rosen_sidebar_initialised = True
     except Exception:
         pass
+
+
+# Leaving Finances/Notes (Hash Pass pages) locks Hash Pass again.
+if st.session_state.get("page") not in HASH_PASS_PAGES:
+    lock_hash_pass()
+
+
+# ============================================================
+# 3.9w — HASH PASS PAGE
+# ============================================================
+
+if st.session_state.page == "finances_notes":
+    st.title("💰 Finances & Notes")
+    st.button("⬅ Back to Chat", use_container_width=True, key="hash_pass_back_top", on_click=_go_to_page, args=("chat",))
+
+    if st.session_state.get("guest_mode") or not st.session_state.get("user"):
+        st.info("Finances & Notes are available after you log in.")
+        st.stop()
+
+    user_email = (st.session_state.user.get("email") or "").strip()
+    notice = st.session_state.pop("hash_pass_notice", None)
+    if notice:
+        st.info(notice)
+
+    record = get_hash_pass_record()
+    has_hash_pass = bool(record and record.get("hash"))
+    mode = st.session_state.get("hash_pass_mode", "")
+
+
+    # ---------- recovery: email code -> new Hash Pass ----------
+    if mode == "recover":
+        st.subheader("Reset your Hash Pass")
+        if not user_email:
+            st.error("Your account has no email address, so a recovery code can't be sent.")
+        elif not st.session_state.get("hash_pass_recovery_sent"):
+            st.write(f"We'll email a 6-digit code to **{mask_email(user_email)}**.")
+            if st.button("Send recovery code", use_container_width=True, key="hash_pass_send_code"):
+                ok, message = issue_verification_code(user_email, purpose="hash_pass")
+                if ok:
+                    st.session_state.hash_pass_recovery_sent = True
+                    st.session_state.hash_pass_notice = message
+                    st.rerun()
+                st.error(message)
+        else:
+            with st.form("hash_pass_recover_form", clear_on_submit=False):
+                recovery_code = st.text_input("6-digit code from your email", max_chars=6)
+                new_pass = st.text_input("New Hash Pass", type="password")
+                confirm_pass = st.text_input("Confirm new Hash Pass", type="password")
+                submitted = st.form_submit_button("Set new Hash Pass", use_container_width=True)
+            if submitted:
+                problem = hash_pass_requirements_error(new_pass, confirm_pass)
+                if problem:
+                    st.error(problem)
+                else:
+                    ok, message = check_verification_code(user_email, (recovery_code or "").strip(), purpose="hash_pass")
+                    if ok:
+                        save_hash_pass(new_pass)
+                        st.session_state.pop("hash_pass_recovery_sent", None)
+                        st.session_state.hash_pass_mode = ""
+                        unlock_hash_pass()
+                        st.session_state.hash_pass_notice = "Your new Hash Pass is set."
+                        st.rerun()
+                    else:
+                        st.error(message)
+            if st.button("Resend code", key="hash_pass_resend_code"):
+                ok, message = issue_verification_code(user_email, purpose="hash_pass")
+                if ok:
+                    st.session_state.hash_pass_notice = message
+                    st.rerun()
+                st.error(message)
+        if st.button("Cancel", key="hash_pass_cancel_recover"):
+            st.session_state.pop("hash_pass_recovery_sent", None)
+            st.session_state.hash_pass_mode = ""
+            st.rerun()
+        st.stop()
+
+    # ---------- first-time setup ----------
+    if not has_hash_pass:
+        st.subheader("Create your Hash Pass")
+        st.caption(
+            "Finances & Notes are protected by a Hash Pass, a separate passcode just for this page. "
+            f"It needs at least {HASH_PASS_MIN_LENGTH} characters, with a letter and a number, "
+            "and should be different from your login password."
+        )
+        with st.form("hash_pass_setup_form", clear_on_submit=True):
+            new_pass = st.text_input("Hash Pass", type="password")
+            confirm_pass = st.text_input("Confirm Hash Pass", type="password")
+            submitted = st.form_submit_button("Create Hash Pass", use_container_width=True)
+        if submitted:
+            problem = hash_pass_requirements_error(new_pass, confirm_pass)
+            if problem:
+                st.error(problem)
+            else:
+                save_hash_pass(new_pass)
+                unlock_hash_pass()
+                st.session_state.hash_pass_notice = "Your Hash Pass is set."
+                st.rerun()
+        st.stop()
+
+    # ---------- locked ----------
+    if not hash_pass_is_unlocked():
+        st.subheader("Enter your Hash Pass to open Finances & Notes")
+        remaining = hash_pass_lock_remaining(record)
+        if remaining:
+            st.error(f"Too many wrong tries. Try again in {remaining // 60 + 1} minute(s), or reset your Hash Pass.")
+        else:
+            with st.form("hash_pass_unlock_form", clear_on_submit=True):
+                entered = st.text_input("Hash Pass", type="password")
+                submitted = st.form_submit_button("Unlock", use_container_width=True)
+            if submitted:
+                ok, message = verify_hash_pass(entered)
+                if ok:
+                    unlock_hash_pass()
+                    st.rerun()
+                st.error(message)
+        st.button("Forgot Hash Pass? Reset it with an email code", key="hash_pass_forgot", on_click=_set_hash_pass_mode, args=("recover",))
+        st.stop()
+
+    # ---------- unlocked: Finances & Notes ----------
+    st.info("💰 Finances and 🗒️ Notes are coming in 4.0w. They'll live right here, behind your Hash Pass.")
+    st.caption("Locks again when you leave this page or after 15 minutes idle.")
+    st.button("🔒 Lock now", use_container_width=True, key="hash_pass_lock", on_click=lock_hash_pass)
+    st.stop()
 
 
 # ============================================================
