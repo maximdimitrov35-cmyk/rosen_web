@@ -1025,7 +1025,104 @@ def handle_google_auth_callback():
         finish("Google sign-in could not be completed. Check the Google OAuth configuration and try again.")
 
 
+# ------------------------------------------------------------
+# Resume a sign-up after leaving the tab/app (e.g. to check email).
+# Leaving the app on a phone can drop Streamlit's connection, which wipes
+# st.session_state. So the pending sign-up is saved in Firestore for up to
+# 10 minutes, and a random resume token is put in the URL (?signup=...).
+# The password is encrypted with a key made from that token, so the
+# database alone can't read it, and the doc is deleted when sign-up ends.
+# ------------------------------------------------------------
+
+PENDING_SIGNUP_PARAM = "signup"
+
+
+def _pending_signup_ref(token):
+    doc_id = hashlib.sha256(f"rosen-pending:{token}".encode("utf-8")).hexdigest()
+    return db.collection("pending_signups").document(doc_id)
+
+
+def _pending_signup_fernet(token):
+    key = hashlib.sha256(f"rosen-pending-key:{token}".encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def save_pending_signup(email, password):
+    token = secrets.token_urlsafe(24)
+    _pending_signup_ref(token).set({
+        "email": email,
+        "password_encrypted": _pending_signup_fernet(token).encrypt(password.encode("utf-8")).decode("ascii"),
+        "expires_at": datetime.now(timezone.utc) + VERIFICATION_CODE_LIFETIME,
+    })
+    st.session_state.pending_signup = {"email": email, "password": password, "resume_token": token}
+    try:
+        st.query_params[PENDING_SIGNUP_PARAM] = token
+    except Exception:
+        pass
+
+
+def refresh_pending_signup_expiry():
+    token = (st.session_state.get("pending_signup") or {}).get("resume_token")
+    if not token:
+        return
+    try:
+        _pending_signup_ref(token).update({
+            "expires_at": datetime.now(timezone.utc) + VERIFICATION_CODE_LIFETIME,
+        })
+    except Exception:
+        logging.exception("Could not refresh the pending sign-up")
+
+
+def restore_pending_signup():
+    """Bring back the 'Verify your email' screen after the session was lost."""
+    if st.session_state.get("pending_signup"):
+        return
+    try:
+        token = st.query_params.get(PENDING_SIGNUP_PARAM)
+    except Exception:
+        return
+    if not token:
+        return
+    try:
+        ref = _pending_signup_ref(str(token))
+        snapshot = ref.get()
+        data = snapshot.to_dict() if snapshot.exists else None
+        expires_at = (data or {}).get("expires_at")
+        if not data or not isinstance(expires_at, datetime) or expires_at < datetime.now(timezone.utc):
+            if data:
+                ref.delete()
+            st.session_state.signup_error = "Your sign-up timed out. Please start again."
+        else:
+            password = _pending_signup_fernet(str(token)).decrypt(
+                data["password_encrypted"].encode("ascii")
+            ).decode("utf-8")
+            st.session_state.pending_signup = {
+                "email": data["email"],
+                "password": password,
+                "resume_token": str(token),
+            }
+            return
+    except Exception:
+        logging.exception("Could not restore the pending sign-up")
+        st.session_state.signup_error = "We couldn't restore your sign-up. Please start again."
+    try:
+        del st.query_params[PENDING_SIGNUP_PARAM]
+    except Exception:
+        pass
+
+
 def clear_pending_signup():
+    token = (st.session_state.get("pending_signup") or {}).get("resume_token")
+    if token:
+        try:
+            _pending_signup_ref(token).delete()
+        except Exception:
+            logging.exception("Could not delete the pending sign-up")
+    try:
+        if PENDING_SIGNUP_PARAM in st.query_params:
+            del st.query_params[PENDING_SIGNUP_PARAM]
+    except Exception:
+        pass
     st.session_state.pop("pending_signup", None)
     st.session_state.pop("signup_notice", None)
     st.session_state.pop("signup_code_input", None)
@@ -1082,6 +1179,7 @@ def render_signup_verification():
         if st.button("Resend code", use_container_width=True):
             ok, message = issue_verification_code(email)
             if ok:
+                refresh_pending_signup_expiry()
                 st.session_state.signup_notice = message
                 st.rerun()
             st.error(message)
@@ -1106,6 +1204,7 @@ if st.session_state.user is None and not st.session_state.guest_mode:
     st.image(ROSEN_IMAGE, width=180)
     st.title("Росен AI")
 
+    restore_pending_signup()
     if st.session_state.get("pending_signup"):
         render_signup_verification()
         st.stop()
@@ -1272,10 +1371,7 @@ if st.session_state.user is None and not st.session_state.guest_mode:
                 else:
                     ok, message = issue_verification_code(email)
                     if ok:
-                        st.session_state.pending_signup = {
-                            "email": email,
-                            "password": password
-                        }
+                        save_pending_signup(email, password)
                         st.session_state.signup_notice = message
                         st.rerun()
                     else:
