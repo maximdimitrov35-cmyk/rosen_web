@@ -6197,9 +6197,18 @@ if (user_message or uploaded_files) and not guest_limit_reason:
 
     conversation = ROSEN_PERSONALITY + "\n\n" + ROSEN_UI_INSTRUCTIONS + "\n\n"
     # Only greet the user as Maxim when the signed-in account is on the admin allowlist.
+    already_chatting = any(m.get("role") == "assistant" for m in st.session_state.get("messages", []))
     if is_admin_user():
-        conversation += "CURRENT USER: This is Maxim, your creator. You may greet him by name.\n\n"
+        conversation += "CURRENT USER: This is Maxim, your creator.\n\n"
+    if already_chatting:
+        conversation += (
+            "GREETING RULE: This conversation is already going. Do NOT start your reply with a greeting "
+            "(no Hello/Hi/Hey/Здравей/Hola/Bonjour, and don't repeat the user's name as an opener). "
+            "Answer directly, like the next message in an ongoing chat.\n\n"
+        )
     else:
+        conversation += "GREETING RULE: This is the first reply in this chat, so a short greeting is fine.\n\n"
+    if not is_admin_user():
         conversation += (
             "CURRENT USER: This is NOT Maxim. Never call them Maxim or assume they created you. "
             "Only use a name they have told you or that is in their personal memory.\n\n"
