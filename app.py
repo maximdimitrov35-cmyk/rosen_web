@@ -859,22 +859,45 @@ def google_auth_configured():
     ))
 
 
-def google_auth_state_ref(state):
-    # Store only a hash of the short-lived OAuth state value.
-    state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
-    return db.collection("rosen_google_auth_states").document(state_hash)
+GOOGLE_AUTH_STATE_PREFIX = "g1"
+GOOGLE_AUTH_STATE_LIFETIME_SECONDS = 30 * 60
+
+
+def _google_auth_state_signature(payload):
+    key = google_auth_secret("GOOGLE_AUTH_CLIENT_SECRET").encode("utf-8")
+    return hmac.new(key, payload.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def make_google_auth_state():
+    # Signed, self-checking state: no Firestore reads or writes needed, and it
+    # survives the full-page trip to Google (which starts a new Streamlit session).
+    payload = f"{GOOGLE_AUTH_STATE_PREFIX}.{int(time.time())}.{secrets.token_urlsafe(16)}"
+    return payload + "." + _google_auth_state_signature(payload)
+
+
+def is_google_auth_state(state):
+    # Calendar OAuth states never contain "." so they can't be mistaken for this.
+    return isinstance(state, str) and state.startswith(GOOGLE_AUTH_STATE_PREFIX + ".") and state.count(".") == 3
+
+
+def google_auth_state_valid(state):
+    if not is_google_auth_state(state):
+        return False
+    payload, _, signature = state.rpartition(".")
+    if not hmac.compare_digest(signature, _google_auth_state_signature(payload)):
+        return False
+    try:
+        issued_at = int(payload.split(".")[1])
+    except (IndexError, ValueError):
+        return False
+    return 0 <= time.time() - issued_at <= GOOGLE_AUTH_STATE_LIFETIME_SECONDS
 
 
 def google_auth_start_url():
     if not google_auth_configured():
         raise RuntimeError("Google sign-in is not fully configured in Streamlit Secrets.")
 
-    state = secrets.token_urlsafe(32)
-    google_auth_state_ref(state).set({
-        "state": state,
-        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=10),
-        "created_at": firestore.SERVER_TIMESTAMP,
-    })
+    state = make_google_auth_state()
     params = {
         "client_id": google_auth_secret("GOOGLE_AUTH_CLIENT_ID"),
         "redirect_uri": google_auth_secret("GOOGLE_AUTH_REDIRECT_URI"),
@@ -891,18 +914,24 @@ def handle_google_auth_callback():
     try:
         code = st.query_params.get("code")
         returned_state = st.query_params.get("state")
-        callback_flag = st.query_params.get("google_auth")
         oauth_error = st.query_params.get("error")
     except Exception:
         return
 
-    if callback_flag != "1":
+    # Already signed in: a code in the URL belongs to the Google Calendar flow.
+    if st.session_state.get("user") is not None:
+        return
+    # Google only sends back ?code=&state= (no custom flag unless it's baked into
+    # the redirect URI), so recognise our callback by its signed state format.
+    # Anything else (e.g. the Google Calendar flow) is left alone.
+    if not returned_state or not (code or oauth_error):
+        return
+    if not is_google_auth_state(str(returned_state)):
         return
 
     def finish(message=None):
         if message:
             st.session_state.google_auth_error = message
-        st.session_state.pop("google_auth_start_url", None)
         try:
             st.query_params.clear()
         except Exception:
@@ -913,18 +942,7 @@ def handle_google_auth_callback():
         return
 
     try:
-        state_ref = google_auth_state_ref(str(returned_state))
-        state_snapshot = state_ref.get()
-        state_data = state_snapshot.to_dict() if state_snapshot.exists else {}
-        state_ref.delete() if state_snapshot.exists else None
-        expected_state = state_data.get("state")
-        expires_at = state_data.get("expires_at")
-        if (
-            not expected_state
-            or not secrets.compare_digest(str(expected_state), str(returned_state))
-            or not isinstance(expires_at, datetime)
-            or expires_at.replace(tzinfo=expires_at.tzinfo or timezone.utc) < datetime.now(timezone.utc)
-        ):
+        if not google_auth_state_valid(str(returned_state)):
             finish("Google sign-in expired or could not be verified. Please try again.")
             return
 
@@ -965,23 +983,37 @@ def handle_google_auth_callback():
                 finish("An account already exists with this email using password sign-in. Sign in to that account first; Google account linking can be added separately.")
             else:
                 logging.warning("Firebase Google sign-in rejected: %s", error_code or "unknown error")
-                finish("Firebase could not complete Google sign-in. Check that the Google provider is enabled in Firebase Authentication.")
+                finish(
+                    "Firebase could not complete Google sign-in "
+                    f"({error_code or 'unknown error'}). Check that the Google provider is enabled "
+                    "in Firebase Authentication and that your OAuth client ID is allowed there."
+                )
             return
 
         # Google sign-in is the email verification step; do not send a Rosen 3.7w code.
         user_record = auth.get_user(firebase_result["localId"])
-        if not user_record.email_verified:
+        google_says_verified = bool(firebase_result.get("emailVerified"))
+        if not (user_record.email_verified or google_says_verified):
             finish("Google did not confirm this email address as verified. Please try another Google account.")
             return
+        if google_says_verified and not user_record.email_verified:
+            try:
+                auth.update_user(firebase_result["localId"], email_verified=True)
+            except Exception:
+                logging.exception("Could not mark Google account email as verified")
 
         start_signed_in_session(firebase_result)
+        clear_pending_signup()
         st.session_state.pop("google_auth_error", None)
-        st.session_state.pop("google_auth_start_url", None)
+        st.session_state.guest_mode = False
         st.session_state.page = "chat"
         try:
             st.query_params.clear()
         except Exception:
             pass
+        # Give the cookie component time to reach the browser before rerunning,
+        # exactly like the password login does, so a refresh keeps you signed in.
+        time.sleep(0.35)
         st.rerun()
     except requests.RequestException as e:
         print("GOOGLE_AUTH_REQUEST_ERROR:", repr(e), flush=True)
@@ -1093,14 +1125,17 @@ if st.session_state.user is None and not st.session_state.guest_mode:
         st.rerun()
 
     if google_auth_configured():
-        if not st.session_state.get("google_auth_start_url"):
-            try:
-                st.session_state.google_auth_start_url = google_auth_start_url()
-            except Exception:
-                logging.exception("Could not prepare Google sign-in")
-        google_url = st.session_state.get("google_auth_start_url")
+        # Built fresh on every run (no Firestore), so the link never goes stale.
+        try:
+            google_url = google_auth_start_url()
+        except Exception:
+            logging.exception("Could not prepare Google sign-in")
+            google_url = None
         if google_url:
-            st.markdown(f'<a href="{google_url}" target="_top" style="display:inline-flex;align-items:center;justify-content:center;width:100%;padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid rgba(140,130,190,0.35);background:transparent;color:inherit;text-decoration:none;font-weight:500;margin-bottom:0.5rem;">Continue with Google</a>', unsafe_allow_html=True)
+            # target="_top" = same tab, whole page. Streamlit Cloud shows Rosen inside
+            # an iframe and Google refuses to load inside iframes.
+            from html import escape as _html_escape
+            st.markdown(f'<a href="{_html_escape(google_url, quote=True)}" target="_top" rel="noopener" style="display:inline-flex;align-items:center;justify-content:center;width:100%;padding:0.5rem 1rem;border-radius:0.5rem;border:1px solid rgba(140,130,190,0.35);background:transparent;color:inherit;text-decoration:none;font-weight:500;margin-bottom:0.5rem;">Continue with Google</a>', unsafe_allow_html=True)
         else:
             st.button("Continue with Google", use_container_width=True, disabled=True)
     else:
