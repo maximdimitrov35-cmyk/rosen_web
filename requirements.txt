@@ -6,3 +6,4 @@ extra-streamlit-components
 pillow
 groq
 cryptography
+streamlit-js-eval
