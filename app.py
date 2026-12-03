@@ -160,6 +160,31 @@ firebase_info = json.loads(
 client = genai.Client(api_key=api_key)  # Retained for non-image documents such as PDFs
 groq_client = Groq(api_key=groq_api_key or st.secrets.get("GROQ_API_KEY", ""))
 GROQ_MODEL = "openai/gpt-oss-120b"
+# Token savings: searches run on the smaller model (its own per-minute budget, half the price),
+# chats only send the most recent messages, and search/weather get a lean prompt.
+SEARCH_MODEL = "openai/gpt-oss-20b"
+HISTORY_LIMIT = 15
+LEAN_HISTORY_LIMIT = 6
+HISTORY_CHAR_BUDGET = 6000      # ~1,500 tokens of chat history at most
+OLD_MESSAGE_CHAR_LIMIT = 600    # older long replies are shortened to their start
+RECENT_FULL_MESSAGES = 2        # the newest messages are always sent in full
+
+
+def build_history_text(messages, limit):
+    """Recent chat turns, newest kept first, within a character budget."""
+    recent = messages[-limit:]
+    lines = []
+    used = 0
+    for position, message in enumerate(reversed(recent)):
+        content = str(message.get("content") or "")
+        if position >= RECENT_FULL_MESSAGES and len(content) > OLD_MESSAGE_CHAR_LIMIT:
+            content = content[:OLD_MESSAGE_CHAR_LIMIT].rstrip() + " …[shortened]"
+        line = f'{message.get("role", "user")}: {content}\n'
+        if lines and used + len(line) > HISTORY_CHAR_BUDGET:
+            break
+        lines.append(line)
+        used += len(line)
+    return "".join(reversed(lines))
 # Chat titles are trivial, so keep them on the smaller model to save 120B quota.
 GROQ_TITLE_MODEL = "openai/gpt-oss-20b"
 # Verify these two names against the models your Groq / Google accounts actually list.
@@ -227,7 +252,7 @@ class GenerationManager:
                 # Not streamed; if it fails, fall back to a normal streamed reply.
                 try:
                     search_response = groq_client.chat.completions.create(
-                        model=GROQ_MODEL,
+                        model=SEARCH_MODEL,
                         messages=[{"role": "user", "content": conversation}],
                         tools=[{"type": "browser_search"}],
                         tool_choice="required",
@@ -1853,7 +1878,7 @@ def extract_and_save_implicit_memory(uid, user_message, recent_context):
             f"LATEST USER MESSAGE (the only source of new facts):\n{user_message}"
         )
         response = groq_client.chat.completions.create(
-            model=GROQ_MODEL,
+            model=SEARCH_MODEL,
             messages=[
                 {"role": "system", "content": "You are a cautious personal-memory manager. Return valid JSON only."},
                 {"role": "user", "content": extraction_prompt},
@@ -2418,8 +2443,17 @@ def _c_and_f(celsius):
     return f"{int(round(celsius))}°C / {int(round(celsius * 9 / 5 + 32))}°F"
 
 
-def build_weather_context(coords):
+WEATHER_WEEK_PATTERN = re.compile(
+    r"\b(week|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"next few days|7[- ]day|седмица(та)?|уикенд(а)?|понеделник|вторник|сряда|четвъртък|петък|събота|неделя|"
+    r"semana|fin de semana|semaine|week-end|woche|wochenende|неделя|выходные)\b",
+    re.IGNORECASE,
+)
+
+
+def build_weather_context(coords, question=""):
     latitude, longitude = coords
+    days_to_show = 7 if WEATHER_WEEK_PATTERN.search(question or "") else 3
     try:
         data = fetch_weather(latitude, longitude)
     except Exception:
@@ -2441,7 +2475,7 @@ def build_weather_context(coords):
         f"precipitation {current.get('precipitation', 0)} mm",
         "- Next days:",
     ]
-    for i, day in enumerate(daily.get("time", [])):
+    for i, day in enumerate(daily.get("time", [])[:days_to_show]):
         try:
             lines.append(
                 f"  {day}: {WMO_WEATHER_CODES.get(daily['weather_code'][i], 'unknown')}, "
@@ -6498,7 +6532,8 @@ if (user_message or uploaded_files) and not guest_limit_reason:
             "CURRENT USER: This is NOT Maxim. Never call them Maxim or assume they created you. "
             "Only use a name they have told you or that is in their personal memory.\n\n"
         )
-    saved_memory = load_user_memory()
+    lean_prompt = bool(weather_request or search_request)
+    saved_memory = [] if lean_prompt else load_user_memory()
     if saved_memory:
         conversation += (
             "PERSONAL MEMORY FOR THE CURRENT SIGNED-IN USER:\n"
@@ -6510,24 +6545,24 @@ if (user_message or uploaded_files) and not guest_limit_reason:
         conversation += "MEMORY ACTION RESULT: " + memory_action_notice + "\n\n"
 
     if weather_request:
-        conversation += build_weather_context(st.session_state.geo_coords)
+        conversation += build_weather_context(st.session_state.geo_coords, user_message)
     elif search_request:
         conversation += SEARCH_PROMPT
     else:
         conversation += LIVE_INFO_PROMPT
 
-    task_prompt, task_refs = build_task_context()
-    st.session_state.task_ref_map = task_refs
-    conversation += task_prompt
+    if not lean_prompt:
+        task_prompt, task_refs = build_task_context()
+        st.session_state.task_ref_map = task_refs
+        conversation += task_prompt
 
-    calendar_prompt = build_google_calendar_context()
-    conversation += calendar_prompt
+        calendar_prompt = build_google_calendar_context()
+        conversation += calendar_prompt
     st.session_state.calendar_action_request = user_message
 
-    conversation += "".join(
-        f'{message["role"]}: {message["content"]}\n'
-        for message in st.session_state.messages
-    )
+    # 1. Only the most recent messages (whole chats get expensive fast).
+    history_limit = LEAN_HISTORY_LIMIT if lean_prompt else HISTORY_LIMIT
+    conversation += build_history_text(st.session_state.messages, history_limit)
 
     if not uploaded_files and is_quiz_request(user_message):
         conversation += "\nQUIZ MODE (mandatory for this request): The user explicitly asked to be quizzed. " \
