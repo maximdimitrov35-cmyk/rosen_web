@@ -230,7 +230,7 @@ class GenerationManager:
                         model=GROQ_MODEL,
                         messages=[{"role": "user", "content": conversation}],
                         tools=[{"type": "browser_search"}],
-                        tool_choice="auto",
+                        tool_choice="required",
                         reasoning_effort="low"
                     )
                     search_text = clean_search_citations(
@@ -246,6 +246,9 @@ class GenerationManager:
                         return
                 except Exception:
                     logging.exception("Rosen web search failed; answering without it (job_id=%s)", job_id)
+                # The normal reply has no tools, so make sure the prompt doesn't promise one
+                # (otherwise Groq errors with "Tool choice is none, but model called a tool").
+                conversation = conversation.replace(SEARCH_PROMPT, SEARCH_FAILED_PROMPT)
                 api_started_at = time.perf_counter()
 
             response_stream = groq_client.chat.completions.create(
@@ -2330,6 +2333,22 @@ SEARCH_PATTERN = re.compile(
     r"right now|currently|this week|recent|recently|price of|who won|score|stock price|"
     r"търси|потърси|новини|последни|актуалн\w*|busca|buscar|noticias|cherche|actualités|internet)\b",
     re.IGNORECASE,
+)
+
+
+SEARCH_PROMPT = (
+    "WEB SEARCH: You have the browser_search tool for this message. Use it for anything current "
+    "or that you aren't sure about, and briefly name your sources in plain words.\n\n"
+)
+SEARCH_FAILED_PROMPT = (
+    "WEB SEARCH: The web search didn't work this time and you have NO tools for this message. "
+    "Briefly say the search didn't work and to try again in a moment, then share what you already "
+    "know, making clear it may be out of date.\n\n"
+)
+LIVE_INFO_PROMPT = (
+    "LIVE INFO: You have no tools for this message. Rosen can check live weather and search the web "
+    "only when the user asks for it, so if they need current information you don't have, don't say "
+    "you lack internet access; tell them to ask you to search for it (or to ask about the weather).\n\n"
 )
 
 
@@ -6225,15 +6244,23 @@ def _store_browser_location(result):
     if result["state"] == "granted" and result.get("lat") is not None:
         # Rounded to ~1 km: plenty for weather, and kept only in this session.
         st.session_state.geo_coords = (round(result["lat"], 2), round(result["lon"], 2))
+        waiting_question = st.session_state.pop("weather_waiting_question", None)
+        if waiting_question:
+            # Answer the weather question the user already asked, no need to ask again.
+            st.session_state.rosen_unanswered = waiting_question
     elif result["state"] == "denied":
         st.session_state.pop("geo_coords", None)
 
 
 if streamlit_js_eval is not None:
-    st.markdown(
-        "<style>iframe[title='streamlit_js_eval.streamlit_js_eval']"
-        "{height:0!important;min-height:0!important;border:0!important;}</style>",
-        unsafe_allow_html=True,
+    st.html(
+        "<style>"
+        "div[data-testid='stElementContainer']:has(iframe[title*='streamlit_js_eval']),"
+        ".element-container:has(iframe[title*='streamlit_js_eval'])"
+        "{position:absolute!important;width:0!important;height:0!important;margin:0!important;"
+        "padding:0!important;overflow:hidden!important;}"
+        "iframe[title*='streamlit_js_eval']{height:0!important;min-height:0!important;border:0!important;}"
+        "</style>"
     )
     # Reads the location only if the browser already allows it (no pop-up).
     _store_browser_location(streamlit_js_eval(js_expressions=GEO_SILENT_JS, key="rosen_geo_silent"))
@@ -6322,8 +6349,18 @@ if voice_recording is not None:
             st.session_state.voice_notice = "Your attached files weren't sent with the recording. Attach them again before sending."
     st.rerun()
 
-guest_limit_reason = None
+# A text message already shown in the chat whose reply never started (for example the
+# page reran mid-way because the browser just handed over a location). Answer it now
+# without adding it twice or counting it against guest limits again.
+resuming_message = False
 if user_message or uploaded_files:
+    st.session_state.pop("rosen_unanswered", None)
+elif st.session_state.get("rosen_unanswered") and not st.session_state.get("generation_job_id"):
+    user_message = st.session_state.pop("rosen_unanswered")
+    resuming_message = True
+
+guest_limit_reason = None
+if (user_message or uploaded_files) and not resuming_message:
     guest_limit_reason = check_guest_limits(user_message, uploaded_files)
     if guest_limit_reason:
         st.warning(guest_limit_reason)
@@ -6369,16 +6406,18 @@ if (user_message or uploaded_files) and not guest_limit_reason:
                 screenshot_names=file_names
             )
 
-    else:
+    elif not resuming_message:
         st.session_state.messages.append({
             "role": "user",
             "content": user_message
         })
         if chat_id and not st.session_state.get("guest_mode"):
             save_message(chat_id, "user", user_message)
+        # Cleared once the reply starts; if the run is cut short, the next run answers it.
+        st.session_state.rosen_unanswered = user_message
 
     with st.chat_message("user"):
-        if user_message:
+        if user_message and not resuming_message:
             st.markdown(clean_latex_for_streamlit(user_message))
         live_images = [f for f in uploaded_files if f.name.lower().endswith((".png", ".jpg", ".jpeg"))]
         for row_start in range(0, len(live_images), 2):
@@ -6413,6 +6452,9 @@ if (user_message or uploaded_files) and not guest_limit_reason:
         else:
             location_reply = LOCATION_NEEDED_TEXT
             st.session_state.geo_ask_count = st.session_state.get("geo_ask_count", 0) + 1
+        st.session_state.pop("rosen_unanswered", None)
+        if st.session_state.get("geo_state") != "denied":
+            st.session_state.weather_waiting_question = user_message
         st.session_state.messages.append({"role": "assistant", "content": location_reply})
         if chat_id and not st.session_state.get("guest_mode"):
             save_message(chat_id, "assistant", location_reply)
@@ -6450,16 +6492,9 @@ if (user_message or uploaded_files) and not guest_limit_reason:
     if weather_request:
         conversation += build_weather_context(st.session_state.geo_coords)
     elif search_request:
-        conversation += (
-            "WEB SEARCH: You have the browser_search tool for this message. Use it for anything current "
-            "or that you aren't sure about, and briefly name your sources in plain words.\n\n"
-        )
+        conversation += SEARCH_PROMPT
     else:
-        conversation += (
-            "LIVE INFO: Rosen can check live weather and search the web. If the user needs current "
-            "information you don't have, don't say you lack internet access; tell them to ask you to "
-            "search for it (or to ask about the weather).\n\n"
-        )
+        conversation += LIVE_INFO_PROMPT
 
     task_prompt, task_refs = build_task_context()
     st.session_state.task_ref_map = task_refs
@@ -6507,6 +6542,7 @@ if (user_message or uploaded_files) and not guest_limit_reason:
         )
 
     try:
+        st.session_state.pop("rosen_unanswered", None)
         if uploaded_files:
             with st.chat_message("assistant", avatar=ROSEN_IMAGE):
                 with st.spinner("Росен is reviewing your files..."):
