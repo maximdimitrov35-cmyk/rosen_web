@@ -269,8 +269,15 @@ class GenerationManager:
                             job["api_first_chunk_seconds"] = time.perf_counter() - api_started_at
                             job["first_text_seconds"] = elapsed
                         return
-                except Exception:
+                except Exception as search_error:
                     logging.exception("Rosen web search failed; answering without it (job_id=%s)", job_id)
+                    with self.lock:
+                        self.jobs[job_id]["search_error"] = f"{type(search_error).__name__}: {search_error}"
+                    if is_rate_limit_error(search_error):
+                        with self.lock:
+                            self.jobs[job_id]["error"] = str(search_error)
+                            self.jobs[job_id]["rate_limited"] = True
+                        return
                 # The normal reply has no tools, so make sure the prompt doesn't promise one
                 # (otherwise Groq errors with "Tool choice is none, but model called a tool").
                 conversation = conversation.replace(SEARCH_PROMPT, SEARCH_FAILED_PROMPT)
@@ -325,7 +332,14 @@ class GenerationManager:
         except Exception as error:
             logging.exception("Rosen generation failed (job_id=%s)", job_id)
             with self.lock:
-                self.jobs[job_id]["error"] = str(error)
+                search_error = self.jobs[job_id].get("search_error")
+                if use_search and search_error:
+                    self.jobs[job_id]["search_failed"] = True
+                    self.jobs[job_id]["error"] = (
+                        f"Web search error: {search_error}\n\nBackup reply error: {error}"
+                    )
+                else:
+                    self.jobs[job_id]["error"] = str(error)
                 self.jobs[job_id]["rate_limited"] = is_rate_limit_error(error)
 
         finally:
@@ -2742,6 +2756,11 @@ def render_active_generation():
             if job.get("rate_limited"):
                 st.info(RATE_LIMIT_MESSAGE)
                 return
+            if job.get("search_failed"):
+                st.warning("🔎 Rosen couldn't search the web this time. Please try again in a moment.")
+                with st.expander("Technical error details"):
+                    st.code(job.get("error"))
+                return
             st.error("Росен had trouble generating a response.")
             with st.expander("Technical error details"):
                 st.code(job.get("error"))
@@ -4200,8 +4219,9 @@ try:
         const button = event.target.closest('[data-testid="stSidebar"] button');
         if (!button) return;
         if (button.closest('[data-testid="stSidebarCollapseButton"], [data-testid="stSidebarHeader"]')) return;
+        if (button.closest('[data-testid="stPopover"], [data-testid="stPopoverButton"]')) return;
         const label = (button.innerText || button.getAttribute('aria-label') || '').trim();
-        if (label === '⋮' || label === '') return;
+        if (label === '' || label.includes('⋮')) return;
         closeSoon();
       }, true);
     })();
