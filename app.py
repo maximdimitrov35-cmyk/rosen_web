@@ -301,6 +301,7 @@ class GenerationManager:
             logging.exception("Rosen generation failed (job_id=%s)", job_id)
             with self.lock:
                 self.jobs[job_id]["error"] = str(error)
+                self.jobs[job_id]["rate_limited"] = is_rate_limit_error(error)
 
         finally:
             logging.info(
@@ -2676,6 +2677,20 @@ def render_response_content(content, key_prefix):
         st.markdown("\n".join(ordinary))
 
 
+RATE_LIMIT_MESSAGE = (
+    "😮‍💨 Rosen is catching its breath — too many messages in the last minute. "
+    "Please try again in about a minute."
+)
+
+
+def is_rate_limit_error(error):
+    """True when Groq says we hit a usage limit (HTTP 429 / rate_limit_exceeded)."""
+    if getattr(error, "status_code", None) == 429:
+        return True
+    text = str(error).lower()
+    return "rate_limit" in text or "rate limit" in text or "error code: 429" in text
+
+
 @st.fragment(run_every=0.5)
 def render_active_generation():
     job_id = st.session_state.get("generation_job_id")
@@ -2690,6 +2705,9 @@ def render_active_generation():
     with st.chat_message("assistant", avatar=ROSEN_IMAGE):
         # Safe lookup using .get() to prevent crashes
         if job.get("error"):
+            if job.get("rate_limited"):
+                st.info(RATE_LIMIT_MESSAGE)
+                return
             st.error("Росен had trouble generating a response.")
             with st.expander("Technical error details"):
                 st.code(job.get("error"))
@@ -6288,7 +6306,9 @@ def transcribe_voice(audio_file):
             model=VOICE_MODEL,
             temperature=0.0,
         )
-    except Exception:
+    except Exception as error:
+        if is_rate_limit_error(error):
+            return None, RATE_LIMIT_MESSAGE
         return None, "Rosen couldn't hear that one. Please try recording again."
     text = (getattr(result, "text", "") or "").strip()
     if not text:
