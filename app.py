@@ -15,7 +15,8 @@ import hashlib
 import hmac
 import smtplib
 from email.message import EmailMessage
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
+import html as html_lib
 from importlib.metadata import version
 
 import requests
@@ -266,6 +267,7 @@ class GenerationManager:
                         with self.lock:
                             job = self.jobs[job_id]
                             job["text"] = search_text
+                            job["sources"] = extract_search_sources(search_response.choices[0].message)
                             job["api_first_chunk_seconds"] = time.perf_counter() - api_started_at
                             job["first_text_seconds"] = elapsed
                         return
@@ -2146,7 +2148,8 @@ def save_message(
     image=None,
     screenshots=None,
     screenshot_names=None,
-    timing=None
+    timing=None,
+    sources=None
 ):
     chat_ref = get_chat_reference(chat_id)
     transaction = db.transaction()
@@ -2175,6 +2178,7 @@ def save_message(
                 "type": message_type,
                 "image": image,
                 "timing": timing,
+                "sources": sources or [],
                 "attachment_count": len(screenshots) if screenshots is not None else 0
             }
         )
@@ -2248,6 +2252,7 @@ def load_chat(chat_id):
             "type": data.get("type", "text"),
             "image": data.get("image"),
             "timing": data.get("timing"),
+            "sources": data.get("sources") or [],
             "images": screenshot_images,
             "image_names": screenshot_names
         })
@@ -2272,7 +2277,8 @@ def load_chat(chat_id):
             "image": message["image"],
             "images": message["images"],
             "image_names": message["image_names"],
-            "timing": message.get("timing")
+            "timing": message.get("timing"),
+            "sources": message.get("sources") or []
         })
 
     st.session_state.messages = loaded_messages
@@ -2398,6 +2404,75 @@ def is_weather_request(message):
 
 def is_search_request(message):
     return bool(message) and bool(SEARCH_PATTERN.search(message))
+
+
+SEARCH_SOURCE_LIMIT = 6
+
+
+def _read_field(obj, name):
+    if isinstance(obj, dict):
+        return obj.get(name)
+    return getattr(obj, name, None)
+
+
+def extract_search_sources(message):
+    """Return [{"url", "title"}] for the pages Groq's browser_search used (deduplicated)."""
+    sources, seen = [], set()
+
+    def add(url, title):
+        url = (url or "").strip()
+        if not url.lower().startswith(("http://", "https://")):
+            return
+        key = url.split("#")[0].rstrip("/")
+        if key in seen or len(sources) >= SEARCH_SOURCE_LIMIT:
+            return
+        seen.add(key)
+        sources.append({"url": url, "title": (title or "").strip()})
+
+    try:
+        for tool in _read_field(message, "executed_tools") or []:
+            for result in _read_field(tool, "browser_results") or []:
+                add(_read_field(result, "url"), _read_field(result, "title"))
+            search_results = _read_field(tool, "search_results")
+            for result in (_read_field(search_results, "results") or []) if search_results else []:
+                add(_read_field(result, "url"), _read_field(result, "title"))
+    except Exception:
+        logging.exception("Could not read search sources")
+    return sources
+
+
+def render_search_sources(sources):
+    """Small clickable bubbles in a row under a search reply."""
+    if not sources:
+        return
+    bubbles = []
+    for source in sources:
+        url = source.get("url") or ""
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        site = urlparse(url).netloc.lower()
+        if site.startswith("www."):
+            site = site[4:]
+        title = source.get("title") or site
+        bubbles.append(
+            f'<a class="rosen-source" href="{html_lib.escape(url, quote=True)}" '
+            f'target="_blank" rel="noopener noreferrer" title="{html_lib.escape(title, quote=True)}">'
+            f'🔗 {html_lib.escape(site)}</a>'
+        )
+    if not bubbles:
+        return
+    st.markdown(
+        '<style>'
+        '.rosen-sources{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0 .15rem;}'
+        '.rosen-source{display:inline-block;max-width:14rem;overflow:hidden;text-overflow:ellipsis;'
+        'white-space:nowrap;font-size:.75rem;line-height:1.2;padding:.22rem .6rem;border-radius:999px;'
+        'border:1px solid rgba(128,128,128,.35);background:rgba(128,128,128,.10);'
+        'color:inherit !important;text-decoration:none !important;}'
+        '.rosen-source:hover{background:rgba(128,128,128,.22);}'
+        '</style>'
+        '<div class="rosen-sources">' + "".join(bubbles) + '</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def clean_search_citations(text):
@@ -2791,9 +2866,11 @@ def render_active_generation():
                 "total_seconds": job.get("total_seconds")
             }
 
+            sources = job.get("sources") or []
+
             if generation_chat_id and not st.session_state.get("guest_mode"):
                 try:
-                    save_message(generation_chat_id, "assistant", final_text, timing=timing)
+                    save_message(generation_chat_id, "assistant", final_text, timing=timing, sources=sources)
                 except Exception:
                     logging.exception("Could not save Rosen response timing")
 
@@ -2801,7 +2878,8 @@ def render_active_generation():
                 "role": "assistant",
                 "content": final_text,
                 "type": "text",
-                "timing": timing
+                "timing": timing,
+                "sources": sources
             })
 
 
@@ -6207,6 +6285,9 @@ for message_index, message in enumerate(st.session_state.messages):
 
         else:
             render_response_content(message["content"], f"message_{message_index}")
+
+        if message["role"] == "assistant" and message.get("sources"):
+            render_search_sources(message["sources"])
 
         timing = message.get("timing")
         if message["role"] == "assistant" and timing:
