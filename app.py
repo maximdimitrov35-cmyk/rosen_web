@@ -29,6 +29,10 @@ from uuid import uuid4
 from google import genai
 from google.genai import types
 from groq import Groq
+try:
+    from streamlit_js_eval import streamlit_js_eval  # browser location for weather
+except ImportError:
+    streamlit_js_eval = None
 from firebase_admin import credentials, firestore, auth
 
 
@@ -173,7 +177,7 @@ class GenerationManager:
         self.lock = Lock()
         self.jobs = {}
 
-    def submit(self, conversation):
+    def submit(self, conversation, use_search=False):
 
         job_id = uuid4().hex
 
@@ -194,7 +198,8 @@ class GenerationManager:
         self.executor.submit(
             self._run_generation,
             job_id,
-            conversation
+            conversation,
+            use_search
         )
 
         return job_id
@@ -207,7 +212,8 @@ class GenerationManager:
     def _run_generation(
         self,
         job_id,
-        conversation
+        conversation,
+        use_search=False
     ):
         started_at = time.perf_counter()
         with self.lock:
@@ -215,6 +221,32 @@ class GenerationManager:
         
         try:
             api_started_at = time.perf_counter()
+
+            if use_search:
+                # Groq's built-in browser search runs server-side on gpt-oss models.
+                # Not streamed; if it fails, fall back to a normal streamed reply.
+                try:
+                    search_response = groq_client.chat.completions.create(
+                        model=GROQ_MODEL,
+                        messages=[{"role": "user", "content": conversation}],
+                        tools=[{"type": "browser_search"}],
+                        tool_choice="auto",
+                        reasoning_effort="low"
+                    )
+                    search_text = clean_search_citations(
+                        search_response.choices[0].message.content or ""
+                    )
+                    if search_text:
+                        elapsed = time.perf_counter() - started_at
+                        with self.lock:
+                            job = self.jobs[job_id]
+                            job["text"] = search_text
+                            job["api_first_chunk_seconds"] = time.perf_counter() - api_started_at
+                            job["first_text_seconds"] = elapsed
+                        return
+                except Exception:
+                    logging.exception("Rosen web search failed; answering without it (job_id=%s)", job_id)
+                api_started_at = time.perf_counter()
 
             response_stream = groq_client.chat.completions.create(
                 model=GROQ_MODEL,
@@ -2281,6 +2313,129 @@ def get_saved_chats():
 # ============================================================
 # IMAGE GENERATION
 # ============================================================
+
+# ============================================================
+# WEATHER + WEB SEARCH
+# ============================================================
+
+WEATHER_PATTERN = re.compile(
+    r"\b(weather|forecast|rain|raining|rainy|snow|snowing|snowy|umbrella|humid|humidity|sunny|windy|"
+    r"thunderstorms?|how (hot|cold|warm) is it|temperature (outside|today|tomorrow)|"
+    r"времето|прогноза(та)?|дъжд|вали|сняг|погода|météo|quel temps|clima|pronóstico|lluvia|"
+    r"wetter|chuva|previsão)\b",
+    re.IGNORECASE,
+)
+SEARCH_PATTERN = re.compile(
+    r"\b(search|look up|look it up|google it|on the internet|online|on the web|latest|news|"
+    r"right now|currently|this week|recent|recently|price of|who won|score|stock price|"
+    r"търси|потърси|новини|последни|актуалн\w*|busca|buscar|noticias|cherche|actualités|internet)\b",
+    re.IGNORECASE,
+)
+
+
+def is_weather_request(message):
+    return bool(message) and bool(WEATHER_PATTERN.search(message))
+
+
+def is_search_request(message):
+    return bool(message) and bool(SEARCH_PATTERN.search(message))
+
+
+def clean_search_citations(text):
+    """Remove the model's internal source markers like 【2†L6-L10】."""
+    text = re.sub(r"【[^】]*】|〖[^〗]*〗", "", text or "")
+    return re.sub(r"[ \t]+([.,;:!?])", r"\1", text).strip()
+
+
+WMO_WEATHER_CODES = {
+    0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast",
+    45: "fog", 48: "freezing fog",
+    51: "light drizzle", 53: "drizzle", 55: "heavy drizzle",
+    56: "light freezing drizzle", 57: "freezing drizzle",
+    61: "light rain", 63: "rain", 65: "heavy rain",
+    66: "light freezing rain", 67: "freezing rain",
+    71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains",
+    80: "light rain showers", 81: "rain showers", 82: "violent rain showers",
+    85: "light snow showers", 86: "heavy snow showers",
+    95: "thunderstorm", 96: "thunderstorm with light hail", 99: "thunderstorm with heavy hail",
+}
+
+LOCATION_NEEDED_TEXT = (
+    "I do not have a location provided in order to respond to your question. "
+    "Please allow location permissions to continue.\n\n"
+    "Tap **Allow** on your browser's pop-up, then ask me again."
+)
+LOCATION_BLOCKED_TEXT = (
+    "I do not have a location provided in order to respond to your question. "
+    "Please allow location permissions to continue.\n\n"
+    "Location is blocked for Rosen. Tap the 🔒 next to the address bar, turn **Location** on, "
+    "reload the page, then ask me again."
+)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def fetch_weather(latitude, longitude):
+    """Open-Meteo forecast (free, no API key). Cached 10 minutes per rounded location."""
+    response = requests.get(
+        "https://api.open-meteo.com/v1/forecast",
+        params={
+            "latitude": latitude,
+            "longitude": longitude,
+            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "timezone": "auto",
+            "forecast_days": 7,
+        },
+        timeout=8,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _c_and_f(celsius):
+    if celsius is None:
+        return "unknown"
+    return f"{int(round(celsius))}°C / {int(round(celsius * 9 / 5 + 32))}°F"
+
+
+def build_weather_context(coords):
+    latitude, longitude = coords
+    try:
+        data = fetch_weather(latitude, longitude)
+    except Exception:
+        logging.exception("Open-Meteo weather lookup failed")
+        return (
+            "LIVE WEATHER: The weather service could not be reached just now. "
+            "Tell the user you couldn't get the weather right now and to try again in a minute.\n\n"
+        )
+    current = data.get("current", {})
+    daily = data.get("daily", {})
+    wind = current.get("wind_speed_10m")
+    lines = [
+        "LIVE WEATHER for the user's approximate location (from their browser), via Open-Meteo:",
+        f"- Timezone: {data.get('timezone', 'unknown')} (local time of reading: {current.get('time', 'unknown')})",
+        f"- Now: {WMO_WEATHER_CODES.get(current.get('weather_code'), 'unknown conditions')}, "
+        f"{_c_and_f(current.get('temperature_2m'))} (feels like {_c_and_f(current.get('apparent_temperature'))}), "
+        f"humidity {current.get('relative_humidity_2m', '?')}%, "
+        f"wind {wind if wind is not None else '?'} km/h ({(wind or 0) * 0.621:.0f} mph), "
+        f"precipitation {current.get('precipitation', 0)} mm",
+        "- Next days:",
+    ]
+    for i, day in enumerate(daily.get("time", [])):
+        try:
+            lines.append(
+                f"  {day}: {WMO_WEATHER_CODES.get(daily['weather_code'][i], 'unknown')}, "
+                f"high {_c_and_f(daily['temperature_2m_max'][i])}, low {_c_and_f(daily['temperature_2m_min'][i])}, "
+                f"chance of rain {daily['precipitation_probability_max'][i]}%"
+            )
+        except (KeyError, IndexError, TypeError):
+            continue
+    lines.append(
+        "Answer the user's weather question from this data only. Use °F and mph if the timezone is in the "
+        "United States, otherwise °C and km/h, unless the user asks otherwise. Don't mention coordinates.\n\n"
+    )
+    return "\n".join(lines)
+
 
 def is_image_request(message):
     message = message.lower().strip()
@@ -6043,6 +6198,51 @@ if st.session_state.get("guest_mode"):
         "Create a free account to save chats, use Tasks and Calendar, and remove these limits."
     )
 
+# ---- Weather: approximate location comes from the browser's own permission ----
+GEO_SILENT_JS = """(async () => {
+  if (!navigator.geolocation) return {state: 'unsupported'};
+  let state = 'unknown';
+  try { state = (await navigator.permissions.query({name: 'geolocation'})).state; } catch (e) {}
+  if (state !== 'granted') return {state: state};
+  return await new Promise(r => navigator.geolocation.getCurrentPosition(
+    p => r({state: 'granted', lat: p.coords.latitude, lon: p.coords.longitude}),
+    e => r({state: e.code === 1 ? 'denied' : 'error'}),
+    {enableHighAccuracy: false, maximumAge: 600000, timeout: 10000}));
+})()"""
+GEO_ASK_JS = """new Promise(r => {
+  if (!navigator.geolocation) { r({state: 'unsupported'}); return; }
+  navigator.geolocation.getCurrentPosition(
+    p => r({state: 'granted', lat: p.coords.latitude, lon: p.coords.longitude}),
+    e => r({state: e.code === 1 ? 'denied' : 'error'}),
+    {enableHighAccuracy: false, maximumAge: 600000, timeout: 15000});
+})"""
+
+
+def _store_browser_location(result):
+    if not isinstance(result, dict) or not result.get("state"):
+        return
+    st.session_state.geo_state = result["state"]
+    if result["state"] == "granted" and result.get("lat") is not None:
+        # Rounded to ~1 km: plenty for weather, and kept only in this session.
+        st.session_state.geo_coords = (round(result["lat"], 2), round(result["lon"], 2))
+    elif result["state"] == "denied":
+        st.session_state.pop("geo_coords", None)
+
+
+if streamlit_js_eval is not None:
+    st.markdown(
+        "<style>iframe[title='streamlit_js_eval.streamlit_js_eval']"
+        "{height:0!important;min-height:0!important;border:0!important;}</style>",
+        unsafe_allow_html=True,
+    )
+    # Reads the location only if the browser already allows it (no pop-up).
+    _store_browser_location(streamlit_js_eval(js_expressions=GEO_SILENT_JS, key="rosen_geo_silent"))
+    # After a weather question with no location, ask the browser (shows its pop-up).
+    if st.session_state.get("geo_ask_count"):
+        _store_browser_location(streamlit_js_eval(
+            js_expressions=GEO_ASK_JS, key=f"rosen_geo_ask_{st.session_state.geo_ask_count}"
+        ))
+
 # ---- 3.5w Rosen Voice: speech-to-text (signed-in users only) ----
 VOICE_MODEL = "whisper-large-v3"
 VOICE_MAX_BYTES = 24 * 1024 * 1024  # Groq's upload limit is 25 MB (~12 min at 16 kHz)
@@ -6195,6 +6395,29 @@ if (user_message or uploaded_files) and not guest_limit_reason:
     if not uploaded_files and user_message:
         memory_action_notice = process_memory_command(user_message)
 
+    weather_request = (
+        not uploaded_files
+        and is_weather_request(user_message)
+        and not is_image_request(user_message)
+    )
+    search_request = (
+        not uploaded_files
+        and not weather_request
+        and is_search_request(user_message)
+        and not is_image_request(user_message)
+    )
+
+    if weather_request and not st.session_state.get("geo_coords"):
+        if st.session_state.get("geo_state") == "denied":
+            location_reply = LOCATION_BLOCKED_TEXT
+        else:
+            location_reply = LOCATION_NEEDED_TEXT
+            st.session_state.geo_ask_count = st.session_state.get("geo_ask_count", 0) + 1
+        st.session_state.messages.append({"role": "assistant", "content": location_reply})
+        if chat_id and not st.session_state.get("guest_mode"):
+            save_message(chat_id, "assistant", location_reply)
+        st.rerun()
+
     conversation = ROSEN_PERSONALITY + "\n\n" + ROSEN_UI_INSTRUCTIONS + "\n\n"
     # Only greet the user as Maxim when the signed-in account is on the admin allowlist.
     already_chatting = any(m.get("role") == "assistant" for m in st.session_state.get("messages", []))
@@ -6223,6 +6446,20 @@ if (user_message or uploaded_files) and not guest_limit_reason:
 
     if memory_action_notice:
         conversation += "MEMORY ACTION RESULT: " + memory_action_notice + "\n\n"
+
+    if weather_request:
+        conversation += build_weather_context(st.session_state.geo_coords)
+    elif search_request:
+        conversation += (
+            "WEB SEARCH: You have the browser_search tool for this message. Use it for anything current "
+            "or that you aren't sure about, and briefly name your sources in plain words.\n\n"
+        )
+    else:
+        conversation += (
+            "LIVE INFO: Rosen can check live weather and search the web. If the user needs current "
+            "information you don't have, don't say you lack internet access; tell them to ask you to "
+            "search for it (or to ask about the weather).\n\n"
+        )
 
     task_prompt, task_refs = build_task_context()
     st.session_state.task_ref_map = task_refs
@@ -6393,7 +6630,7 @@ if (user_message or uploaded_files) and not guest_limit_reason:
                         save_message(chat_id, "assistant", f"Generated image: {user_message}", image=generated_image)
 
         else:
-            generation_job_id = generation_manager.submit(conversation)
+            generation_job_id = generation_manager.submit(conversation, use_search=search_request)
             st.session_state.generation_job_id = generation_job_id
             st.session_state.generation_chat_id = chat_id
 
