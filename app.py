@@ -4231,7 +4231,7 @@ def unlock_hash_pass():
 
 
 def lock_hash_pass():
-    for key in ("hash_pass_unlocked_at", "hash_pass_last_active", "hash_pass_mode", "hash_pass_recovery_sent"):
+    for key in ("hash_pass_unlocked_at", "hash_pass_last_active", "hash_pass_mode", "hash_pass_recovery_sent", "vault_section"):
         st.session_state.pop(key, None)
 
 
@@ -4249,6 +4249,10 @@ def hash_pass_is_unlocked():
 
 def _set_hash_pass_mode(mode):
     st.session_state.hash_pass_mode = mode
+
+
+def _set_vault_section(section):
+    st.session_state.vault_section = section
 
 
 # ============================================================
@@ -4505,10 +4509,32 @@ if st.session_state.page == "finances_notes":
         st.button("Forgot Hash Pass? Reset it with an email code", key="hash_pass_forgot", on_click=_set_hash_pass_mode, args=("recover",))
         st.stop()
 
-    # ---------- unlocked: Finances & Notes ----------
-    st.info("💰 Finances and 🗒️ Notes are coming in 4.0w. They'll live right here, behind your Hash Pass.")
+    # ---------- unlocked: 4.0w menu -> Finances / Notes / Lock ----------
+    section = st.session_state.get("vault_section", "menu")
+
+    if section == "finances":
+        st.subheader("💰 Finances")
+        st.info("Your Finances page is being built for 4.0w. It will live right here, behind your Hash Pass.")
+        st.button("⬅ Back to menu", use_container_width=True, key="vault_finances_back", on_click=_set_vault_section, args=("menu",))
+        st.button("🔒 Lock", use_container_width=True, key="vault_finances_lock", on_click=lock_hash_pass)
+        st.stop()
+
+    if section == "notes":
+        st.subheader("🗒️ Notes")
+        st.info("Your Notes page is being built for 4.0w. It will live right here, behind your Hash Pass.")
+        st.button("⬅ Back to menu", use_container_width=True, key="vault_notes_back", on_click=_set_vault_section, args=("menu",))
+        st.button("🔒 Lock", use_container_width=True, key="vault_notes_lock", on_click=lock_hash_pass)
+        st.stop()
+
+    st.subheader("Unlocked — where to?")
+    menu_cols = st.columns(3)
+    with menu_cols[0]:
+        st.button("💰 Finances", use_container_width=True, key="vault_open_finances", on_click=_set_vault_section, args=("finances",))
+    with menu_cols[1]:
+        st.button("🗒️ Notes", use_container_width=True, key="vault_open_notes", on_click=_set_vault_section, args=("notes",))
+    with menu_cols[2]:
+        st.button("🔒 Lock", use_container_width=True, key="hash_pass_lock", on_click=lock_hash_pass)
     st.caption("Locks again when you leave this page or after 15 minutes idle.")
-    st.button("🔒 Lock now", use_container_width=True, key="hash_pass_lock", on_click=lock_hash_pass)
     st.stop()
 
 
