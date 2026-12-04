@@ -6107,22 +6107,6 @@ if st.session_state.page == "update_log":
 - Replace technical sign-in and sign-up errors with **clear, friendly messages** that don't reveal account details.
 - Existing accounts and guest mode are unaffected.
 
-""")
-
-    st.markdown("""
-
-# 🟡 ROSEN AI — CURRENT UPDATES
-
----
-
-## **Version 3.7.5w - Advertising**
-**Next Email:** December 1st, 2026
-
-- Builds on 2FA and ability to send emails
-- Sends emails to users who chose to opt in for update announcements
-- With each new major update, an email will be sent out announcing it.
-- There will be one email per every major change and an email every 2 minor updates.
-
 ---
 
 ## **Version 3.7.6w — Google Sign-In**
@@ -6136,24 +6120,116 @@ if st.session_state.page == "update_log":
 
 ---
 
-# 🔵 ROSEN AI — FUTURE UPDATES
+## **Version 3.7.5w — Advertising**
+**Release Date:** December 2nd, 2026 (first Rosen Newsletter sent)
+
+- Builds on 2FA and the ability to send emails.
+- Sends emails to users who chose to opt in for update announcements.
+- With each new major update, an email will be sent out announcing it.
+- There will be one email per every major change and an email every 2 minor updates.
+- Reply **STOP** to opt out or **START** to opt back in.
+
+""")
+
+    st.markdown("""
+
+# 🟡 ROSEN AI — CURRENT UPDATES
+
+---
+
+## **Version 3.7.7w — Revised Authentication**
+**Release Date:** December 1st, 2026
+
+- **Continue with Google** now works on computers (opens in a new tab) as well as on phones (same tab).
+- Signed up with Google? You can now **log in manually too**: type your email and a new password, enter the one-time code Rosen emails you, and that password is added to the **same account** — no second account, no data moved.
+- Added **Forgot password?** — Rosen emails you a code, then you set a new password.
+- Fixed: signing in with Google no longer creates an account without logging you in.
+
+---
+
+## **Version 3.9w — Hash Pass, Speed & 4.0w Prep**
+**Release Date:** December 1st, 2026
+
+- Added **💰 Finances & Notes** to the sidebar (signed-in users only).
+- First visit: create your **Hash Pass** (at least 8 characters, with a letter and a number), separate from your login password.
+- After that, enter your Hash Pass to open Finances & Notes, or **reset it with a code** emailed to your signed-in email.
+- Hash Passes are stored only as a **salted hash** — never as readable text.
+- **5 wrong tries** locks it for 15 minutes; it also locks when you leave the page or after 15 minutes idle.
+- Finances & Notes themselves arrive in 4.0w — for now the page is a placeholder.
+- **Faster buttons** — most buttons no longer reload the whole app when clicked.
+- The **Tasks** page now shows the sidebar, with **Back to Chat** buttons.
 
 ---
 
 ## **Version 3.5w — Rosen Voice**
-**Expected Release:** Planning Stage - TBD
+**Release Date:** December 2nd, 2026
 
-- Introduce **speech-to-text**.
-- Allow users to record their voice and send spoken input to Rosen as text.
-- Provide a voice-input experience similar to ChatGPT and Gemini.
+- Added a **🎤 microphone** to the chat box — record your voice and Rosen turns it into text.
+- Powered by **Whisper**, with automatic language detection — speak Bulgarian, English, Spanish and more, and it's written in the language you spoke.
+- Your words go into the message box first, so you can check them before sending, or tap **✕** to clear and try again.
+- Voice is for signed-in accounts; guests can't use it.
 
 ---
 
-## **Version 3.5.5w — Bug Fix Reservation**
-**Expected Release:** After Version 3.5w/M
+## **Version 3.5.1w — Live Weather & Web Search**
+**Release Date:** December 2nd, 2026
 
-- Reserved time for bug fixing and troubleshooting.
-- Reserved time for optimization.
+- Rosen can now answer **weather questions** with live forecasts from Open-Meteo.
+- Your location comes only from your **browser's location permission** — Rosen never asks you to type it and never saves it.
+- If location is blocked, Rosen tells you and points you to the 🔒 next to the address bar to allow it.
+- Rosen can now **search the web** for current information, with clickable **source bubbles** under each search reply (in testing).
+- Guests can use weather and search too — each question counts as one of their 20 messages.
+
+---
+
+## **Version 3.5.5w — Bug Fixes & Optimization**
+**Release Date:** December 2nd–3rd, 2026
+
+- Rosen now **greets you only on the first reply** of a chat, not every message.
+- Rosen uses **far fewer tokens per message**, so it hits usage limits much less often.
+- When Rosen is busy, you see a friendly **"Rosen is catching its breath… try again in about a minute"** instead of an error.
+- Fixed: on phones, the **⋮ chat menu** no longer closes the sidebar before you can tap Delete.
+- Fixed: a waiting weather question is now answered as soon as location is allowed.
+- Removed a blank gap above the chat box.
+
+---
+
+# 🔵 ROSEN AI — FUTURE UPDATES
+
+---
+
+## **Version 4.0w — Finances and Notes**
+**Expected Release:** January 1st 2027
+
+- Adding a new Finance page for a user's personal finances and economy.
+- Secured behind the **Hash Pass** (introduced in 3.9w) — a separate passcode tied to each user with strict requirements.
+- Hash Passes saved as a hash, unreadable by the plain human eye.
+- Notes tab for one to write all types of notes in.
+- Separate Notes section behind the same **Hash Pass** used with Finances.
+
+---
+
+## **Version 4.1w — UI, Performance & Architecture Upgrade**
+**Development Period:** December 2026 – January 2027
+**Expected Release:** End of January 2027
+
+A modernization update, not a rewrite — Streamlit, Firebase, Groq and Google services all stay. Rosen becomes faster, smoother, more polished, and easier to maintain.
+
+- **Code architecture:** Rosen's one big file is split into modules — `app.py` (entry and navigation), `pages/` (Chat, Calendar, Tasks, Finances & Notes, Library, Update Log, Admin), `components/` (sidebar, buttons, chat messages, loading animations, guides), `services/` (Firebase, Groq, Google Calendar, security, memory, uploads) and `utils/` (sessions, caching, configuration).
+- **Performance:** fewer full-app reruns, `st.fragment` for independent sections, smarter caching with `st.cache_data` and `st.cache_resource`, fewer repeated Firebase and API calls, and better session-state handling. Streamlit's reruns can't be removed completely, but unnecessary ones will be cut wherever possible.
+- **Complete UI redesign:** a modern chat layout with better spacing and typography, smoother streaming and message transitions, a polished input area and attachment previews; a redesigned sidebar with cleaner saved chats and smooth animations; custom buttons, menus and hover/click effects styled consistently across every page.
+- **Loading states & animations:** animated typing indicators, skeleton placeholders, smooth page transitions, and clearer generation status — all kept lightweight.
+- **Interactive guides:** first-time walkthroughs, contextual tooltips, better empty states and more intuitive navigation.
+- **Mobile experience:** better sidebar and navigation, improved sizing and touch interactions, a more responsive chat input, and consistent behavior across desktop and mobile.
+- **Compatibility:** every existing feature stays — accounts, Google sign-in and email verification, AI chat and memory, attachments, Calendar sync and sharing, tasks, Finances & Notes and Hash Pass, Library and Update Log, moderation, and guest access.
+
+**Schedule**
+- **December 2026 — Foundation & Performance:** modular structure, separate services from UI, extract pages, audit bottlenecks, add caching and fragments, start cutting reruns.
+- **Late December 2026 — Interface Redesign:** chat interface, sidebar, custom components, loading animations, mobile responsiveness.
+- **January 2027 — Features & Refinement:** redesign remaining pages, guides and tooltips, calendar and task interactions, performance testing and bug fixes.
+- **End of January 2027 — Release Preparation:** regression testing, authentication and security checks, desktop and mobile testing, final fixes.
+
+*Rosen AI 4.1W — A faster, smoother, and more refined Rosen.*
 
 ---
 
@@ -6164,26 +6240,6 @@ if st.session_state.page == "update_log":
 - Introduce customizable interaction styles.
 - Allow users to select their preferred way of interacting with Rosen.
 - This update may be canceled.
-
----
-
-## **Version 3.9w - Reserved for Bug Fix and 4.0w Prep**
-**Expected Release:** After 3.5.5w, before Dec 18th 2026
-
-- Prepares new Authentication system for 4.0w
-- Fixes possible bugs from 3.7.5w and 3.5w
-
----
-
-## **Version 4.0w - Finances and Notes**
-**Expected Release:** January 1st 2027
-
-- Adding a new Finance page for a user's personal finances and economy
-- Secured by a separate layer of passcodes tied to each user with strict requirements
-- Passwords saved in hash unreadable by the plain human eye
-- All data stored behind the now-called **Hash Pass**
-- Notes tab for one to write all types of notes in
-- Separate Notes section behind the same **Hash Pass** used with Finances
 
 ---
 
