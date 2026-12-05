@@ -1,7 +1,9 @@
 {
   // Rosen AI 5.0w — one Cloudflare Worker serves the app and its /api.
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "rosen-ai",
+  "name": "rosen-web",
+  // Builds the React app before every deploy (so the dashboard build command can stay empty).
+  "build": { "command": "npm run build" },
   "main": "worker/index.ts",
   "compatibility_date": "2025-07-01",
   "compatibility_flags": ["nodejs_compat"],
