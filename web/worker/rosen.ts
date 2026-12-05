@@ -41,6 +41,12 @@ export const LIVE_INFO_PROMPT =
   "LIVE INFO: You have no web search or weather tools for this message. If asked for live or current information, " +
   "say you can't check it right now instead of guessing.";
 
+/** Pictures are made by a separate image tool, never inside a text reply. */
+export const IMAGE_RULE_PROMPT =
+  "IMAGES: You cannot create or edit pictures inside a text reply. Pictures are only made when the user clearly asks " +
+  "to make or change an image, by a separate tool. Never write 'Generated image:', a file name, or describe a picture " +
+  "as if you just made it. If the user wants a new or changed picture, tell them to ask like: \"make an image of a green apple\".";
+
 export interface HistoryMessage {
   role: string;
   content: string;
@@ -82,6 +88,6 @@ export function systemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean;
   if (opts.memory.length) {
     p += "PERSONAL MEMORY FOR THE CURRENT SIGNED-IN USER:\n" + opts.memory.map((m) => `- ${m}`).join("\n") + "\n\n";
   }
-  p += LIVE_INFO_PROMPT;
+  p += LIVE_INFO_PROMPT + "\n\n" + IMAGE_RULE_PROMPT;
   return p;
 }

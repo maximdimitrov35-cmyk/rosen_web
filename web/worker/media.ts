@@ -62,6 +62,25 @@ export function isImageRequest(message: string): boolean {
   return imageWords.some((w) => m.includes(w)) && actionWords.some((w) => m.includes(w));
 }
 
+/**
+ * "Make it green instead" right after Rosen made a picture: returns the new prompt
+ * (old picture's prompt + the change), or null if this isn't a picture edit.
+ */
+export function imageEditPrompt(message: string, lastAssistant: string | undefined): string | null {
+  if (!lastAssistant || !lastAssistant.startsWith("Generated image:")) return null;
+  const m = message.toLowerCase().trim();
+  if (!m || m.length > 300) return null;
+  if (/^(what|why|how|who|where|when|describe|explain|tell me|thanks|thank you|cool|nice|wow|ok)\b/.test(m)) return null;
+  const editWords = [
+    "make it", "make the", "make them", "make him", "make her", "change", "instead", "turn it", "turn the",
+    "again", "redo", "another", "different", "more ", "less ", "add ", "remove", "without", "but ", "now ",
+    "bigger", "smaller", "brighter", "darker", "colou", "color", "replace", "swap", "edit", "try again", "version",
+  ];
+  if (!editWords.some((w) => m.includes(w))) return null;
+  const before = lastAssistant.replace(/^Generated image:\s*/, "").trim();
+  return `${before}. Change: ${message.trim()}`;
+}
+
 /** flux-1-schnell on Workers AI, through the Worker's own AI binding. Returns base64 JPEG. */
 export async function generateImage(env: Env & { AI: Ai }, prompt: string): Promise<string> {
   const result = (await env.AI.run("@cf/black-forest-labs/flux-1-schnell" as any, { prompt: prompt.slice(0, 2048), steps: 8 } as any)) as any;

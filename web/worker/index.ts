@@ -9,6 +9,7 @@ import {
   cleanUploads,
   generateImage,
   isImageRequest,
+  imageEditPrompt,
   textPayload,
   BIG_TEXT_CHARS,
   BIG_TEXT_MODEL,
@@ -388,10 +389,18 @@ async function answer(
       : {});
   }
 
-  if (isImageRequest(content)) {
+  // The latest picture Rosen made within its last 3 replies (so "can you make it green?" works
+  // even after a bit of chatting about the picture).
+  const lastAssistant = [...past]
+    .reverse()
+    .filter((m) => m.role === "assistant")
+    .slice(0, 3)
+    .find((m) => String(m.content).startsWith("Generated image:"))?.content;
+  const editPrompt = isImageRequest(content) ? null : imageEditPrompt(content, lastAssistant);
+  if (isImageRequest(content) || editPrompt) {
     try {
-      const image = await generateImage(env, content);
-      const caption = `Generated image: ${content}`;
+      const image = await generateImage(env, editPrompt || content);
+      const caption = `Generated image: ${editPrompt || content}`;
       await save(caption, seconds(), image);
       return ndjson([{ img: image, t: "" }, { done: true, seconds: seconds(), caption, ...extraDone }]);
     } catch (err) {
