@@ -96,7 +96,10 @@ export async function analyzeWithGoogle(env: Env, prompt: string, files: Upload[
     if (res!.status === 503 || res!.status === 429) throw new BusyError();
     throw new Error(`Google ${res!.status}: ${String(data?.error?.message || "").slice(0, 200)}`);
   }
-  return (data?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || "").join("").trim();
+  // Gemma can return its thinking as separate "thought" parts: show only the real answer.
+  const parts2 = (data?.candidates?.[0]?.content?.parts || []) as any[];
+  const answer = parts2.filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
+  return answer || parts2.map((p) => p.text || "").join("").trim();
 }
 
 /** Text/code file contents, added to the prompt the same way Streamlit does. */
