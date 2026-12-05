@@ -1,0 +1,91 @@
+// 5.0w: image generation (Cloudflare Workers AI) and file / screenshot analysis.
+import type { Env } from "./firestore";
+
+export const VISION_MODEL = "qwen/qwen3.8-27b"; // same as Streamlit's GROQ_VISION_MODEL
+export const DOC_MODEL = "gemma-4-26b-a4b-it"; // same as Streamlit's GOOGLE_DOC_MODEL
+export const MAX_IMAGES_PER_MESSAGE = 3; // Groq vision limit
+export const MAX_FILES_PER_MESSAGE = 5;
+export const STORE_LIMIT_B64 = 1_250_000; // ~930 KB of bytes; Firestore docs max out at 1 MB
+
+export interface Upload {
+  name: string;
+  mime: string;
+  kind: "image" | "text" | "doc";
+  data: string; // base64 for image/doc, plain text for text
+}
+
+const TEXT_EXT = /\.(txt|py|csv|json|md)$/i;
+const IMAGE_EXT = /\.(png|jpe?g)$/i;
+
+/** Validates what the browser sent. Returns an error message or the cleaned list. */
+export function cleanUploads(raw: unknown): { error?: string; files: Upload[] } {
+  if (!Array.isArray(raw) || raw.length === 0) return { files: [] };
+  if (raw.length > MAX_FILES_PER_MESSAGE) return { error: `You can attach up to ${MAX_FILES_PER_MESSAGE} files at a time.`, files: [] };
+  const files: Upload[] = [];
+  for (const f of raw as any[]) {
+    const name = String(f?.name || "file").replace(/[\r\n\/\\]/g, "_").slice(0, 120);
+    const data = String(f?.data || "");
+    if (!data) continue;
+    let kind: Upload["kind"];
+    let mime = String(f?.mime || "");
+    if (f?.kind === "image" || IMAGE_EXT.test(name)) {
+      kind = "image";
+      if (!/^image\/(png|jpe?g)$/.test(mime)) mime = "image/jpeg";
+    } else if (TEXT_EXT.test(name)) {
+      kind = "text";
+      mime = "text/plain";
+    } else if (/\.pdf$/i.test(name)) {
+      kind = "doc";
+      mime = "application/pdf";
+    } else {
+      return { error: `Rosen can't read ${name} yet. Try PNG, JPG, PDF, TXT, PY, CSV, JSON or MD.`, files: [] };
+    }
+    if (kind !== "text" && !/^[A-Za-z0-9+/=]+$/.test(data)) return { error: `${name} didn't upload properly. Try again.`, files: [] };
+    if (data.length > 14_000_000) return { error: `${name} is too big (10 MB max).`, files: [] };
+    files.push({ name, mime, kind, data: kind === "text" ? data.slice(0, 200_000) : data });
+  }
+  if (files.filter((f) => f.kind === "image").length > MAX_IMAGES_PER_MESSAGE)
+    return { error: "Please attach 3 or fewer screenshots at a time.", files: [] };
+  return { files };
+}
+
+/** Same wording check as Streamlit's is_image_request(). */
+export function isImageRequest(message: string): boolean {
+  const m = message.toLowerCase().trim();
+  const imageWords = ["image", "picture", "photo", "illustration", "artwork", "drawing", "wallpaper", "poster", "logo"];
+  const actionWords = ["create", "generate", "make", "draw", "render", "design", "paint"];
+  return imageWords.some((w) => m.includes(w)) && actionWords.some((w) => m.includes(w));
+}
+
+/** flux-1-schnell on Workers AI, through the Worker's own AI binding. Returns base64 JPEG. */
+export async function generateImage(env: Env & { AI: Ai }, prompt: string): Promise<string> {
+  const result = (await env.AI.run("@cf/black-forest-labs/flux-1-schnell" as any, { prompt: prompt.slice(0, 2048), steps: 8 } as any)) as any;
+  const image = result?.image;
+  if (!image || typeof image !== "string") throw new Error("Cloudflare did not return an image.");
+  return image;
+}
+
+/** PDFs (and anything with them) go to Google's Gemini API, like Streamlit. */
+export async function analyzeWithGoogle(env: Env, prompt: string, files: Upload[]): Promise<string> {
+  if (!env.GOOGLE_API_KEY) throw new Error("GOOGLE_API_KEY is not set");
+  const parts: any[] = files
+    .filter((f) => f.kind !== "text")
+    .map((f) => ({ inline_data: { mime_type: f.mime, data: f.data } }));
+  parts.push({ text: prompt });
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${DOC_MODEL}:generateContent`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-goog-api-key": env.GOOGLE_API_KEY },
+    body: JSON.stringify({ contents: [{ role: "user", parts }] }),
+  });
+  const data = (await res.json().catch(() => ({}))) as any;
+  if (!res.ok) throw new Error(`Google ${res.status}: ${String(data?.error?.message || "").slice(0, 200)}`);
+  return (data?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || "").join("").trim();
+}
+
+/** Text/code file contents, added to the prompt the same way Streamlit does. */
+export function textPayload(files: Upload[]): string {
+  return files
+    .filter((f) => f.kind === "text")
+    .map((f) => `\n\n--- Contents of ${f.name} ---\n${f.data}\n`)
+    .join("");
+}

@@ -12,10 +12,11 @@ export interface Env {
   ROSEN_EMAIL_ADDRESS?: string;
   ROSEN_EMAIL_APP_PASSWORD?: string;
   GROQ_API_KEY: string;
+  GOOGLE_API_KEY?: string;
   FIREBASE_SERVICE_ACCOUNT: string;
 }
 
-type Json = null | boolean | number | string | Date | Json[] | { [k: string]: Json };
+type Json = null | boolean | number | string | Date | Bytes | Json[] | { [k: string]: Json };
 
 let cachedToken: { token: string; expires: number; key: string } | null = null;
 
@@ -46,8 +47,14 @@ export async function accessToken(env: Env): Promise<string> {
 }
 
 // ---------- value encoding ----------
+/** Raw bytes for Firestore, given as base64 (no decoding needed in the Worker). */
+export class Bytes {
+  constructor(public base64: string) {}
+}
+
 export function toValue(v: Json): any {
   if (v === null || v === undefined) return { nullValue: null };
+  if (v instanceof Bytes) return { bytesValue: v.base64 };
   if (v instanceof Date) return { timestampValue: v.toISOString() };
   if (typeof v === "boolean") return { booleanValue: v };
   if (typeof v === "number") return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
@@ -68,7 +75,7 @@ export function fromValue(v: any): any {
   if ("booleanValue" in v) return v.booleanValue;
   if ("timestampValue" in v) return v.timestampValue;
   if ("nullValue" in v) return null;
-  if ("bytesValue" in v) return "[bytes]";
+  if ("bytesValue" in v) return new Bytes(v.bytesValue);
   if ("referenceValue" in v) return v.referenceValue;
   if ("arrayValue" in v) return (v.arrayValue.values || []).map(fromValue);
   if ("mapValue" in v) return fromFields(v.mapValue.fields || {});
@@ -110,8 +117,9 @@ export class Firestore {
     return res;
   }
 
-  async get(path: string): Promise<Doc | null> {
-    const res = await this.call(this.base(path));
+  async get(path: string, fields?: string[]): Promise<Doc | null> {
+    const mask = fields ? "?" + fields.map((f) => `mask.fieldPaths=${encodeURIComponent(f)}`).join("&") : "";
+    const res = await this.call(this.base(path) + mask);
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Firestore get failed (${res.status})`);
     return parseDoc(await res.json());
@@ -121,9 +129,10 @@ export class Firestore {
   async query(
     parentPath: string,
     collectionId: string,
-    opts: { orderBy?: { field: string; direction: "ASCENDING" | "DESCENDING" }[]; limit?: number } = {},
+    opts: { orderBy?: { field: string; direction: "ASCENDING" | "DESCENDING" }[]; limit?: number; select?: string[] } = {},
   ): Promise<Doc[]> {
     const structuredQuery: any = { from: [{ collectionId }] };
+    if (opts.select) structuredQuery.select = { fields: opts.select.map((fieldPath) => ({ fieldPath })) };
     if (opts.orderBy) structuredQuery.orderBy = opts.orderBy.map((o) => ({ field: { fieldPath: o.field }, direction: o.direction }));
     if (opts.limit) structuredQuery.limit = opts.limit;
     const res = await this.call(`${this.base(parentPath)}:runQuery`, {

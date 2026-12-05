@@ -33,3 +33,12 @@ Sign-up, forgot password and add-a-password use the same codes and Firestore
 `email_verifications` documents as Streamlit 3.7w (10 min, 5 tries, 60 s resend,
 3 per 15 min). Guests get 20 messages per session (3 s cooldown), counted on the
 server in `guest_sessions`; guest chats are never saved.
+
+## 5.0w: images, files and screenshots (12 chats)
+
+- **Make an image**: messages like "make a picture of…" use Workers AI `flux-1-schnell` through the existing `AI` binding (same Cloudflare account). No new setting.
+- **Screenshots/photos** (PNG/JPG, max 3 per message): shrunk in the browser to JPEG ≤1600px, then read by Groq vision `qwen/qwen3.8-27b`.
+- **Text/code files** (TXT/PY/CSV/JSON/MD): added to the prompt.
+- **PDFs**: read by Google `gemma-4-26b-a4b-it`. Needs a new Cloudflare **Secret** `GOOGLE_API_KEY` (same value as Streamlit's).
+- Saved like Streamlit (`type` image/screenshots, `image` bytes, `attachments` subcollection), so old pictures show in the new site and new ones show in the old site.
+- Guests: 2 images + 3 uploads per session. Chat limit is now 12.

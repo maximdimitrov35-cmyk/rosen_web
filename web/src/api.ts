@@ -47,7 +47,26 @@ export async function publicPost<T = any>(path: string, body: unknown): Promise<
   return data as T;
 }
 
-async function streamPost(path: string, body: unknown, hdrs: Record<string, string>, onDelta: (text: string) => void): Promise<any> {
+export interface Upload {
+  name: string;
+  mime: string;
+  kind: "image" | "text" | "doc";
+  data: string; // base64 for image/doc, plain text for text files
+}
+
+export interface GuestUsage {
+  messages: number;
+  images: number;
+  files: number;
+  limits: { messages: number; images: number; files: number };
+}
+
+export interface StreamHandlers {
+  onDelta: (text: string) => void;
+  onImage?: (base64: string) => void;
+}
+
+async function streamPost(path: string, body: unknown, hdrs: Record<string, string>, h: StreamHandlers): Promise<any> {
   const res = await fetch(path, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
@@ -57,26 +76,29 @@ async function streamPost(path: string, body: unknown, hdrs: Record<string, stri
   const decoder = new TextDecoder();
   let buffer = "";
   let result: any = {};
+  const handle = (line: string) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.img) h.onImage?.(msg.img);
+    if (msg.t) h.onDelta(msg.t);
+    if (msg.done) result = msg;
+    if (msg.error) throw new ApiError(msg.error, 500, msg);
+  };
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split("\n");
     buffer = lines.pop() || "";
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const msg = JSON.parse(line);
-      if (msg.t) onDelta(msg.t);
-      if (msg.done) result = msg;
-      if (msg.error) throw new ApiError(msg.error, 500, msg);
-    }
+    lines.forEach(handle);
   }
+  handle(buffer);
   return result;
 }
 
-/** Sends a message and calls onDelta for each streamed piece of Rosen's reply. */
-export async function sendMessage(chatId: string, content: string, onDelta: (text: string) => void): Promise<{ seconds?: number }> {
-  return streamPost(`/api/chats/${chatId}/send`, { content }, await headers(), onDelta);
+/** Sends a message (with optional files) and streams Rosen's reply. */
+export async function sendMessage(chatId: string, content: string, files: Upload[], h: StreamHandlers): Promise<{ seconds?: number; caption?: string }> {
+  return streamPost(`/api/chats/${chatId}/send`, { content, files }, await headers(), h);
 }
 
 /** Guest message: nothing is saved, so the recent turns are sent along. */
@@ -84,7 +106,86 @@ export async function sendGuestMessage(
   token: string,
   history: { role: string; content: string }[],
   content: string,
-  onDelta: (text: string) => void,
-): Promise<{ used?: number; limit?: number }> {
-  return streamPost("/api/guest/send", { token, history, content }, { "content-type": "application/json" }, onDelta);
+  files: Upload[],
+  h: StreamHandlers,
+): Promise<{ usage?: GuestUsage; caption?: string }> {
+  return streamPost("/api/guest/send", { token, history, content, files }, { "content-type": "application/json" }, h);
+}
+
+// ---------- Saved images / attachments (loaded only when a message is shown) ----------
+const mediaCache = new Map<string, Promise<any>>();
+function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+  if (!mediaCache.has(key)) mediaCache.set(key, load().catch((e) => { mediaCache.delete(key); throw e; }));
+  return mediaCache.get(key)!;
+}
+export function loadSavedImage(chatId: string, messageId: string): Promise<string> {
+  return cached(`img:${chatId}/${messageId}`, () => api<{ data: string }>(`/api/chats/${chatId}/messages/${messageId}/image`).then((d) => d.data));
+}
+export function loadSavedAttachments(chatId: string, messageId: string): Promise<{ name: string; data: string | null }[]> {
+  return cached(`att:${chatId}/${messageId}`, () =>
+    api<{ attachments: { name: string; data: string | null }[] }>(`/api/chats/${chatId}/messages/${messageId}/attachments`).then((d) => d.attachments),
+  );
+}
+
+// ---------- Preparing files in the browser ----------
+export const ACCEPT = ".png,.jpg,.jpeg,.pdf,.txt,.py,.csv,.json,.md,image/*";
+export const MAX_FILES = 5;
+export const MAX_IMAGES = 3;
+const TEXT_EXT = /\.(txt|py|csv|json|md)$/i;
+
+function readAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+const stripPrefix = (dataUrl: string) => dataUrl.slice(dataUrl.indexOf(",") + 1);
+
+/** Same idea as Streamlit's prepare_screenshot_for_storage: JPEG, max 1600px, under ~900 KB. */
+async function compressImage(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  let size = 1600;
+  for (let pass = 0; pass < 2; pass++) {
+    const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#fff"; // transparent PNGs get a white background, like converting to RGB
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    for (const q of [0.85, 0.75, 0.65, 0.55]) {
+      const blob: Blob | null = await new Promise((r) => canvas.toBlob(r, "image/jpeg", q));
+      if (blob && blob.size <= 900_000) return stripPrefix(await readAsDataUrl(blob));
+    }
+    size = 1280;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 800;
+  canvas.height = Math.round((bitmap.height / bitmap.width) * 800);
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return stripPrefix(canvas.toDataURL("image/jpeg", 0.5));
+}
+
+/** Turns picked/pasted/dropped files into uploads. Throws a friendly message for unsupported files. */
+export async function prepareFile(file: File): Promise<Upload> {
+  const name = file.name || "pasted-image.png";
+  if (file.type.startsWith("image/") || /\.(png|jpe?g)$/i.test(name)) {
+    const data = await compressImage(file).catch(() => {
+      throw new Error(`Rosen couldn't open ${name}. Try a PNG or JPG.`);
+    });
+    const jpgName = /\.(png|jpe?g)$/i.test(name) ? name : name.replace(/\.[^.]*$/, "") + ".jpg";
+    return { name: jpgName, mime: "image/jpeg", kind: "image", data };
+  }
+  if (/\.pdf$/i.test(name) || file.type === "application/pdf") {
+    if (file.size > 10 * 1024 * 1024) throw new Error(`${name} is too big (10 MB max).`);
+    return { name, mime: "application/pdf", kind: "doc", data: stripPrefix(await readAsDataUrl(file)) };
+  }
+  if (TEXT_EXT.test(name)) {
+    if (file.size > 1024 * 1024) throw new Error(`${name} is too big (1 MB max for text files).`);
+    return { name, mime: "text/plain", kind: "text", data: await file.text() };
+  }
+  throw new Error(`Rosen can't read ${name} yet. Try PNG, JPG, PDF, TXT, PY, CSV, JSON or MD.`);
 }

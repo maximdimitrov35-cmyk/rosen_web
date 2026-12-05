@@ -1,7 +1,17 @@
 // Rosen AI 5.0w — Cloudflare Worker: serves the React app and the /api routes.
 import { verifyUser, type User } from "./auth";
-import { Firestore, serverTime, toFields, type Env } from "./firestore";
-import { GUEST_MESSAGE_LIMIT, guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
+import { Bytes, Firestore, serverTime, toFields, type Env } from "./firestore";
+import {
+  STORE_LIMIT_B64,
+  VISION_MODEL,
+  analyzeWithGoogle,
+  cleanUploads,
+  generateImage,
+  isImageRequest,
+  textPayload,
+  type Upload,
+} from "./media";
+import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
   MAIN_MODEL,
   MAX_CHATS,
@@ -12,8 +22,11 @@ import {
   type HistoryMessage,
 } from "./rosen";
 
-const json = (data: unknown, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+const json = (data: unknown, status = 200, cache = false) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json", ...(cache ? { "cache-control": "private, max-age=86400" } : {}) },
+  });
 const fail = (message: string, status = 400, extra: Record<string, unknown> = {}) => json({ error: message, ...extra }, status);
 
 export default {
@@ -72,6 +85,27 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   if (moderation.blocked) return fail(moderation.message, 403, { moderation });
 
   const chatsPath = `users/${user.uid}`;
+  const media = pathname.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/messages\/([A-Za-z0-9_-]+)\/(image|attachments)$/);
+  if (media && method === "GET") {
+    const msgPath = `${chatsPath}/chats/${media[1]}/messages/${media[2]}`;
+    if (media[3] === "image") {
+      const doc = await db.get(msgPath, ["image"]);
+      const img = doc?.data.image;
+      if (!(img instanceof Bytes)) return fail("No image", 404);
+      return json({ data: img.base64 }, 200, true);
+    }
+    const atts = await db.query(msgPath, "attachments", { limit: 20 });
+    return json(
+      {
+        attachments: atts
+          .map((a) => ({ name: String(a.data.name || "attachment"), index: Number(a.data.index || 0), data: a.data.data instanceof Bytes ? a.data.data.base64 : null }))
+          .sort((a, b) => a.index - b.index),
+      },
+      200,
+      true,
+    );
+  }
+
   const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send))?$/);
   if (!m) return fail("Not found", 404);
   const chatId = m[1];
@@ -90,7 +124,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const count = await db.count(chatsPath, "chats");
     if (count >= MAX_CHATS) {
       return fail(
-        "⚠️ Uncle Росен says: You have reached the maximum limit of 8 active chats! Please delete an old or unused conversation before starting a new one.",
+        `⚠️ Uncle Росен says: You have reached the maximum limit of ${MAX_CHATS} active chats! Please delete an old or unused conversation before starting a new one.`,
         409,
       );
     }
@@ -139,14 +173,18 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // GET /api/chats/:id/messages
   if (sub === "messages" && method === "GET") {
-    const docs = await db.query(chatPath, "messages", { orderBy: [{ field: "sequence", direction: "ASCENDING" }], limit: 500 });
+    const docs = await db.query(chatPath, "messages", {
+      orderBy: [{ field: "sequence", direction: "ASCENDING" }],
+      limit: 500,
+      select: ["role", "content", "type", "sequence", "sources", "attachment_count"], // image bytes load separately
+    });
     return json({
       messages: docs.map((d) => ({
         id: d.id,
         role: d.data.role,
         content: d.data.content || "",
         type: d.data.type || "text",
-        hasImage: Boolean(d.data.image),
+        hasImage: d.data.type === "image",
         attachments: Number(d.data.attachment_count || 0),
         sources: Array.isArray(d.data.sources) ? d.data.sources : [],
       })),
@@ -155,11 +193,14 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // POST /api/chats/:id/send — save the user message, stream Rosen's reply, save it
   if (sub === "send" && method === "POST") {
-    const body = (await request.json().catch(() => ({}))) as { content?: string };
-    const content = String(body.content || "").trim();
+    const body = (await request.json().catch(() => ({}))) as { content?: string; files?: unknown };
+    const uploads = cleanUploads(body.files);
+    if (uploads.error) return fail(uploads.error);
+    let content = String(body.content || "").trim();
+    if (!content && uploads.files.length) content = "Please analyze the attached file(s).";
     if (!content) return fail("Type a message first.");
     if (content.length > 20000) return fail("That message is too long.");
-    return sendMessage(db, env, ctx, user, chatPath, content);
+    return sendMessage(db, env, ctx, user, chatPath, content, uploads.files);
   }
 
   return fail("Not found", 404);
@@ -191,13 +232,39 @@ async function checkModeration(db: Firestore, user: User) {
   return { blocked: false, status: "active", warnings, last_warning: d.last_warning || null, message: "" };
 }
 
-async function saveMessage(db: Firestore, chatPath: string, role: string, content: string, extra: Record<string, any> = {}) {
+interface SaveExtra {
+  timing?: number | null;
+  image?: string; // base64 JPEG (generated image)
+  files?: Upload[]; // user attachments
+}
+
+function utf8ToB64(s: string) {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+async function saveMessage(db: Firestore, chatPath: string, role: string, content: string, extra: SaveExtra = {}) {
   // Same shape as Streamlit's save_message(): sequence from the chat's next_sequence.
   for (let attempt = 0; attempt < 3; attempt++) {
     const chat = await db.get(chatPath);
     if (!chat) throw new Error("Chat not found");
     const sequence = Number(chat.data.next_sequence || 0);
     const msgId = db.newId();
+    const files = extra.files || [];
+    const type = files.length ? "screenshots" : extra.image ? "image" : "text";
+    // Same shape as Streamlit: attachments subcollection with data/name/index.
+    const attachmentWrites = files.map((f, index) => {
+      const b64 = f.kind === "text" ? utf8ToB64(f.data) : f.data;
+      return {
+        update: {
+          name: db.docName(`${chatPath}/messages/${msgId}/attachments/${db.newId()}`),
+          fields: toFields({ data: b64.length <= STORE_LIMIT_B64 ? new Bytes(b64) : null, name: f.name, index }),
+        },
+        updateTransforms: [serverTime("created_at")],
+      };
+    });
     try {
       await db.commit([
         {
@@ -207,16 +274,17 @@ async function saveMessage(db: Firestore, chatPath: string, role: string, conten
               role,
               content,
               sequence,
-              type: "text",
-              image: null,
+              type,
+              image: extra.image && extra.image.length <= STORE_LIMIT_B64 ? new Bytes(extra.image) : null,
               timing: extra.timing ?? null,
               sources: [],
-              attachment_count: 0,
+              attachment_count: files.length,
             }),
           },
           currentDocument: { exists: false },
           updateTransforms: [serverTime("created_at")],
         },
+        ...attachmentWrites,
         {
           update: { name: chat.name, fields: toFields({ next_sequence: sequence + 1 }) },
           updateMask: { fieldPaths: ["next_sequence"] },
@@ -232,10 +300,22 @@ async function saveMessage(db: Firestore, chatPath: string, role: string, conten
   return 0;
 }
 
-async function sendMessage(db: Firestore, env: Env, ctx: ExecutionContext, user: User, chatPath: string, content: string) {
+async function sendMessage(
+  db: Firestore,
+  env: Env,
+  ctx: ExecutionContext,
+  user: User,
+  chatPath: string,
+  content: string,
+  files: Upload[] = [],
+) {
   const [chat, history, memoryDoc] = await Promise.all([
     db.get(chatPath),
-    db.query(chatPath, "messages", { orderBy: [{ field: "sequence", direction: "DESCENDING" }], limit: 15 }),
+    db.query(chatPath, "messages", {
+      orderBy: [{ field: "sequence", direction: "DESCENDING" }],
+      limit: 15,
+      select: ["role", "content", "sequence"],
+    }),
     db.get(`users/${user.uid}/memory/profile`),
   ]);
   if (!chat) return fail("That chat no longer exists.", 404);
@@ -248,39 +328,94 @@ async function sendMessage(db: Firestore, env: Env, ctx: ExecutionContext, user:
     .filter((s: unknown) => typeof s === "string" && s.trim())
     .slice(0, 30);
 
-  await saveMessage(db, chatPath, "user", content);
+  await saveMessage(db, chatPath, "user", content, { files });
   const isFirstMessage = past.length === 0;
+  const system = systemPrompt({ isAdmin: user.isAdmin, alreadyChatting: past.some((p) => p.role === "assistant"), memory });
+  const after = isFirstMessage ? () => generateTitle(db, env, chatPath, content) : undefined;
+  const save = async (full: string, seconds: number | null, image?: string) => {
+    if (full.trim() || image) await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image });
+  };
+  return answer(env, ctx, system, past, content, files, save, after);
+}
 
-  const messages = [
-    { role: "system", content: systemPrompt({ isAdmin: user.isAdmin, alreadyChatting: past.some((p) => p.role === "assistant"), memory }) },
-    ...trimHistory([...past, { role: "user", content }]),
-  ];
+/** Picks the right route for a message: files → vision/docs, "make an image" → Workers AI, else chat. */
+async function answer(
+  env: Env,
+  ctx: ExecutionContext,
+  system: string,
+  past: HistoryMessage[],
+  content: string,
+  files: Upload[],
+  save: (full: string, seconds: number | null, image?: string) => Promise<void>,
+  after?: () => Promise<void>,
+  extraDone: Record<string, unknown> = {},
+): Promise<Response> {
+  if (after) ctx.waitUntil(after());
+  const started = Date.now();
+  const seconds = () => Math.round((Date.now() - started) / 100) / 10;
 
-  return streamReply(
-    env,
-    ctx,
-    messages,
-    async (full, seconds) => {
-      if (full.trim()) await saveMessage(db, chatPath, "assistant", full, seconds === null ? {} : { timing: seconds });
-    },
-    isFirstMessage ? () => generateTitle(db, env, chatPath, content) : undefined,
-  );
+  if (files.length) {
+    const userText = content + textPayload(files);
+    const images = files.filter((f) => f.kind === "image");
+    const docs = files.filter((f) => f.kind === "doc");
+    if (docs.length) {
+      // PDFs: Google's model (like Streamlit). One full answer, no streaming.
+      try {
+        const prompt = system + "\n\n" + trimHistory(past).map((m) => `${m.role}: ${m.content}`).join("\n") + "\n\nuser: " + userText;
+        const text = (await analyzeWithGoogle(env, prompt, files)) || "Росен could not analyze the uploaded files.";
+        await save(text, seconds());
+        return ndjson([{ t: text }, { done: true, seconds: seconds(), ...extraDone }]);
+      } catch (err) {
+        console.error("Document analysis failed", String(err));
+        return fail("Rosen couldn't read that document this time. Please try again.", 502);
+      }
+    }
+    const userContent = images.length
+      ? [{ type: "text", text: userText }, ...images.map((f) => ({ type: "image_url", image_url: { url: `data:${f.mime};base64,${f.data}` } }))]
+      : userText;
+    const messages = [{ role: "system", content: system }, ...trimHistory(past), { role: "user", content: userContent }];
+    return streamReply(env, ctx, messages, (full, s) => save(full, s), undefined, extraDone, images.length
+      ? { model: VISION_MODEL, extra: { temperature: 0.2, max_completion_tokens: 2048 } }
+      : {});
+  }
+
+  if (isImageRequest(content)) {
+    try {
+      const image = await generateImage(env, content);
+      const caption = `Generated image: ${content}`;
+      await save(caption, seconds(), image);
+      return ndjson([{ img: image, t: "" }, { done: true, seconds: seconds(), caption, ...extraDone }]);
+    } catch (err) {
+      console.error("Image generation failed", String(err));
+      return fail("Росен could not generate the image. Please try again.", 502);
+    }
+  }
+
+  const messages = [{ role: "system", content: system }, ...trimHistory([...past, { role: "user", content }])];
+  return streamReply(env, ctx, messages, (full, s) => save(full, s), undefined, extraDone);
+}
+
+function ndjson(lines: unknown[]) {
+  return new Response(lines.map((l) => JSON.stringify(l)).join("\n") + "\n", {
+    headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" },
+  });
 }
 
 /** Streams a Groq reply as NDJSON text deltas, then calls onDone with the full text. */
 async function streamReply(
   env: Env,
   ctx: ExecutionContext,
-  messages: { role: string; content: string }[],
+  messages: { role: string; content: unknown }[],
   onDone: (full: string, seconds: number | null) => Promise<void>,
   after?: () => Promise<void>,
   extraDone: Record<string, unknown> = {},
+  opts: { model?: string; extra?: Record<string, unknown> } = {},
 ): Promise<Response> {
   const started = Date.now();
   const groq = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-    body: JSON.stringify({ model: MAIN_MODEL, messages, stream: true }),
+    body: JSON.stringify({ model: opts.model || MAIN_MODEL, messages, stream: true, ...(opts.extra || {}) }),
   });
 
   if (!groq.ok || !groq.body) {
@@ -340,22 +475,23 @@ async function streamReply(
   });
 }
 
-/** Guest chat: nothing is saved; the browser sends the recent turns. 20 messages per session. */
+/** Guest chat: nothing is saved; the browser sends the recent turns. */
 async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: Record<string, any>) {
-  const content = String(body.content || "").trim();
+  const uploads = cleanUploads(body.files);
+  if (uploads.error) return fail(uploads.error);
+  let content = String(body.content || "").trim();
+  if (!content && uploads.files.length) content = "Please analyze the attached file(s).";
   if (!content) return fail("Type a message first.");
   if (content.length > 8000) return fail("That message is too long.");
-  const use = await guestUse(db, env, String(body.token || ""));
-  if (use.error) return fail(use.error, use.status || 400, { used: use.used, limit: GUEST_MESSAGE_LIMIT });
+  const wantsImage = !uploads.files.length && isImageRequest(content);
+  const use = await guestUse(db, env, String(body.token || ""), { files: uploads.files.length, images: wantsImage ? 1 : 0 });
+  if (use.error) return fail(use.error, use.status || 400, { usage: use.usage });
   const past: HistoryMessage[] = (Array.isArray(body.history) ? body.history : [])
     .slice(-15)
     .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
     .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 8000) }));
-  const messages = [
-    { role: "system", content: systemPrompt({ isAdmin: false, alreadyChatting: past.some((p) => p.role === "assistant"), memory: [] }) },
-    ...trimHistory([...past, { role: "user", content }]),
-  ];
-  return streamReply(env, ctx, messages, async () => {}, undefined, { used: use.used, limit: GUEST_MESSAGE_LIMIT });
+  const system = systemPrompt({ isAdmin: false, alreadyChatting: past.some((p) => p.role === "assistant"), memory: [] });
+  return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage });
 }
 
 async function generateTitle(db: Firestore, env: Env, chatPath: string, firstMessage: string) {

@@ -6,7 +6,7 @@ export const HISTORY_LIMIT = 15;
 export const HISTORY_CHAR_BUDGET = 6000;
 export const RECENT_FULL_MESSAGES = 2;
 export const OLD_MESSAGE_CHAR_LIMIT = 600;
-export const MAX_CHATS = 8;
+export const MAX_CHATS = 12;
 
 export const RATE_LIMIT_MESSAGE =
   "😮‍💨 Rosen is catching its breath — too many messages in the last minute. Try again in about a minute.";

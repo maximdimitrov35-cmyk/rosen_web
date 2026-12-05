@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
-import { api, auth, loadConfig, publicPost, type Config } from "./api";
+import { api, auth, loadConfig, publicPost, type Config, type GuestUsage } from "./api";
 import Login from "./Login";
 import ChatApp from "./ChatApp";
 
@@ -14,8 +14,17 @@ export interface Me {
 
 export interface Guest {
   token: string;
-  used: number;
-  limit: number;
+  usage: GuestUsage;
+}
+
+/** Older sessions (before uploads) stored {token, used, limit}. */
+function upgradeGuest(g: any): Guest | null {
+  if (!g || typeof g.token !== "string") return null;
+  if (g.usage) return g as Guest;
+  return {
+    token: g.token,
+    usage: { messages: Number(g.used || 0), images: 0, files: 0, limits: { messages: Number(g.limit || 20), images: 2, files: 3 } },
+  };
 }
 
 const GUEST_KEY = "rosen_guest";
@@ -23,7 +32,7 @@ const GUEST_KEY = "rosen_guest";
 export default function App() {
   const [guest, setGuest] = useState<Guest | null>(() => {
     try {
-      return JSON.parse(sessionStorage.getItem(GUEST_KEY) || "null");
+      return upgradeGuest(JSON.parse(sessionStorage.getItem(GUEST_KEY) || "null"));
     } catch {
       return null;
     }

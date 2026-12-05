@@ -12,6 +12,8 @@ const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export const GUEST_MESSAGE_LIMIT = 20;
 export const GUEST_COOLDOWN_S = 3;
+export const GUEST_IMAGE_LIMIT = 2;
+export const GUEST_FILE_LIMIT = 3;
 const GUEST_SESSION_MS = 24 * 60 * 60 * 1000;
 
 async function sha256Hex(s: string) {
@@ -225,42 +227,70 @@ export async function guestStart(db: Firestore, env: Env) {
     {
       update: {
         name: db.docName(`guest_sessions/${id}`),
-        fields: toFields({ messages: 0, last_message_at: null, expires_at: new Date(now + GUEST_SESSION_MS) }),
+        fields: toFields({ messages: 0, images: 0, files: 0, last_message_at: null, expires_at: new Date(now + GUEST_SESSION_MS) }),
       },
       currentDocument: { exists: false },
       updateTransforms: [serverTime("created_at")],
     },
   ]);
   const sig = await crypto.subtle.sign("HMAC", await guestKey(env), new TextEncoder().encode(id));
-  return { token: `${id}.${b64url(sig)}`, limit: GUEST_MESSAGE_LIMIT, used: 0 };
+  return { token: `${id}.${b64url(sig)}`, usage: emptyUsage() };
 }
 
-/** Checks the guest token and counts one message atomically. Returns an error message or the new count. */
-export async function guestUse(db: Firestore, env: Env, token: string): Promise<{ error?: string; status?: number; used?: number }> {
+export interface GuestUsage {
+  messages: number;
+  images: number;
+  files: number;
+  limits: { messages: number; images: number; files: number };
+}
+const emptyUsage = (): GuestUsage => ({
+  messages: 0,
+  images: 0,
+  files: 0,
+  limits: { messages: GUEST_MESSAGE_LIMIT, images: GUEST_IMAGE_LIMIT, files: GUEST_FILE_LIMIT },
+});
+
+/** Checks the guest token and counts this message atomically (20 messages, 2 images, 3 files). */
+export async function guestUse(
+  db: Firestore,
+  env: Env,
+  token: string,
+  want: { files: number; images: number },
+): Promise<{ error?: string; status?: number; usage?: GuestUsage }> {
+  const ended = { error: "Your guest session ended. Start a new one.", status: 401 };
   const [id, sig] = String(token || "").split(".");
-  if (!id || !sig || !/^[A-Za-z0-9]{20}$/.test(id)) return { error: "Your guest session ended. Start a new one.", status: 401 };
+  if (!id || !sig || !/^[A-Za-z0-9]{20}$/.test(id)) return ended;
   const expected = b64url(await crypto.subtle.sign("HMAC", await guestKey(env), new TextEncoder().encode(id)));
-  if (!sameString(expected, sig)) return { error: "Your guest session ended. Start a new one.", status: 401 };
+  if (!sameString(expected, sig)) return ended;
   for (let attempt = 0; attempt < 3; attempt++) {
     const doc = await db.get(`guest_sessions/${id}`);
-    if (!doc || Date.now() > Date.parse(doc.data.expires_at || "0"))
-      return { error: "Your guest session ended. Start a new one.", status: 401 };
-    const used = Number(doc.data.messages || 0);
-    if (used >= GUEST_MESSAGE_LIMIT)
-      return { error: `You've used all ${GUEST_MESSAGE_LIMIT} guest messages for this session. Create a free account to keep chatting with Росен.`, status: 429, used };
+    if (!doc || Date.now() > Date.parse(doc.data.expires_at || "0")) return ended;
+    const usage: GuestUsage = {
+      ...emptyUsage(),
+      messages: Number(doc.data.messages || 0),
+      images: Number(doc.data.images || 0),
+      files: Number(doc.data.files || 0),
+    };
+    if (usage.messages >= GUEST_MESSAGE_LIMIT)
+      return { error: `You've used all ${GUEST_MESSAGE_LIMIT} guest messages for this session. Create a free account to keep chatting with Росен.`, status: 429, usage };
     if (doc.data.last_message_at) {
       const wait = GUEST_COOLDOWN_S - (Date.now() - Date.parse(doc.data.last_message_at)) / 1000;
-      if (wait > 0) return { error: `Please wait ${Math.floor(wait) + 1} second(s) before sending another message.`, status: 429, used };
+      if (wait > 0) return { error: `Please wait ${Math.floor(wait) + 1} second(s) before sending another message.`, status: 429, usage };
     }
+    if (want.files && usage.files + want.files > GUEST_FILE_LIMIT)
+      return { error: `Guests can upload ${GUEST_FILE_LIMIT} files per session (${Math.max(GUEST_FILE_LIMIT - usage.files, 0)} left). Create a free account for unlimited uploads.`, status: 429, usage };
+    if (want.images && usage.images >= GUEST_IMAGE_LIMIT)
+      return { error: `Guests can create ${GUEST_IMAGE_LIMIT} images per session. Create a free account to make more.`, status: 429, usage };
+    const next = { ...usage, messages: usage.messages + 1, images: usage.images + want.images, files: usage.files + want.files };
     try {
       await db.commit([
         {
-          update: { name: doc.name, fields: toFields({ messages: used + 1, last_message_at: new Date() }) },
-          updateMask: { fieldPaths: ["messages", "last_message_at"] },
+          update: { name: doc.name, fields: toFields({ messages: next.messages, images: next.images, files: next.files, last_message_at: new Date() }) },
+          updateMask: { fieldPaths: ["messages", "images", "files", "last_message_at"] },
           currentDocument: { updateTime: doc.updateTime },
         },
       ]);
-      return { used: used + 1 };
+      return { usage: next };
     } catch {
       /* two messages at once; re-read and try again */
     }

@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { api, sendGuestMessage, sendMessage } from "./api";
+import {
+  ACCEPT,
+  MAX_FILES,
+  MAX_IMAGES,
+  api,
+  loadSavedAttachments,
+  loadSavedImage,
+  prepareFile,
+  sendGuestMessage,
+  sendMessage,
+  type Upload,
+} from "./api";
 import type { Guest, Me } from "./App";
 
 interface Chat {
@@ -18,7 +29,14 @@ interface Message {
   attachments?: number;
   sources?: { url?: string; title?: string; label?: string }[];
   streaming?: boolean;
+  image?: string; // base64 JPEG, for images made in this session
+  files?: Upload[]; // files attached in this session
 }
+
+const MAX_CHATS = 12;
+const isImageName = (name: string) => /\.(png|jpe?g)$/i.test(name);
+const jpg = (b64: string) => `data:image/jpeg;base64,${b64}`;
+const fileIcon = (name: string) => (/\.pdf$/i.test(name) ? "📄" : /\.(py|json|csv|md)$/i.test(name) ? "🧾" : "📝");
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -59,6 +77,12 @@ export default function ChatApp({
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [warningSeen, setWarningSeen] = useState(false);
+  const [pending, setPending] = useState<Upload[]>([]);
+  const [preparing, setPreparing] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [zoom, setZoom] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const usage = guest?.usage;
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -109,13 +133,63 @@ export default function ChatApp({
     setTimeout(() => inputRef.current?.focus(), 50);
   }
 
+  async function addFiles(list: FileList | File[] | null) {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    setError("");
+    const room = MAX_FILES - pending.length;
+    if (room <= 0) return setError(`You can attach up to ${MAX_FILES} files at a time.`);
+    if (usage) {
+      const left = usage.limits.files - usage.files - pending.length;
+      if (left <= 0) return setError(`Guests can upload ${usage.limits.files} files per session. Create a free account for unlimited uploads.`);
+      files.splice(left);
+    }
+    files.splice(room);
+    setPreparing((n) => n + files.length);
+    const ready: Upload[] = [];
+    for (const f of files) {
+      try {
+        ready.push(await prepareFile(f));
+      } catch (e: any) {
+        setError(e.message);
+      } finally {
+        setPreparing((n) => n - 1);
+      }
+    }
+    setPending((p) => {
+      const next = [...p];
+      for (const u of ready) {
+        if (u.kind === "image" && next.filter((x) => x.kind === "image").length >= MAX_IMAGES) {
+          setError("Please attach 3 or fewer screenshots at a time.");
+          continue;
+        }
+        next.push(u);
+      }
+      return next.slice(0, MAX_FILES);
+    });
+    inputRef.current?.focus();
+  }
+
+  const replyHandlers = (replyId: string) => ({
+    onDelta: (delta: string) => setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, content: msg.content + delta } : msg))),
+    onImage: (img: string) => setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, image: img, type: "image" } : msg))),
+  });
+  const finishReply = (replyId: string, caption?: string) =>
+    setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, streaming: false, content: caption && msg.image ? caption : msg.content } : msg)));
+
   async function send(text?: string) {
-    const content = (text ?? input).trim();
-    if (!content || sending) return;
+    const files = text === undefined ? pending : [];
+    let content = (text ?? input).trim();
+    if ((!content && !files.length) || sending || preparing) return;
+    if (!content) content = "Please analyze the attached file(s).";
     setError("");
     setSending(true);
-    setInput("");
-    if (guest) return sendAsGuest(content);
+    if (text === undefined) {
+      setInput("");
+      setPending([]);
+      if (inputRef.current) inputRef.current.style.height = "auto";
+    }
+    if (guest) return sendAsGuest(content, files);
     let chatId = activeId;
     try {
       if (!chatId) {
@@ -124,45 +198,45 @@ export default function ChatApp({
         setActiveId(chatId);
         setChats((c) => [{ id: created.id, title: "New Chat", updated_at: new Date().toISOString() }, ...c]);
       }
-      const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content };
+      const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
       const replyId = `a-${Date.now()}`;
       setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true }]);
-      await sendMessage(chatId, content, (delta) => {
-        setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, content: msg.content + delta } : msg)));
-      });
-      setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, streaming: false } : msg)));
+      const done = await sendMessage(chatId, content, files, replyHandlers(replyId));
+      finishReply(replyId, done.caption);
       // Pick up the generated title (made in the background on the first message).
       setTimeout(refreshChats, 1500);
     } catch (e: any) {
       setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
       setError(e.message);
-      if (!activeId && !chatId) setInput(content);
+      if (!activeId && !chatId) {
+        setInput(content);
+        setPending(files);
+      }
     } finally {
       setSending(false);
     }
   }
 
-  async function sendAsGuest(content: string) {
+  async function sendAsGuest(content: string, files: Upload[]) {
     const history = messages.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
     const replyId = `a-${Date.now()}`;
-    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content }, { id: replyId, role: "assistant", content: "", streaming: true }]);
+    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content, files }, { id: replyId, role: "assistant", content: "", streaming: true }]);
     setActiveId("guest");
     try {
-      const done = await sendGuestMessage(guest!.token, history, content, (delta) => {
-        setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, content: msg.content + delta } : msg)));
-      });
-      setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, streaming: false } : msg)));
-      if (typeof done.used === "number") onGuestUpdate?.({ ...guest!, used: done.used });
+      const done = await sendGuestMessage(guest!.token, history, content, files, replyHandlers(replyId));
+      finishReply(replyId, done.caption);
+      if (done.usage) onGuestUpdate?.({ ...guest!, usage: done.usage });
     } catch (e: any) {
       setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
       if (e.status === 401) {
         onGuestUpdate?.(null);
         return;
       }
-      if (typeof e.data?.used === "number") onGuestUpdate?.({ ...guest!, used: e.data.used });
+      if (e.data?.usage) onGuestUpdate?.({ ...guest!, usage: e.data.usage });
       setError(e.message);
       setMessages((m) => (m.length && m[m.length - 1].role === "user" && m[m.length - 1].content === content ? m.slice(0, -1) : m));
       setInput(content);
+      setPending(files);
     } finally {
       setSending(false);
     }
@@ -214,13 +288,16 @@ export default function ChatApp({
             <div className="section-label">GUEST MODE</div>
             <p className="muted small">Chats aren't saved. Close the tab and they're gone.</p>
             <p className="small">
-              <strong>{Math.max(guest!.limit - guest!.used, 0)}</strong> of {guest!.limit} messages left
+              <strong>{Math.max(usage!.limits.messages - usage!.messages, 0)}</strong> of {usage!.limits.messages} messages left
+            </p>
+            <p className="muted small">
+              {Math.max(usage!.limits.images - usage!.images, 0)} of {usage!.limits.images} images · {Math.max(usage!.limits.files - usage!.files, 0)} of {usage!.limits.files} uploads left
             </p>
             <button className="btn primary" onClick={onSignOut}>Create a free account</button>
           </div>
         ) : (
           <>
-        <div className="section-label">CHATS <span className="count">{chats.length}/8</span></div>
+        <div className="section-label">CHATS <span className="count">{chats.length}/{MAX_CHATS}</span></div>
           <div className="chat-list">
             {chatsLoading && [0, 1, 2].map((i) => <div key={i} className="skeleton" />)}
             {!chatsLoading && chats.length === 0 && <p className="muted small pad">No chats yet. Start one and it will live here.</p>}
@@ -271,7 +348,24 @@ export default function ChatApp({
         </div>
       </aside>
 
-      <main className="main">
+      <main
+        className={`main ${dragging ? "dragging" : ""}`}
+        onDragOver={(e) => {
+          if (Array.from(e.dataTransfer.types).includes("Files")) {
+            e.preventDefault();
+            setDragging(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          addFiles(e.dataTransfer.files);
+        }}
+      >
+        {dragging && <div className="drop-overlay">Drop files for Росен</div>}
         <header className="topbar">
           <button className="menu-btn" aria-label="Open chats" onClick={() => setSidebarOpen(true)}>☰</button>
           <div className="topbar-title">
@@ -292,7 +386,7 @@ export default function ChatApp({
         <div className="messages">
           {isGuest && (
             <div className="guest-banner">
-              <strong>Guest mode</strong> · {Math.max(guest!.limit - guest!.used, 0)} messages left this session. Create a free account to save chats and remove the limit.
+              <strong>Guest mode</strong> · {Math.max(usage!.limits.messages - usage!.messages, 0)} messages left this session. Create a free account to save chats and remove the limit.
             </div>
           )}
           {!activeId && messages.length === 0 && (
@@ -312,9 +406,16 @@ export default function ChatApp({
             <div key={m.id} className={`msg ${m.role}`}>
               {m.role === "assistant" && <div className="msg-avatar">Р</div>}
               <div className="bubble">
-                {m.hasImage && <p className="muted small">🖼️ Image (shown in a later 5.0w phase)</p>}
-                {!!m.attachments && <p className="muted small">📎 {m.attachments} attachment(s) (shown in a later 5.0w phase)</p>}
-                {m.role === "assistant" ? (
+                {m.files && m.files.length > 0 && <FileStrip files={m.files.map((f) => ({ name: f.name, data: f.kind === "image" ? f.data : null }))} onZoom={setZoom} />}
+                {!m.files && !!m.attachments && activeId && !isGuest && <SavedFiles chatId={activeId} messageId={m.id} count={m.attachments} onZoom={setZoom} />}
+                {m.image ? (
+                  <GeneratedImage src={jpg(m.image)} onZoom={setZoom} />
+                ) : m.hasImage && activeId && !isGuest ? (
+                  <SavedImage chatId={activeId} messageId={m.id} onZoom={setZoom} />
+                ) : null}
+                {(m.type === "image" || m.image) && m.role === "assistant" ? (
+                  !m.image && !m.hasImage && <div className="typing"><span /><span /><span /></div>
+                ) : m.role === "assistant" ? (
                   m.content ? (
                     <div className={`md ${m.streaming ? "streaming" : ""}`} dangerouslySetInnerHTML={renderMarkdown(m.content)} />
                   ) : (
@@ -338,11 +439,46 @@ export default function ChatApp({
 
         <div className="composer-wrap">
           {error && <div className="error-bar">{error}</div>}
+          {(pending.length > 0 || preparing > 0) && (
+            <div className="pending">
+              {pending.map((f, i) => (
+                <div key={i} className="pending-item" title={f.name}>
+                  {f.kind === "image" ? <img src={jpg(f.data)} alt={f.name} /> : <span className="file-icon">{fileIcon(f.name)}</span>}
+                  <span className="pending-name">{f.name}</span>
+                  <button aria-label={`Remove ${f.name}`} onClick={() => setPending((p) => p.filter((_, j) => j !== i))}>✕</button>
+                </div>
+              ))}
+              {preparing > 0 && <div className="pending-item busy"><div className="spinner tiny" /> Preparing…</div>}
+            </div>
+          )}
           <div className="composer">
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              accept={ACCEPT}
+              hidden
+              onChange={(e) => {
+                addFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button className="attach" aria-label="Attach files" title="Attach screenshots or files" onClick={() => fileRef.current?.click()} disabled={sending}>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
+              </svg>
+            </button>
             <textarea
               ref={inputRef}
               rows={1}
-              placeholder="Message Росен…"
+              placeholder={pending.length ? "Add a message (optional)…" : "Message Росен…"}
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData.files || []);
+                if (files.length) {
+                  e.preventDefault();
+                  addFiles(files);
+                }
+              }}
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);
@@ -356,11 +492,80 @@ export default function ChatApp({
                 }
               }}
             />
-            <button className="send" onClick={() => send()} disabled={sending || !input.trim()} aria-label="Send">↑</button>
+            <button className="send" onClick={() => send()} disabled={sending || preparing > 0 || (!input.trim() && !pending.length)} aria-label="Send">↑</button>
           </div>
           <div className="fineprint">Росен can make mistakes. Check anything important.</div>
         </div>
       </main>
+      {zoom && (
+        <div className="lightbox" onClick={() => setZoom(null)}>
+          <img src={zoom} alt="" />
+          <a className="btn" href={zoom} download="rosen-image.jpg" onClick={(e) => e.stopPropagation()}>Download</a>
+        </div>
+      )}
     </div>
+  );
+}
+
+function FileStrip({ files, onZoom }: { files: { name: string; data: string | null }[]; onZoom: (src: string) => void }) {
+  const images = files.filter((f) => isImageName(f.name) && f.data);
+  const others = files.filter((f) => !(isImageName(f.name) && f.data));
+  return (
+    <div className="file-strip">
+      {images.length > 0 && (
+        <div className="thumbs">
+          {images.map((f, i) => (
+            <button key={i} className="thumb" onClick={() => onZoom(jpg(f.data!))} title={f.name}>
+              <img src={jpg(f.data!)} alt={f.name} loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+      {others.map((f, i) => (
+        <div key={i} className="file-chip">{fileIcon(f.name)} {f.name}</div>
+      ))}
+    </div>
+  );
+}
+
+function SavedFiles({ chatId, messageId, count, onZoom }: { chatId: string; messageId: string; count: number; onZoom: (src: string) => void }) {
+  const [files, setFiles] = useState<{ name: string; data: string | null }[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    loadSavedAttachments(chatId, messageId)
+      .then((a) => live && setFiles(a))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [chatId, messageId]);
+  if (failed) return <p className="muted small">📎 {count} attachment(s) couldn't load</p>;
+  if (!files) return <div className="thumbs">{Array.from({ length: Math.min(count, 3) }, (_, i) => <div key={i} className="thumb skeleton-box" />)}</div>;
+  return <FileStrip files={files} onZoom={onZoom} />;
+}
+
+function SavedImage({ chatId, messageId, onZoom }: { chatId: string; messageId: string; onZoom: (src: string) => void }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    loadSavedImage(chatId, messageId)
+      .then((d) => live && setSrc(jpg(d)))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [chatId, messageId]);
+  if (failed) return <p className="muted small">🖼️ This image couldn't load</p>;
+  if (!src) return <div className="gen-image skeleton-box" />;
+  return <GeneratedImage src={src} onZoom={onZoom} />;
+}
+
+function GeneratedImage({ src, onZoom }: { src: string; onZoom: (src: string) => void }) {
+  return (
+    <button className="gen-image" onClick={() => onZoom(src)} aria-label="Open image">
+      <img src={src} alt="Image made by Росен" />
+    </button>
   );
 }
