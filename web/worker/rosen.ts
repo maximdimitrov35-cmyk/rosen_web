@@ -73,7 +73,7 @@ export function trimHistory(messages: HistoryMessage[]): HistoryMessage[] {
   return kept.reverse();
 }
 
-export function systemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean; memory: string[] }): string {
+export function systemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean; memory: string[]; planner?: string }): string {
   let p = ROSEN_PERSONALITY + "\n\n";
   if (opts.isAdmin) p += "CURRENT USER: This is Maxim, your creator.\n\n";
   else
@@ -88,6 +88,7 @@ export function systemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean;
   if (opts.memory.length) {
     p += "PERSONAL MEMORY FOR THE CURRENT SIGNED-IN USER:\n" + opts.memory.map((m) => `- ${m}`).join("\n") + "\n\n";
   }
+  if (opts.planner) p += opts.planner + "\n\n";
   p += LIVE_INFO_PROMPT + "\n\n" + IMAGE_RULE_PROMPT;
   return p;
 }

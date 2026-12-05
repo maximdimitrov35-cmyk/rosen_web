@@ -15,6 +15,8 @@ import {
 } from "./api";
 import type { Guest, Me } from "./App";
 import AdminPage from "./AdminPage";
+import TasksPage from "./TasksPage";
+import CalendarPage from "./CalendarPage";
 
 interface Chat {
   id: string;
@@ -91,7 +93,7 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [view, setView] = useState<"chat" | "admin">("chat");
+  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar">("chat");
   const fileRef = useRef<HTMLInputElement>(null);
   const usage = guest?.usage;
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -296,6 +298,22 @@ export default function ChatApp({
         <button className="btn new-chat" onClick={newChat}>
           <span className="plus">＋</span> New chat
         </button>
+        {!isGuest && (
+          <div className="nav-row">
+            <button
+              className={`btn new-chat nav-btn ${view === "tasks" ? "on" : ""}`}
+              onClick={() => { setView("tasks"); setSidebarOpen(false); setMenuFor(null); }}
+            >
+              ✅ Tasks
+            </button>
+            <button
+              className={`btn new-chat nav-btn ${view === "calendar" ? "on" : ""}`}
+              onClick={() => { setView("calendar"); setSidebarOpen(false); setMenuFor(null); }}
+            >
+              📅 Calendar
+            </button>
+          </div>
+        )}
         {me.isAdmin && !isGuest && (
           <button
             className={`btn new-chat admin-btn ${view === "admin" ? "on" : ""}`}
@@ -388,6 +406,10 @@ export default function ChatApp({
       >
         {view === "admin" ? (
           <AdminPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
+        ) : view === "tasks" && !isGuest ? (
+          <TasksPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
+        ) : view === "calendar" && !isGuest ? (
+          <CalendarPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : (
         <>
         {dragging && <div className="drop-overlay">Drop files for Росен</div>}

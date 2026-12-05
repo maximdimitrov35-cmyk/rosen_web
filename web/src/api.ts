@@ -98,7 +98,8 @@ async function streamPost(path: string, body: unknown, hdrs: Record<string, stri
 
 /** Sends a message (with optional files) and streams Rosen's reply. */
 export async function sendMessage(chatId: string, content: string, files: Upload[], h: StreamHandlers): Promise<{ seconds?: number; caption?: string }> {
-  return streamPost(`/api/chats/${chatId}/send`, { content, files }, await headers(), h);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return streamPost(`/api/chats/${chatId}/send`, { content, files, tz }, await headers(), h);
 }
 
 /** Guest message: nothing is saved, so the recent turns are sent along. */

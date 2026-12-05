@@ -58,3 +58,23 @@ server in `guest_sessions`; guest chats are never saved.
 - Log tab: latest 40 actions across the 25 most recently moderated users (no extra Firestore index needed).
 - An expired suspension is lifted in Firestore on the user's next request, like Streamlit does.
 - Nothing new to set up in Cloudflare or Firebase.
+
+## Phase 4: Tasks + Calendar (fully custom, no Google sync)
+
+Signed-in users get **✅ Tasks** and **📅 Calendar** buttons in the sidebar. Guests don't see them, and the Worker refuses guests anyway because every route needs a signed-in user.
+
+**Data (Firestore, private per user, through the Worker's service account):**
+- Tasks: `users/{uid}/tasks`, the **same collection and fields as the Streamlit app** (`text`, `done`, `deadline` timestamp or null, `created_at`), so tasks show up in both apps. New optional fields `priority` (`none|low|medium|high`) and `has_time` (false = date-only, stored at 23:59 local) are ignored by Streamlit.
+- Events: `users/{uid}/calendar_events` (Streamlit reserved this collection name but never used it, because it read Google Calendar instead). Fields: `title`, `all_day`, `start`/`end` (timestamps, timed events), `start_date`/`end_date` (`YYYY-MM-DD`, inclusive, all-day events), `color`, `location`, `notes`, `repeat` (`none|daily|weekly|monthly|yearly`), `created_at`, `updated_at`.
+- Only single-field ordering is used, so **no Firestore composite index is needed**.
+- Limits: 500 tasks, 1,000 events per user.
+
+**API:** `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/:id`, `GET/POST /api/events`, `PATCH/DELETE /api/events/:id`.
+
+**Tasks page:** quick-add (Enter, Today/Tomorrow/Next week chips, optional date + time, priority), sections Overdue / Today / Upcoming / No deadline / Completed (collapsible), priority colour bars, animated tick, click a task to edit it inline, delete with a 5-second Undo, search and priority filters.
+
+**Calendar page:** Month / Week / Day, weeks start on Sunday, Today and ‹ › buttons (keyboard: ← → T M W D, Esc). Click a day or time slot to create an event, click an event for its card (Edit / Delete with Undo). In week/day view, drag an event to move it (also across days) and drag its bottom edge to resize it (15-minute steps). Repeats are expanded in the browser; editing, dragging or deleting a repeating event changes the whole series. Tasks with due dates appear as tickable chips. On phones the month view shows dots plus an agenda for the selected day. All times use the browser's timezone.
+
+**Rosen in chat:** each signed-in message adds a small read-only summary to Rosen's prompt: up to 8 open tasks plus events in the next 7 days, capped at about 1,400 characters to fit Groq's free-plan budget. The browser sends its timezone with each message. Rosen can't change tasks or events from chat yet.
+
+Nothing to set up in Cloudflare or Firebase.

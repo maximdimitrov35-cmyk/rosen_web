@@ -17,6 +17,17 @@ import {
   type Upload,
 } from "./media";
 import { applyAction, listUsers, recentLog, userHistory } from "./admin";
+import {
+  createEvent,
+  createTask,
+  deleteEvent,
+  deleteTask,
+  listEvents,
+  listTasks,
+  plannerContext,
+  updateEvent,
+  updateTask,
+} from "./planner";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
   MAIN_MODEL,
@@ -101,6 +112,33 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       const body = (await request.json().catch(() => ({}))) as Record<string, any>;
       const r = await applyAction(db, env, user, am[1], body);
       return r.ok ? json({ user: r.user }) : fail(r.message, r.status);
+    }
+    return fail("Not found", 404);
+  }
+
+  // Tasks + Calendar (Phase 4): private to the signed-in user, fully custom, no Google sync.
+  const pm = pathname.match(/^\/api\/(tasks|events)(?:\/([A-Za-z0-9_-]{1,64}))?$/);
+  if (pm) {
+    const [, kind, id] = pm;
+    const reply = (r: { ok: true; data: any } | { ok: false; status: number; message: string }) =>
+      r.ok ? json({ [kind === "tasks" ? "task" : "event"]: r.data }) : fail(r.message, r.status);
+    const body = method === "POST" || method === "PATCH" ? ((await request.json().catch(() => ({}))) as Record<string, any>) : {};
+    if (kind === "tasks") {
+      if (!id && method === "GET") return json({ tasks: await listTasks(db, user.uid) });
+      if (!id && method === "POST") return reply(await createTask(db, user.uid, body));
+      if (id && method === "PATCH") return reply(await updateTask(db, user.uid, id, body));
+      if (id && method === "DELETE") {
+        await deleteTask(db, user.uid, id);
+        return json({ ok: true });
+      }
+    } else {
+      if (!id && method === "GET") return json({ events: await listEvents(db, user.uid) });
+      if (!id && method === "POST") return reply(await createEvent(db, user.uid, body));
+      if (id && method === "PATCH") return reply(await updateEvent(db, user.uid, id, body));
+      if (id && method === "DELETE") {
+        await deleteEvent(db, user.uid, id);
+        return json({ ok: true });
+      }
     }
     return fail("Not found", 404);
   }
@@ -214,14 +252,14 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // POST /api/chats/:id/send — save the user message, stream Rosen's reply, save it
   if (sub === "send" && method === "POST") {
-    const body = (await request.json().catch(() => ({}))) as { content?: string; files?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { content?: string; files?: unknown; tz?: string };
     const uploads = cleanUploads(body.files);
     if (uploads.error) return fail(uploads.error);
     let content = String(body.content || "").trim();
     if (!content && uploads.files.length) content = "Please analyze the attached file(s).";
     if (!content) return fail("Type a message first.");
     if (content.length > 20000) return fail("That message is too long.");
-    return sendMessage(db, env, ctx, user, chatPath, content, uploads.files);
+    return sendMessage(db, env, ctx, user, chatPath, content, uploads.files, body.tz);
   }
 
   return fail("Not found", 404);
@@ -340,8 +378,9 @@ async function sendMessage(
   chatPath: string,
   content: string,
   files: Upload[] = [],
+  tz?: string,
 ) {
-  const [chat, history, memoryDoc] = await Promise.all([
+  const [chat, history, memoryDoc, planner] = await Promise.all([
     db.get(chatPath),
     db.query(chatPath, "messages", {
       orderBy: [{ field: "sequence", direction: "DESCENDING" }],
@@ -349,6 +388,7 @@ async function sendMessage(
       select: ["role", "content", "sequence"],
     }),
     db.get(`users/${user.uid}/memory/profile`),
+    plannerContext(db, user.uid, tz).catch(() => ""),
   ]);
   if (!chat) return fail("That chat no longer exists.", 404);
 
@@ -362,7 +402,7 @@ async function sendMessage(
 
   await saveMessage(db, chatPath, "user", content, { files });
   const isFirstMessage = past.length === 0;
-  const system = systemPrompt({ isAdmin: user.isAdmin, alreadyChatting: past.some((p) => p.role === "assistant"), memory });
+  const system = systemPrompt({ isAdmin: user.isAdmin, alreadyChatting: past.some((p) => p.role === "assistant"), memory, planner });
   const after = isFirstMessage ? () => generateTitle(db, env, chatPath, content) : undefined;
   const save = async (full: string, seconds: number | null, image?: string) => {
     if (full.trim() || image) await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image });
