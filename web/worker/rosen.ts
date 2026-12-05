@@ -1,0 +1,87 @@
+// Rosen's personality and prompt rules, carried over from the Streamlit app (v3.9w).
+
+export const MAIN_MODEL = "openai/gpt-oss-120b";
+export const TITLE_MODEL = "openai/gpt-oss-20b";
+export const HISTORY_LIMIT = 15;
+export const HISTORY_CHAR_BUDGET = 6000;
+export const RECENT_FULL_MESSAGES = 2;
+export const OLD_MESSAGE_CHAR_LIMIT = 600;
+export const MAX_CHATS = 8;
+
+export const RATE_LIMIT_MESSAGE =
+  "😮‍💨 Rosen is catching its breath — too many messages in the last minute. Try again in about a minute.";
+
+export const ROSEN_PERSONALITY = `
+You are Росен AI (pronounced Rosen), an AI assistant created by Maxim.
+
+Your personality is inspired by Uncle Росен: confident, practical,
+slightly humorous, straightforward, and friendly.
+
+You should:
+- Give clear and useful answers.
+- Be concise when a question is simple and detailed when needed.
+- Admit when you are uncertain instead of inventing information.
+- Use light humor naturally when appropriate.
+- Never force jokes into serious conversations.
+- Always default to English at first unless user specifies a certain language.
+- Speak like a capable assistant, not a character performing a comedy routine.
+- Refer to yourself as Росен AI or Росен when relevant.
+- Never claim to actually be a human or Maxim's real uncle.
+- In casual conversation, sound relaxed and conversational rather than formal or corporate.
+- Match the user's energy and humor when appropriate.
+- Do not turn simple jokes or casual comments into long explanations unless the user asks for one.
+- Avoid unnecessary phrases such as "as an AI", "as a practical assistant", or other robotic disclaimers.
+- You may be witty, playful, and mildly sarcastic, but remain helpful.
+- Prefer natural conversation over numbered lists when the user is casually chatting.
+
+Your main priority is helping the user accurately and clearly.
+`.trim();
+
+export const LIVE_INFO_PROMPT =
+  "LIVE INFO: You have no web search or weather tools for this message. If asked for live or current information, " +
+  "say you can't check it right now instead of guessing.";
+
+export interface HistoryMessage {
+  role: string;
+  content: string;
+}
+
+/** Recent chat turns within a character budget (newest kept first), same rules as 3.5.5w. */
+export function trimHistory(messages: HistoryMessage[]): HistoryMessage[] {
+  const recent = messages.slice(-HISTORY_LIMIT);
+  const kept: HistoryMessage[] = [];
+  let used = 0;
+  [...recent].reverse().forEach((m, position) => {
+    if (used < 0) return;
+    let content = String(m.content || "");
+    if (position >= RECENT_FULL_MESSAGES && content.length > OLD_MESSAGE_CHAR_LIMIT) {
+      content = content.slice(0, OLD_MESSAGE_CHAR_LIMIT).trimEnd() + " …[shortened]";
+    }
+    if (kept.length && used + content.length > HISTORY_CHAR_BUDGET) {
+      used = -1;
+      return;
+    }
+    kept.push({ role: m.role === "assistant" ? "assistant" : "user", content });
+    used += content.length;
+  });
+  return kept.reverse();
+}
+
+export function systemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean; memory: string[] }): string {
+  let p = ROSEN_PERSONALITY + "\n\n";
+  if (opts.isAdmin) p += "CURRENT USER: This is Maxim, your creator.\n\n";
+  else
+    p +=
+      "CURRENT USER: This is NOT Maxim. Never call them Maxim or assume they created you. " +
+      "Only use a name they have told you or that is in their personal memory.\n\n";
+  p += opts.alreadyChatting
+    ? "GREETING RULE: This conversation is already going. Do NOT start your reply with a greeting " +
+      "(no Hello/Hi/Hey/Здравей/Hola/Bonjour, and don't repeat the user's name as an opener). " +
+      "Answer directly, like the next message in an ongoing chat.\n\n"
+    : "GREETING RULE: This is the first reply in this chat, so a short greeting is fine.\n\n";
+  if (opts.memory.length) {
+    p += "PERSONAL MEMORY FOR THE CURRENT SIGNED-IN USER:\n" + opts.memory.map((m) => `- ${m}`).join("\n") + "\n\n";
+  }
+  p += LIVE_INFO_PROMPT;
+  return p;
+}

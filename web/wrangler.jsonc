@@ -1,0 +1,21 @@
+{
+  // Rosen AI 5.0w — one Cloudflare Worker serves the app and its /api.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rosen-ai",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-07-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // Workers AI (image generation, used in a later phase).
+  "ai": { "binding": "AI" },
+  "observability": { "enabled": true },
+  // Settings live in the Cloudflare dashboard (Settings > Variables and Secrets),
+  // never in this file. keep_vars stops a deploy from wiping them.
+  //   Text:   FIREBASE_PROJECT_ID, FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, ROSEN_ADMIN_EMAILS
+  //   Secret: GROQ_API_KEY, FIREBASE_SERVICE_ACCOUNT
+  "keep_vars": true
+}
