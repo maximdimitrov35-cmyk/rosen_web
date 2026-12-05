@@ -480,7 +480,7 @@ textarea.field { min-height: 70px; resize: vertical; }
 .quick-links { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 10px; padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.06); border-bottom: 1px solid rgba(255,255,255,0.06); }
 .quick-links a { color: var(--accent-2); text-decoration: none; font-size: 13px; padding: 6px 8px; border-radius: 8px; overflow-wrap: anywhere; }
 .quick-links a:hover { background: rgba(167,139,250,0.10); color: var(--accent); }
-.updlog-btn { margin-top: 6px; }
+.updlog-btn { margin-top: 6px; flex: 0 0 auto; justify-content: flex-start; }
 
 /* Update Log page */
 .updlog { flex: 1; overflow-y: auto; padding: 20px clamp(14px, 4vw, 40px) 40px; max-width: 860px; width: 100%; margin: 0 auto; box-sizing: border-box; }
