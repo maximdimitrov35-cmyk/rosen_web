@@ -14,6 +14,7 @@ import {
   type Upload,
 } from "./api";
 import type { Guest, Me } from "./App";
+import UpdateLogPage from "./UpdateLogPage";
 import AdminPage from "./AdminPage";
 import TasksPage from "./TasksPage";
 import CalendarPage from "./CalendarPage";
@@ -50,6 +51,12 @@ const isImageName = (name: string) => /\.(png|jpe?g)$/i.test(name);
 const jpg = (b64: string) => `data:image/jpeg;base64,${b64}`;
 const fileIcon = (name: string) => (/\.pdf$/i.test(name) ? "📄" : /\.(py|json|csv|md)$/i.test(name) ? "🧾" : "📝");
 
+// Same quick links as the top of the Streamlit sidebar.
+const QUICK_LINKS: [string, string][] = [
+  ["🌐 Rosen Bug Report Tool", "https://forms.gle/SisyTha1Z6jZn3S57"],
+  ["🔏 Rosen Privacy Policy", "https://docs.google.com/document/d/10hJTvvStHUxQ1vODpxcQSDDAw_NlgqvRfe5RHwnkfWI/edit?usp=sharing"],
+];
+
 marked.setOptions({ breaks: true, gfm: true });
 
 function renderMarkdown(text: string) {
@@ -85,6 +92,7 @@ export default function ChatApp({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -93,7 +101,7 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar">("chat");
+  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates">("chat");
   const fileRef = useRef<HTMLInputElement>(null);
   const usage = guest?.usage;
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -314,6 +322,25 @@ export default function ChatApp({
             </button>
           </div>
         )}
+        <div className="quick-links">
+          <button className="quick-toggle" onClick={() => setLinksOpen((o) => !o)} aria-expanded={linksOpen}>
+            <span>🔗 Quick Links</span>
+            <span className="chev">{linksOpen ? "▾" : "▸"}</span>
+          </button>
+          {linksOpen && (
+            <div className="quick-list">
+              {QUICK_LINKS.map(([label, url]) => (
+                <a key={url} href={url} target="_blank" rel="noopener noreferrer">{label}</a>
+              ))}
+            </div>
+          )}
+        </div>
+        <button
+          className={`btn new-chat nav-btn updlog-btn ${view === "updates" ? "on" : ""}`}
+          onClick={() => { setView("updates"); setSidebarOpen(false); setMenuFor(null); }}
+        >
+          📜 Update Log
+        </button>
         {me.isAdmin && !isGuest && (
           <button
             className={`btn new-chat admin-btn ${view === "admin" ? "on" : ""}`}
@@ -406,6 +433,8 @@ export default function ChatApp({
       >
         {view === "admin" ? (
           <AdminPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
+        ) : view === "updates" ? (
+          <UpdateLogPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "tasks" && !isGuest ? (
           <TasksPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "calendar" && !isGuest ? (
