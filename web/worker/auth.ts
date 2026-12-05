@@ -14,6 +14,14 @@ export interface User {
   isAdmin: boolean;
 }
 
+/** ROSEN_ADMIN_EMAILS, comma/semicolon/newline separated, lower-cased (same parsing as Streamlit). */
+export function adminEmails(env: Env): string[] {
+  return String(env.ROSEN_ADMIN_EMAILS || "")
+    .split(/[,;\n]/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 export async function verifyUser(request: Request, env: Env): Promise<User | null> {
   const header = request.headers.get("authorization") || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
@@ -24,10 +32,7 @@ export async function verifyUser(request: Request, env: Env): Promise<User | nul
       audience: env.FIREBASE_PROJECT_ID,
     });
     const email = String(payload.email || "").trim().toLowerCase();
-    const admins = String(env.ROSEN_ADMIN_EMAILS || "")
-      .split(/[,;\n]/)
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
+    const admins = adminEmails(env);
     return {
       uid: String(payload.sub),
       email,

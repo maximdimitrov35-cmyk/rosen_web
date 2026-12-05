@@ -14,6 +14,7 @@ import {
   type Upload,
 } from "./api";
 import type { Guest, Me } from "./App";
+import AdminPage from "./AdminPage";
 
 interface Chat {
   id: string;
@@ -90,6 +91,7 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
+  const [view, setView] = useState<"chat" | "admin">("chat");
   const fileRef = useRef<HTMLInputElement>(null);
   const usage = guest?.usage;
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -117,6 +119,7 @@ export default function ChatApp({
   }, [messages]);
 
   async function openChat(id: string) {
+    setView("chat");
     setActiveId(id);
     setSidebarOpen(false);
     setMenuFor(null);
@@ -135,6 +138,7 @@ export default function ChatApp({
 
   function newChat() {
     if (isGuest && sending) return;
+    setView("chat");
     setActiveId(null);
     setMessages([]);
     setError("");
@@ -292,6 +296,14 @@ export default function ChatApp({
         <button className="btn new-chat" onClick={newChat}>
           <span className="plus">＋</span> New chat
         </button>
+        {me.isAdmin && !isGuest && (
+          <button
+            className={`btn new-chat admin-btn ${view === "admin" ? "on" : ""}`}
+            onClick={() => { setView("admin"); setSidebarOpen(false); setMenuFor(null); }}
+          >
+            🛡️ Moderation
+          </button>
+        )}
         {isGuest ? (
           <div className="guest-box">
             <div className="section-label">GUEST MODE</div>
@@ -360,7 +372,7 @@ export default function ChatApp({
       <main
         className={`main ${dragging ? "dragging" : ""}`}
         onDragOver={(e) => {
-          if (Array.from(e.dataTransfer.types).includes("Files")) {
+          if (view === "chat" && Array.from(e.dataTransfer.types).includes("Files")) {
             e.preventDefault();
             setDragging(true);
           }
@@ -371,9 +383,13 @@ export default function ChatApp({
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
-          addFiles(e.dataTransfer.files);
+          if (view === "chat") addFiles(e.dataTransfer.files);
         }}
       >
+        {view === "admin" ? (
+          <AdminPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
+        ) : (
+        <>
         {dragging && <div className="drop-overlay">Drop files for Росен</div>}
         <header className="topbar">
           <button className="menu-btn" aria-label="Open chats" onClick={() => setSidebarOpen(true)}>☰</button>
@@ -508,6 +524,8 @@ export default function ChatApp({
           </div>
           <div className="fineprint">Росен can make mistakes. Check anything important.</div>
         </div>
+        </>
+        )}
       </main>
       {zoom && (
         <div className="lightbox" onClick={() => setZoom(null)}>

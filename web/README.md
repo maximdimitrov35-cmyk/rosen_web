@@ -42,3 +42,19 @@ server in `guest_sessions`; guest chats are never saved.
 - **PDFs**: read by Google `gemma-4-26b-a4b-it`. Needs a new Cloudflare **Secret** `GOOGLE_API_KEY` (same value as Streamlit's).
 - Saved like Streamlit (`type` image/screenshots, `image` bytes, `attachments` subcollection), so old pictures show in the new site and new ones show in the old site.
 - Guests: 2 images + 3 uploads per session. Chat limit is now 12.
+
+## Phase 3 — admin moderation page
+
+- Admins (emails in `ROSEN_ADMIN_EMAILS`) see **🛡️ Moderation** in the sidebar. Every `/api/admin/*` call re-checks
+  the admin email on the server and returns 403 for anyone else.
+- Users tab: every Firebase Auth account (Identity Toolkit `accounts:batchGet`, up to 3,000) with status badge
+  (Active / N warnings / Suspended until … / Banned), last sign-in, search by email/name/UID, filters.
+- Actions per user, each with a reason and a confirm step: **Warn**, **Suspend** (1–365 days), **Ban**, **Unban / lift**.
+  Admins can't moderate themselves or other admins.
+- Same Firestore data as the Streamlit app's `apply_moderation_action()`: `user_moderation/{uid}` (merge-written:
+  `status`, `reason`, `expires_at`, `warnings` (+1), `last_warning`, `last_warning_at`, `suspended_at`, `banned_at`,
+  `unbanned_at`, `updated_at`, `uid`, `email`) and an audit entry in `user_moderation/{uid}/actions`
+  (`action`, `reason`, `target_uid`, `target_email`, `admin_uid`, `admin_email`, `created_at`, `duration_days`).
+- Log tab: latest 40 actions across the 25 most recently moderated users (no extra Firestore index needed).
+- An expired suspension is lifted in Firestore on the user's next request, like Streamlit does.
+- Nothing new to set up in Cloudflare or Firebase.

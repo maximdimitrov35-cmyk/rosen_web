@@ -16,6 +16,7 @@ import {
   DOC_MODEL,
   type Upload,
 } from "./media";
+import { applyAction, listUsers, recentLog, userHistory } from "./admin";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
   MAIN_MODEL,
@@ -88,6 +89,21 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, moderation });
   }
   if (moderation.blocked) return fail(moderation.message, 403, { moderation });
+
+  // Admin moderation (Phase 3). The admin check happens here on the server, for every call.
+  if (pathname.startsWith("/api/admin/")) {
+    if (!user.isAdmin) return fail("You do not have permission to access User Management.", 403);
+    if (pathname === "/api/admin/users" && method === "GET") return json({ users: await listUsers(db, env) });
+    if (pathname === "/api/admin/log" && method === "GET") return json({ log: await recentLog(db) });
+    const am = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]{1,128})\/(actions|action)$/);
+    if (am && am[2] === "actions" && method === "GET") return json({ log: await userHistory(db, am[1]) });
+    if (am && am[2] === "action" && method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+      const r = await applyAction(db, env, user, am[1], body);
+      return r.ok ? json({ user: r.user }) : fail(r.message, r.status);
+    }
+    return fail("Not found", 404);
+  }
 
   const chatsPath = `users/${user.uid}`;
   const media = pathname.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/messages\/([A-Za-z0-9_-]+)\/(image|attachments)$/);
@@ -216,14 +232,25 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 async function checkModeration(db: Firestore, user: User) {
   const doc = await db.get(`user_moderation/${user.uid}`);
   const d = doc?.data || {};
-  const status = String(d.status || "active");
+  const status = String(d.status || "active").toLowerCase();
   const warnings = Number(d.warnings || 0);
   if (status === "banned") {
     return { blocked: true, status, reason: d.reason || "", message: "Your Rosen account has been banned.", warnings };
   }
   if (status === "suspended") {
     const expires = d.expires_at ? new Date(d.expires_at) : null;
-    if (!expires || expires.getTime() > Date.now()) {
+    if (expires && expires.getTime() <= Date.now()) {
+      // Suspension is over: lift it in Firestore, exactly like Streamlit's enforce_account_moderation().
+      await db
+        .commit([
+          {
+            update: { name: db.docName(`user_moderation/${user.uid}`), fields: toFields({ status: "active", reason: null, expires_at: null }) },
+            updateMask: { fieldPaths: ["status", "reason", "expires_at"] },
+            updateTransforms: [serverTime("updated_at")],
+          },
+        ])
+        .catch((err) => console.error("Could not lift expired suspension", err));
+    } else {
       return {
         blocked: true,
         status,
