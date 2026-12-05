@@ -367,7 +367,8 @@ async function answer(
         return ndjson([{ t: text }, { done: true, seconds: seconds(), ...extraDone }]);
       } catch (err) {
         console.error("Document analysis failed", String(err));
-        return fail("Rosen couldn't read that document this time. Please try again.", 502);
+        const why = String(err instanceof Error ? err.message : err).replace(/key=[^&\s]+/gi, "key=…").slice(0, 160);
+        return fail(`Rosen couldn't read that document this time. Please try again. (Details: ${why})`, 502);
       }
     }
     const userContent = images.length
