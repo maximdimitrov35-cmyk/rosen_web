@@ -3,6 +3,11 @@ import type { Env } from "./firestore";
 
 export const VISION_MODEL = "qwen/qwen3.8-27b"; // same as Streamlit's GROQ_VISION_MODEL
 export const DOC_MODEL = "gemma-4-26b-a4b-it"; // same as Streamlit's GOOGLE_DOC_MODEL
+/** Big text/code files: Groq's free plan only takes ~8K tokens a minute, so these go to
+ *  Google's Flash-Lite instead (free tier: ~250K tokens a minute, 1M-token context). */
+export const BIG_TEXT_MODEL = "gemini-3.1-flash-lite";
+/** Text attachments longer than this (≈5K tokens) are too big for Groq's free plan. */
+export const BIG_TEXT_CHARS = 20_000;
 export const MAX_IMAGES_PER_MESSAGE = 3; // Groq vision limit
 export const MAX_FILES_PER_MESSAGE = 5;
 export const STORE_LIMIT_B64 = 1_250_000; // ~930 KB of bytes; Firestore docs max out at 1 MB
@@ -42,7 +47,7 @@ export function cleanUploads(raw: unknown): { error?: string; files: Upload[] } 
     }
     if (kind !== "text" && !/^[A-Za-z0-9+/=]+$/.test(data)) return { error: `${name} didn't upload properly. Try again.`, files: [] };
     if (data.length > 14_000_000) return { error: `${name} is too big (10 MB max).`, files: [] };
-    files.push({ name, mime, kind, data: kind === "text" ? data.slice(0, 200_000) : data });
+    files.push({ name, mime, kind, data: kind === "text" ? data.slice(0, 600_000) : data });
   }
   if (files.filter((f) => f.kind === "image").length > MAX_IMAGES_PER_MESSAGE)
     return { error: "Please attach 3 or fewer screenshots at a time.", files: [] };
@@ -72,7 +77,7 @@ export class BusyError extends Error {
 }
 
 /** PDFs (and anything with them) go to Google's Gemini API, like Streamlit. */
-export async function analyzeWithGoogle(env: Env, prompt: string, files: Upload[]): Promise<string> {
+export async function analyzeWithGoogle(env: Env, prompt: string, files: Upload[], model: string = DOC_MODEL): Promise<string> {
   if (!env.GOOGLE_API_KEY) throw new Error("GOOGLE_API_KEY is not set");
   const parts: any[] = files
     .filter((f) => f.kind !== "text")
@@ -84,7 +89,7 @@ export async function analyzeWithGoogle(env: Env, prompt: string, files: Upload[
   // Google sometimes answers 503 "high demand" / 429 for a moment: wait and try again (3 tries in total).
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise((r) => setTimeout(r, attempt * 2000));
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${DOC_MODEL}:generateContent`, {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": env.GOOGLE_API_KEY },
       body,

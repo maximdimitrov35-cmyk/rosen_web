@@ -10,6 +10,9 @@ import {
   generateImage,
   isImageRequest,
   textPayload,
+  BIG_TEXT_CHARS,
+  BIG_TEXT_MODEL,
+  DOC_MODEL,
   type Upload,
 } from "./media";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
@@ -359,19 +362,21 @@ async function answer(
     const userText = content + textPayload(files);
     const images = files.filter((f) => f.kind === "image");
     const docs = files.filter((f) => f.kind === "doc");
-    if (docs.length) {
-      // PDFs: Google's model (like Streamlit). One full answer, no streaming.
+    const bigText = textPayload(files).length > BIG_TEXT_CHARS;
+    if (docs.length || bigText) {
+      // PDFs: Google's model (like Streamlit). Huge text/code files: Google's Flash-Lite,
+      // because they're far too big for Groq's free plan. One full answer, no streaming.
       try {
         const prompt = system + "\n\n" + trimHistory(past).map((m) => `${m.role}: ${m.content}`).join("\n") + "\n\nuser: " + userText;
-        const text = (await analyzeWithGoogle(env, prompt, files)) || "Росен could not analyze the uploaded files.";
+        const text = (await analyzeWithGoogle(env, prompt, files, bigText ? BIG_TEXT_MODEL : DOC_MODEL)) || "Росен could not analyze the uploaded files.";
         await save(text, seconds());
         return ndjson([{ t: text }, { done: true, seconds: seconds(), ...extraDone }]);
       } catch (err) {
         console.error("Document analysis failed", String(err));
         if (err instanceof BusyError)
-          return fail("😮‍💨 Google's PDF reader is really busy right now. Give it a minute and try again.", 503);
+          return fail("😮‍💨 Google's file reader is really busy right now. Give it a minute and try again.", 503);
         const why = String(err instanceof Error ? err.message : err).replace(/key=[^&\s]+/gi, "key=…").slice(0, 160);
-        return fail(`Rosen couldn't read that document this time. Please try again. (Details: ${why})`, 502);
+        return fail(`Rosen couldn't read that file this time. Please try again. (Details: ${why})`, 502);
       }
     }
     const userContent = images.length

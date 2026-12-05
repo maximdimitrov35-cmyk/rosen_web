@@ -20,6 +20,14 @@ interface Chat {
   title: string;
   updated_at: string | null;
 }
+/** What to show next to the dots while Rosen works on attached files. */
+function readingLabel(files: Upload[]): string | undefined {
+  if (!files.length) return undefined;
+  const pics = files.every((f) => f.kind === "image");
+  if (pics) return files.length > 1 ? "Looking at your screenshots…" : "Looking at your screenshot…";
+  return files.length > 1 ? "Reading your files… big ones can take a minute" : "Reading your file… big ones can take a minute";
+}
+
 interface Message {
   id: string;
   role: "user" | "assistant";
@@ -29,6 +37,7 @@ interface Message {
   attachments?: number;
   sources?: { url?: string; title?: string; label?: string }[];
   streaming?: boolean;
+  reading?: string; // "Reading your file…" while Rosen works on an upload
   image?: string; // base64 JPEG, for images made in this session
   files?: Upload[]; // files attached in this session
 }
@@ -200,7 +209,7 @@ export default function ChatApp({
       }
       const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
       const replyId = `a-${Date.now()}`;
-      setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true }]);
+      setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: readingLabel(files) }]);
       const done = await sendMessage(chatId, content, files, replyHandlers(replyId));
       finishReply(replyId, done.caption);
       // Pick up the generated title (made in the background on the first message).
@@ -220,7 +229,7 @@ export default function ChatApp({
   async function sendAsGuest(content: string, files: Upload[]) {
     const history = messages.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
     const replyId = `a-${Date.now()}`;
-    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content, files }, { id: replyId, role: "assistant", content: "", streaming: true }]);
+    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content, files }, { id: replyId, role: "assistant", content: "", streaming: true, reading: readingLabel(files) }]);
     setActiveId("guest");
     try {
       const done = await sendGuestMessage(guest!.token, history, content, files, replyHandlers(replyId));
@@ -419,7 +428,10 @@ export default function ChatApp({
                   m.content ? (
                     <div className={`md ${m.streaming ? "streaming" : ""}`} dangerouslySetInnerHTML={renderMarkdown(m.content)} />
                   ) : (
-                    <div className="typing"><span /><span /><span /></div>
+                    <div className="typing-row">
+                      <div className="typing"><span /><span /><span /></div>
+                      {m.streaming && m.reading && <span className="reading">{m.reading}</span>}
+                    </div>
                   )
                 ) : (
                   <div className="plain">{m.content}</div>
