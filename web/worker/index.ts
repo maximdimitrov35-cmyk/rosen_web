@@ -21,6 +21,7 @@ import {
   createEvent,
   createTask,
   deleteEvent,
+  deleteAllEvents,
   deleteTask,
   listEvents,
   listTasks,
@@ -114,6 +115,11 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       return r.ok ? json({ user: r.user }) : fail(r.message, r.status);
     }
     return fail("Not found", 404);
+  }
+
+  // Danger Zone: delete ALL of the signed-in user's calendar events (their own only).
+  if (pathname === "/api/events/all" && method === "DELETE") {
+    return json({ ok: true, deleted: await deleteAllEvents(db, user.uid) });
   }
 
   // Tasks + Calendar (Phase 4): private to the signed-in user, fully custom, no Google sync.

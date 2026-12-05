@@ -55,6 +55,7 @@ export const loadEvents = () => api<{ events: CalEvent[] }>("/api/events").then(
 export const addEvent = (e: EventInput) => api<{ event: CalEvent }>("/api/events", { method: "POST", body: JSON.stringify(e) }).then((d) => d.event);
 export const saveEvent = (id: string, e: EventInput) =>
   api<{ event: CalEvent }>(`/api/events/${id}`, { method: "PATCH", body: JSON.stringify(e) }).then((d) => d.event);
+export const removeAllEvents = () => api<{ deleted: number }>("/api/events/all", { method: "DELETE" }).then((d) => d.deleted);
 export const removeEvent = (id: string, keepalive = false) => api(`/api/events/${id}`, { method: "DELETE", keepalive });
 
 // ---------- Dates (local time) ----------

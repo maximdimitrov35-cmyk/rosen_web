@@ -462,3 +462,16 @@ textarea.field { min-height: 70px; resize: vertical; }
   .modal-wrap { align-items: flex-end; padding: 0; }
   .modal { border-radius: 18px 18px 0 0; max-height: 92vh; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
+
+/* Calendar Danger Zone */
+.danger-btn { color: #f87171; border-color: rgba(248,113,113,0.45); font-size: 12px; }
+.danger-btn:hover { background: rgba(248,113,113,0.12); }
+.danger-scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+.danger-card { width: 100%; max-width: 420px; background: var(--panel, #17171c); border: 1px solid rgba(248,113,113,0.5); border-radius: 14px; padding: 20px; box-sizing: border-box; }
+.danger-title { color: #f87171; font-weight: 700; font-size: 18px; margin-bottom: 8px; }
+.danger-card p { margin: 8px 0; line-height: 1.45; }
+.danger-hint { opacity: 0.8; font-size: 13px; }
+.danger-input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(248,113,113,0.45); background: transparent; color: inherit; font: inherit; margin: 6px 0 14px; }
+.danger-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.danger-solid { background: #dc2626; color: #fff; border-color: #dc2626; }
+.danger-solid:disabled { opacity: 0.45; cursor: not-allowed; }

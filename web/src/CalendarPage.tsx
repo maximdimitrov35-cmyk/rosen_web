@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Toasts } from "./TasksPage";
 import {
+  removeAllEvents,
   COLORS,
   COLOR_HEX,
   REPEAT_LABEL,
@@ -115,6 +116,21 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
     setError(m);
     setTimeout(() => setError(""), 5000);
   };
+  const [danger, setDanger] = useState<null | "ask" | "working">(null);
+  const [dangerText, setDangerText] = useState("");
+  async function wipeAll() {
+    setDanger("working");
+    try {
+      const n = await removeAllEvents();
+      setEvents([]);
+      flash(n === 1 ? "Deleted 1 event." : `Deleted ${n} events.`);
+      setDanger(null);
+      setDangerText("");
+    } catch (e: any) {
+      flash(e.message || "Couldn't delete your events. Try again.");
+      setDanger("ask");
+    }
+  }
   const del = useUndoDelete((id, keepalive) => removeEvent(id, keepalive).then(() => setEvents((l) => l && l.filter((e) => e.id !== id))), flash);
 
   function setView(v: View) {
@@ -282,10 +298,37 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
                 <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
               ))}
             </div>
+            <button className="btn small-btn danger-btn" title="Delete all your calendar events" onClick={() => { setDangerText(""); setDanger("ask"); }}>⚠️ Danger Zone</button>
             <button className="btn primary small-btn" onClick={() => create(atTime(ymd(view === "month" && mobile ? selected : cursor), "09:00"), false)}>＋ Event</button>
           </div>
         </div>
         {error && <p className="error cal-error">{error}</p>}
+        {danger && (
+          <div className="danger-scrim" onClick={() => danger !== "working" && setDanger(null)}>
+            <div className="danger-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+              <div className="danger-title">⚠️ Danger Zone</div>
+              <p>
+                This deletes <b>all {events?.length ?? 0} of your calendar events</b> at once, including repeating ones.
+                Your tasks stay. <b>This can't be undone.</b>
+              </p>
+              <p className="danger-hint">Type <b>DELETE</b> to confirm.</p>
+              <input
+                className="danger-input"
+                value={dangerText}
+                autoFocus
+                onChange={(e) => setDangerText(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && dangerText === "DELETE" && danger !== "working") wipeAll(); if (e.key === "Escape") setDanger(null); }}
+                placeholder="DELETE"
+              />
+              <div className="danger-actions">
+                <button className="btn small-btn" disabled={danger === "working"} onClick={() => setDanger(null)}>Cancel</button>
+                <button className="btn small-btn danger-solid" disabled={dangerText !== "DELETE" || danger === "working"} onClick={wipeAll}>
+                  {danger === "working" ? "Deleting…" : "Delete everything"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {events === null ? (
           <div className="cal-loading"><div className="spinner" /></div>

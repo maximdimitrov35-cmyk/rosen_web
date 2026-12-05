@@ -177,6 +177,19 @@ export async function updateEvent(db: Firestore, uid: string, id: string, body: 
   return doc ? { ok: true, data: eventOut(doc) } : bad("That event no longer exists.", 404);
 }
 
+/** Danger Zone: deletes every calendar event of this user (only theirs). Returns how many. */
+export async function deleteAllEvents(db: Firestore, uid: string): Promise<number> {
+  let total = 0;
+  for (let round = 0; round < 5; round++) {
+    const docs = await db.query(`users/${uid}`, "calendar_events", { limit: 400, select: ["__name__"] });
+    if (!docs.length) break;
+    await db.commit(docs.map((d: any) => ({ delete: d.name })));
+    total += docs.length;
+    if (docs.length < 400) break;
+  }
+  return total;
+}
+
 export async function deleteEvent(db: Firestore, uid: string, id: string) {
   await db.commit([{ delete: db.docName(`users/${uid}/calendar_events/${id}`) }]);
 }
