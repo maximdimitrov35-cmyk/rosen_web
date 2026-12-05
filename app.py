@@ -6224,38 +6224,39 @@ if st.session_state.page == "update_log":
 
 ---
 
+## **Version 5.0w — Rosen Moves to Cloudflare**
+**Development Period:** December 2026 – January 2027
+**Expected Release:** End of January 2027
+
+The biggest update yet: Rosen leaves Streamlit and becomes a real web app, hosted on Cloudflare. **Firebase and Groq stay**, so every account, chat, memory, task and setting carries over — nobody has to sign up again.
+
+- **A real app:** rebuilt with React, so only the parts that change update — no more full-page reruns, and no more sleeping app.
+- **Streaming replies:** Rosen's answers appear word by word as they're written.
+- **Complete UI redesign:** a modern chat layout, a redesigned sidebar, smooth animations, loading states and polished buttons across every page.
+- **Fully custom Calendar & Tasks:** Rosen's own calendar, independent from Google Calendar (no more Google sync) — drag and drop, quick-add, month/week/day views, and tasks with deadlines shown right on the calendar.
+- **Interactive guides:** first-time walkthroughs, tooltips and better empty states.
+- **Mobile experience:** built mobile-first, so Rosen feels like an app on your phone.
+- **Safer by design:** API keys stay on the server, and moderation, guest limits and Hash Pass are enforced server-side.
+- **Compatibility:** every existing feature comes along — accounts, Google sign-in and email verification, AI chat and memory, voice, weather and search, images and documents, Hash Pass, moderation, guest access and the Update Log.
+
+**Schedule**
+- **December 2026 — Foundation:** new app on Cloudflare, sign-in with existing accounts, chat with streaming replies.
+- **Late December 2026 — Core features:** guest mode, moderation, Tasks and Calendar, voice, weather and search.
+- **January 2027 — Everything else & redesign polish:** images, documents, Hash Pass, animations and guides.
+- **End of January 2027 — Switch-over:** full testing on desktop and mobile, then Rosen's new home goes live.
+
+*Rosen AI 5.0W — A brand-new Rosen, built to be fast.*
+
+---
+
 ## **Version 4.0w — Finances and Notes**
-**Expected Release:** January 1st 2027
+**Expected Release:** After 5.0w (early 2027)
 
 - Adding a new Finance page for a user's personal finances and economy.
 - Secured behind the **Hash Pass** (introduced in 3.9w) — a separate passcode tied to each user with strict requirements.
 - Hash Passes saved as a hash, unreadable by the plain human eye.
 - Notes tab for one to write all types of notes in.
 - Separate Notes section behind the same **Hash Pass** used with Finances.
-
----
-
-## **Version 4.1w — UI, Performance & Architecture Upgrade**
-**Development Period:** December 2026 – January 2027
-**Expected Release:** End of January 2027
-
-A modernization update, not a rewrite — Streamlit, Firebase, Groq and Google services all stay. Rosen becomes faster, smoother, more polished, and easier to maintain.
-
-- **Code architecture:** Rosen's one big file is split into modules — `app.py` (entry and navigation), `pages/` (Chat, Calendar, Tasks, Finances & Notes, Library, Update Log, Admin), `components/` (sidebar, buttons, chat messages, loading animations, guides), `services/` (Firebase, Groq, Google Calendar, security, memory, uploads) and `utils/` (sessions, caching, configuration).
-- **Performance:** fewer full-app reruns, `st.fragment` for independent sections, smarter caching with `st.cache_data` and `st.cache_resource`, fewer repeated Firebase and API calls, and better session-state handling. Streamlit's reruns can't be removed completely, but unnecessary ones will be cut wherever possible.
-- **Complete UI redesign:** a modern chat layout with better spacing and typography, smoother streaming and message transitions, a polished input area and attachment previews; a redesigned sidebar with cleaner saved chats and smooth animations; custom buttons, menus and hover/click effects styled consistently across every page.
-- **Loading states & animations:** animated typing indicators, skeleton placeholders, smooth page transitions, and clearer generation status — all kept lightweight.
-- **Interactive guides:** first-time walkthroughs, contextual tooltips, better empty states and more intuitive navigation.
-- **Mobile experience:** better sidebar and navigation, improved sizing and touch interactions, a more responsive chat input, and consistent behavior across desktop and mobile.
-- **Compatibility:** every existing feature stays — accounts, Google sign-in and email verification, AI chat and memory, attachments, Calendar sync and sharing, tasks, Finances & Notes and Hash Pass, Library and Update Log, moderation, and guest access.
-
-**Schedule**
-- **December 2026 — Foundation & Performance:** modular structure, separate services from UI, extract pages, audit bottlenecks, add caching and fragments, start cutting reruns.
-- **Late December 2026 — Interface Redesign:** chat interface, sidebar, custom components, loading animations, mobile responsiveness.
-- **January 2027 — Features & Refinement:** redesign remaining pages, guides and tooltips, calendar and task interactions, performance testing and bug fixes.
-- **End of January 2027 — Release Preparation:** regression testing, authentication and security checks, desktop and mobile testing, final fixes.
-
-*Rosen AI 4.1W — A faster, smoother, and more refined Rosen.*
 
 ---
 
