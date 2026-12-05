@@ -20,3 +20,16 @@ Authentication → Settings → Authorized domains → add `rosen-ai.<subdomain>
 
 ## Local
 `npm install`, put settings in `.dev.vars`, then `npm run build && npx wrangler dev`.
+
+
+## Phase 2: accounts + guests
+
+New secret (copy from Streamlit's `ROSEN_EMAIL_APP_PASSWORD`):
+
+- `ROSEN_EMAIL_APP_PASSWORD` (Secret): the Gmail app password for rosen.ai.noreply@gmail.com
+- optional `ROSEN_EMAIL_ADDRESS` (Text) if the sender ever changes
+
+Sign-up, forgot password and add-a-password use the same codes and Firestore
+`email_verifications` documents as Streamlit 3.7w (10 min, 5 tries, 60 s resend,
+3 per 15 min). Guests get 20 messages per session (3 s cooldown), counted on the
+server in `guest_sessions`; guest chats are never saved.

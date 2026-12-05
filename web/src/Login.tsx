@@ -1,12 +1,11 @@
 import { useState } from "react";
 import {
   GoogleAuthProvider,
-  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
 } from "firebase/auth";
-import { auth } from "./api";
+import { auth, publicPost } from "./api";
 
 function friendly(code: string) {
   if (code.includes("invalid-credential") || code.includes("wrong-password") || code.includes("user-not-found"))
@@ -18,12 +17,27 @@ function friendly(code: string) {
   return "Couldn't sign in. Please try again.";
 }
 
-export default function Login() {
+type Mode = "signin" | "signup" | "reset";
+
+export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
+  const [mode, setMode] = useState<Mode>("signin");
+  const [codeStep, setCodeStep] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  function switchMode(next: Mode) {
+    setMode(next);
+    setCodeStep(false);
+    setCode("");
+    setConfirm("");
+    setError("");
+    setNotice("");
+  }
 
   async function google() {
     setError("");
@@ -52,15 +66,113 @@ export default function Login() {
     }
   }
 
-  async function forgot() {
+  // Sign-up and password reset both: 1) email a code, 2) code + password.
+  async function requestCode(ev?: React.FormEvent) {
+    ev?.preventDefault();
     setError("");
-    if (!email.trim()) return setError("Type your email first, then tap Forgot password.");
+    setNotice("");
+    if (mode === "signup" && password !== confirm) return setError("Passwords don't match.");
+    setBusy(true);
     try {
-      await sendPasswordResetEmail(auth!, email.trim());
-      setNotice("If that email has a Rosen account, a reset link is on its way.");
+      const r = await publicPost<{ message: string }>(mode === "signup" ? "/api/signup/start" : "/api/reset/start", {
+        email: email.trim(),
+        password,
+      });
+      setNotice(r.message);
+      setCodeStep(true);
     } catch (e: any) {
-      setError(friendly(String(e?.code || "")));
+      setError(e.message);
+    } finally {
+      setBusy(false);
     }
+  }
+
+  async function finish(ev: React.FormEvent) {
+    ev.preventDefault();
+    setError("");
+    if (mode === "reset" && password !== confirm) return setError("Passwords don't match.");
+    setBusy(true);
+    try {
+      await publicPost(mode === "signup" ? "/api/signup/finish" : "/api/reset/finish", { email: email.trim(), password, code });
+      await signInWithEmailAndPassword(auth!, email.trim(), password);
+    } catch (e: any) {
+      setError(e.code ? friendly(String(e.code)) : e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function guest() {
+    setError("");
+    setBusy(true);
+    try {
+      await onGuest();
+    } catch (e: any) {
+      setError(e.message || "Couldn't start guest mode.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const codeInput = (
+    <input
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      placeholder="6-digit code"
+      maxLength={6}
+      value={code}
+      onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+    />
+  );
+
+  if (mode !== "signin") {
+    const isSignup = mode === "signup";
+    return (
+      <div className="login">
+        <div className="login-card">
+          <div className="brand">РОСЕН<span className="dot" /> <span className="beta">5.0w PREVIEW</span></div>
+          <h1>{isSignup ? "Create your account" : "Forgot password"}</h1>
+          <p className="muted">
+            {isSignup
+              ? "We'll email you a code to confirm it's really you."
+              : "We'll email you a code, then you pick a new password. Signed up with Google? This adds a password too."}
+          </p>
+
+          {!codeStep ? (
+            <form onSubmit={requestCode}>
+              <input type="email" placeholder="Email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              {isSignup && (
+                <>
+                  <input type="password" placeholder="Password (6+ characters)" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <input type="password" placeholder="Confirm password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                </>
+              )}
+              <button className="btn primary" type="submit" disabled={busy || !email || (isSignup && (!password || !confirm))}>
+                {busy ? "Sending…" : "Email me a code"}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={finish}>
+              {codeInput}
+              {!isSignup && (
+                <>
+                  <input type="password" placeholder="New password (6+ characters)" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <input type="password" placeholder="Confirm new password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                </>
+              )}
+              <button className="btn primary" type="submit" disabled={busy || code.length !== 6 || !password}>
+                {busy ? "Checking…" : isSignup ? "Create account" : "Save password & sign in"}
+              </button>
+              <button type="button" className="link" onClick={() => requestCode()} disabled={busy}>Send a new code</button>
+            </form>
+          )}
+
+          {error && <p className="error">{error}</p>}
+          {notice && !error && <p className="notice">{notice}</p>}
+          <button className="link" onClick={() => switchMode("signin")}>← Back to sign in</button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -89,14 +201,16 @@ export default function Login() {
             {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
-        <button className="link" onClick={forgot}>Forgot password?</button>
+        <button className="link" onClick={() => switchMode("reset")}>Forgot password?</button>
 
         {error && <p className="error">{error}</p>}
         {notice && <p className="notice">{notice}</p>}
 
-        <p className="muted small">
-          New to Rosen? Create your account on <a href="https://rosenai.streamlit.app" target="_blank" rel="noreferrer">rosenai.streamlit.app</a> for now. Sign-up moves here later in 5.0w.
-        </p>
+        <div className="login-actions">
+          <button className="btn" onClick={() => switchMode("signup")} disabled={busy}>Create account</button>
+          <button className="btn ghost" onClick={guest} disabled={busy}>Continue as guest</button>
+        </div>
+        <p className="muted small">Guests get 20 messages per session. Nothing is saved.</p>
       </div>
     </div>
   );

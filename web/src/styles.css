@@ -160,3 +160,12 @@ a { color: var(--accent-2); }
   .composer-wrap { padding-left: 12px; padding-right: 12px; }
   .bubble { max-width: 92%; }
 }
+
+/* 5.0w Phase 2: sign-up, guest mode */
+.login-actions { display: flex; gap: 10px; margin-top: 18px; }
+.login-actions .btn { flex: 1; }
+.btn.ghost { background: transparent; }
+.guest-box { padding: 4px 4px 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.guest-box .section-label { padding-left: 0; }
+.guest-banner { max-width: 760px; margin: 0 auto 16px; width: 100%; padding: 10px 14px; border-radius: 12px; font-size: 14px;
+  background: rgba(124, 92, 255, 0.12); border: 1px solid rgba(124, 92, 255, 0.35); }

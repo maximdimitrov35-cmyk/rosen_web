@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
-import { api, auth, loadConfig, type Config } from "./api";
+import { api, auth, loadConfig, publicPost, type Config } from "./api";
 import Login from "./Login";
 import ChatApp from "./ChatApp";
 
@@ -12,7 +12,32 @@ export interface Me {
   moderation: { blocked: boolean; status: string; reason?: string; expires_at?: string | null; message: string; warnings: number; last_warning?: string | null };
 }
 
+export interface Guest {
+  token: string;
+  used: number;
+  limit: number;
+}
+
+const GUEST_KEY = "rosen_guest";
+
 export default function App() {
+  const [guest, setGuest] = useState<Guest | null>(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(GUEST_KEY) || "null");
+    } catch {
+      return null;
+    }
+  });
+  function saveGuest(g: Guest | null) {
+    setGuest(g);
+    if (g) sessionStorage.setItem(GUEST_KEY, JSON.stringify(g));
+    else sessionStorage.removeItem(GUEST_KEY);
+  }
+  async function startGuest() {
+    const g = await publicPost<Guest>("/api/guest/start", {});
+    saveGuest(g);
+  }
+
   const [config, setConfig] = useState<Config | null>(null);
   const [configError, setConfigError] = useState("");
   const [user, setUser] = useState<User | null | undefined>(undefined);
@@ -47,7 +72,17 @@ export default function App() {
         <p className="muted">Rosen's settings aren't filled in on Cloudflare yet (Firebase + Groq keys).</p>
       </Center>
     );
-  if (!user) return <Login />;
+  if (user && guest) saveGuest(null); // signed in, so guest mode ends
+  if (!user && guest)
+    return (
+      <ChatApp
+        me={{ uid: "guest", email: "", name: "Guest", isAdmin: false, moderation: { blocked: false, status: "active", message: "", warnings: 0 } }}
+        guest={guest}
+        onGuestUpdate={saveGuest}
+        onSignOut={() => saveGuest(null)}
+      />
+    );
+  if (!user) return <Login onGuest={startGuest} />;
   if (meError)
     return (
       <Center>

@@ -39,17 +39,16 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   return data as T;
 }
 
-/** Sends a message and calls onDelta for each streamed piece of Rosen's reply. */
-export async function sendMessage(
-  chatId: string,
-  content: string,
-  onDelta: (text: string) => void,
-): Promise<{ seconds?: number }> {
-  const res = await fetch(`/api/chats/${chatId}/send`, {
-    method: "POST",
-    headers: await headers(),
-    body: JSON.stringify({ content }),
-  });
+/** POST without sign-in (account creation, codes, guest mode). */
+export async function publicPost<T = any>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error || data.message || "Something went wrong.", res.status, data);
+  return data as T;
+}
+
+async function streamPost(path: string, body: unknown, hdrs: Record<string, string>, onDelta: (text: string) => void): Promise<any> {
+  const res = await fetch(path, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(data.error || "Rosen couldn't answer this time.", res.status, data);
@@ -57,7 +56,7 @@ export async function sendMessage(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  let result: { seconds?: number } = {};
+  let result: any = {};
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -68,9 +67,24 @@ export async function sendMessage(
       if (!line.trim()) continue;
       const msg = JSON.parse(line);
       if (msg.t) onDelta(msg.t);
-      if (msg.done) result = { seconds: msg.seconds };
+      if (msg.done) result = msg;
       if (msg.error) throw new ApiError(msg.error, 500, msg);
     }
   }
   return result;
+}
+
+/** Sends a message and calls onDelta for each streamed piece of Rosen's reply. */
+export async function sendMessage(chatId: string, content: string, onDelta: (text: string) => void): Promise<{ seconds?: number }> {
+  return streamPost(`/api/chats/${chatId}/send`, { content }, await headers(), onDelta);
+}
+
+/** Guest message: nothing is saved, so the recent turns are sent along. */
+export async function sendGuestMessage(
+  token: string,
+  history: { role: string; content: string }[],
+  content: string,
+  onDelta: (text: string) => void,
+): Promise<{ used?: number; limit?: number }> {
+  return streamPost("/api/guest/send", { token, history, content }, { "content-type": "application/json" }, onDelta);
 }

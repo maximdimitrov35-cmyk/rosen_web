@@ -1,6 +1,7 @@
 // Rosen AI 5.0w — Cloudflare Worker: serves the React app and the /api routes.
 import { verifyUser, type User } from "./auth";
 import { Firestore, serverTime, toFields, type Env } from "./firestore";
+import { GUEST_MESSAGE_LIMIT, guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
   MAIN_MODEL,
   MAX_CHATS,
@@ -40,6 +41,23 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       projectId: env.FIREBASE_PROJECT_ID,
       configured: Boolean(env.FIREBASE_API_KEY && env.FIREBASE_PROJECT_ID && env.FIREBASE_SERVICE_ACCOUNT && env.GROQ_API_KEY),
     });
+  }
+
+  // Public: account creation, password codes and guest mode (no sign-in needed).
+  if (method === "POST" && /^\/api\/(signup|reset|guest)\//.test(pathname)) {
+    const db = new Firestore(env);
+    const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+    const email = String(body.email || "");
+    const password = String(body.password || "");
+    const code = String(body.code || "").replace(/\D/g, "");
+    const reply = (r: { ok: boolean; message: string }) => json(r, r.ok ? 200 : 400);
+    if (pathname === "/api/signup/start") return reply(await signupStart(db, env, email, password));
+    if (pathname === "/api/signup/finish") return reply(await signupFinish(db, env, email, password, code));
+    if (pathname === "/api/reset/start") return reply(await resetStart(db, env, email));
+    if (pathname === "/api/reset/finish") return reply(await resetFinish(db, env, email, password, code));
+    if (pathname === "/api/guest/start") return json(await guestStart(db, env));
+    if (pathname === "/api/guest/send") return guestSend(db, env, ctx, body);
+    return fail("Not found", 404);
   }
 
   const user = await verifyUser(request, env);
@@ -238,6 +256,26 @@ async function sendMessage(db: Firestore, env: Env, ctx: ExecutionContext, user:
     ...trimHistory([...past, { role: "user", content }]),
   ];
 
+  return streamReply(
+    env,
+    ctx,
+    messages,
+    async (full, seconds) => {
+      if (full.trim()) await saveMessage(db, chatPath, "assistant", full, seconds === null ? {} : { timing: seconds });
+    },
+    isFirstMessage ? () => generateTitle(db, env, chatPath, content) : undefined,
+  );
+}
+
+/** Streams a Groq reply as NDJSON text deltas, then calls onDone with the full text. */
+async function streamReply(
+  env: Env,
+  ctx: ExecutionContext,
+  messages: { role: string; content: string }[],
+  onDone: (full: string, seconds: number | null) => Promise<void>,
+  after?: () => Promise<void>,
+  extraDone: Record<string, unknown> = {},
+): Promise<Response> {
   const started = Date.now();
   const groq = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
@@ -251,7 +289,6 @@ async function sendMessage(db: Firestore, env: Env, ctx: ExecutionContext, user:
     return fail(reply, groq.status === 429 ? 429 : 502);
   }
 
-  // Pass Groq's stream through as simple text deltas, and save the full reply at the end.
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
   const encoder = new TextEncoder();
@@ -285,11 +322,11 @@ async function sendMessage(db: Firestore, env: Env, ctx: ExecutionContext, user:
         }
       }
       const seconds = Math.round((Date.now() - started) / 100) / 10;
-      if (full.trim()) await saveMessage(db, chatPath, "assistant", full, { timing: seconds });
-      await writer.write(encoder.encode(JSON.stringify({ done: true, seconds }) + "\n"));
+      await onDone(full, seconds);
+      await writer.write(encoder.encode(JSON.stringify({ done: true, seconds, ...extraDone }) + "\n"));
     } catch (err) {
       console.error("Stream error", err);
-      if (full.trim()) await saveMessage(db, chatPath, "assistant", full).catch(() => {});
+      await onDone(full, null).catch(() => {});
       await writer.write(encoder.encode(JSON.stringify({ error: "The reply was cut off. Please try again." }) + "\n")).catch(() => {});
     } finally {
       await writer.close().catch(() => {});
@@ -297,11 +334,28 @@ async function sendMessage(db: Firestore, env: Env, ctx: ExecutionContext, user:
   };
 
   ctx.waitUntil(pump());
-  if (isFirstMessage) ctx.waitUntil(generateTitle(db, env, chatPath, content));
-
+  if (after) ctx.waitUntil(after());
   return new Response(readable, {
     headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" },
   });
+}
+
+/** Guest chat: nothing is saved; the browser sends the recent turns. 20 messages per session. */
+async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: Record<string, any>) {
+  const content = String(body.content || "").trim();
+  if (!content) return fail("Type a message first.");
+  if (content.length > 8000) return fail("That message is too long.");
+  const use = await guestUse(db, env, String(body.token || ""));
+  if (use.error) return fail(use.error, use.status || 400, { used: use.used, limit: GUEST_MESSAGE_LIMIT });
+  const past: HistoryMessage[] = (Array.isArray(body.history) ? body.history : [])
+    .slice(-15)
+    .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 8000) }));
+  const messages = [
+    { role: "system", content: systemPrompt({ isAdmin: false, alreadyChatting: past.some((p) => p.role === "assistant"), memory: [] }) },
+    ...trimHistory([...past, { role: "user", content }]),
+  ];
+  return streamReply(env, ctx, messages, async () => {}, undefined, { used: use.used, limit: GUEST_MESSAGE_LIMIT });
 }
 
 async function generateTitle(db: Firestore, env: Env, chatPath: string, firstMessage: string) {

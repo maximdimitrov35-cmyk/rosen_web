@@ -9,6 +9,8 @@ export interface Env {
   FIREBASE_API_KEY: string;
   FIREBASE_AUTH_DOMAIN?: string;
   ROSEN_ADMIN_EMAILS?: string;
+  ROSEN_EMAIL_ADDRESS?: string;
+  ROSEN_EMAIL_APP_PASSWORD?: string;
   GROQ_API_KEY: string;
   FIREBASE_SERVICE_ACCOUNT: string;
 }
@@ -17,14 +19,14 @@ type Json = null | boolean | number | string | Date | Json[] | { [k: string]: Js
 
 let cachedToken: { token: string; expires: number; key: string } | null = null;
 
-async function accessToken(env: Env): Promise<string> {
+export async function accessToken(env: Env): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
-  if (cachedToken && cachedToken.key === sa.client_email && cachedToken.expires - 120 > now) {
+  if (cachedToken && cachedToken.key === sa.client_email + ":v2" && cachedToken.expires - 120 > now) {
     return cachedToken.token;
   }
   const key = await importPKCS8(sa.private_key, "RS256");
-  const assertion = await new SignJWT({ scope: "https://www.googleapis.com/auth/datastore" })
+  const assertion = await new SignJWT({ scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/cloud-platform" })
     .setProtectedHeader({ alg: "RS256", typ: "JWT" })
     .setIssuer(sa.client_email)
     .setSubject(sa.client_email)
@@ -39,7 +41,7 @@ async function accessToken(env: Env): Promise<string> {
   });
   if (!res.ok) throw new Error(`Google token exchange failed (${res.status})`);
   const data = (await res.json()) as { access_token: string; expires_in: number };
-  cachedToken = { token: data.access_token, expires: now + data.expires_in, key: sa.client_email };
+  cachedToken = { token: data.access_token, expires: now + data.expires_in, key: sa.client_email + ":v2" };
   return data.access_token;
 }
 
