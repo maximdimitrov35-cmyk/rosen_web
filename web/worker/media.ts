@@ -65,6 +65,12 @@ export async function generateImage(env: Env & { AI: Ai }, prompt: string): Prom
   return image;
 }
 
+export class BusyError extends Error {
+  constructor() {
+    super("busy");
+  }
+}
+
 /** PDFs (and anything with them) go to Google's Gemini API, like Streamlit. */
 export async function analyzeWithGoogle(env: Env, prompt: string, files: Upload[]): Promise<string> {
   if (!env.GOOGLE_API_KEY) throw new Error("GOOGLE_API_KEY is not set");
@@ -72,13 +78,24 @@ export async function analyzeWithGoogle(env: Env, prompt: string, files: Upload[
     .filter((f) => f.kind !== "text")
     .map((f) => ({ inline_data: { mime_type: f.mime, data: f.data } }));
   parts.push({ text: prompt });
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${DOC_MODEL}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": env.GOOGLE_API_KEY },
-    body: JSON.stringify({ contents: [{ role: "user", parts }] }),
-  });
-  const data = (await res.json().catch(() => ({}))) as any;
-  if (!res.ok) throw new Error(`Google ${res.status}: ${String(data?.error?.message || "").slice(0, 200)}`);
+  const body = JSON.stringify({ contents: [{ role: "user", parts }] });
+  let res: Response | null = null;
+  let data: any = {};
+  // Google sometimes answers 503 "high demand" / 429 for a moment: wait and try again (3 tries in total).
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, attempt * 2000));
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${DOC_MODEL}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": env.GOOGLE_API_KEY },
+      body,
+    });
+    data = await res.json().catch(() => ({}));
+    if (res.ok || (res.status !== 503 && res.status !== 429 && res.status !== 500)) break;
+  }
+  if (!res!.ok) {
+    if (res!.status === 503 || res!.status === 429) throw new BusyError();
+    throw new Error(`Google ${res!.status}: ${String(data?.error?.message || "").slice(0, 200)}`);
+  }
   return (data?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || "").join("").trim();
 }
 

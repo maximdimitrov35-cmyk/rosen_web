@@ -4,6 +4,7 @@ import { Bytes, Firestore, serverTime, toFields, type Env } from "./firestore";
 import {
   STORE_LIMIT_B64,
   VISION_MODEL,
+  BusyError,
   analyzeWithGoogle,
   cleanUploads,
   generateImage,
@@ -367,6 +368,8 @@ async function answer(
         return ndjson([{ t: text }, { done: true, seconds: seconds(), ...extraDone }]);
       } catch (err) {
         console.error("Document analysis failed", String(err));
+        if (err instanceof BusyError)
+          return fail("😮‍💨 Google's PDF reader is really busy right now. Give it a minute and try again.", 503);
         const why = String(err instanceof Error ? err.message : err).replace(/key=[^&\s]+/gi, "key=…").slice(0, 160);
         return fail(`Rosen couldn't read that document this time. Please try again. (Details: ${why})`, 502);
       }
