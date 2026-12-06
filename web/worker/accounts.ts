@@ -255,7 +255,7 @@ export async function guestUse(
   db: Firestore,
   env: Env,
   token: string,
-  want: { files: number; images: number },
+  want: { files: number; images: number; weatherWait?: boolean; resume?: boolean },
 ): Promise<{ error?: string; status?: number; usage?: GuestUsage }> {
   const ended = { error: "Your guest session ended. Start a new one.", status: 401 };
   const [id, sig] = String(token || "").split(".");
@@ -271,6 +271,23 @@ export async function guestUse(
       images: Number(doc.data.images || 0),
       files: Number(doc.data.files || 0),
     };
+    if (want.resume) {
+      // Answering the weather question the guest already asked (and paid for) once their
+      // location arrives. Only allowed once, right after the "allow location" reply.
+      if (doc.data.weather_wait !== true) return { error: "Ask Росен about the weather again.", status: 400, usage };
+      try {
+        await db.commit([
+          {
+            update: { name: doc.name, fields: toFields({ weather_wait: false }) },
+            updateMask: { fieldPaths: ["weather_wait"] },
+            currentDocument: { updateTime: doc.updateTime },
+          },
+        ]);
+        return { usage };
+      } catch {
+        continue;
+      }
+    }
     if (usage.messages >= GUEST_MESSAGE_LIMIT)
       return { error: `You've used all ${GUEST_MESSAGE_LIMIT} guest messages for this session. Create a free account to keep chatting with Росен.`, status: 429, usage };
     if (doc.data.last_message_at) {
@@ -285,8 +302,17 @@ export async function guestUse(
     try {
       await db.commit([
         {
-          update: { name: doc.name, fields: toFields({ messages: next.messages, images: next.images, files: next.files, last_message_at: new Date() }) },
-          updateMask: { fieldPaths: ["messages", "images", "files", "last_message_at"] },
+          update: {
+            name: doc.name,
+            fields: toFields({
+              messages: next.messages,
+              images: next.images,
+              files: next.files,
+              last_message_at: new Date(),
+              weather_wait: Boolean(want.weatherWait),
+            }),
+          },
+          updateMask: { fieldPaths: ["messages", "images", "files", "last_message_at", "weather_wait"] },
           currentDocument: { updateTime: doc.updateTime },
         },
       ]);

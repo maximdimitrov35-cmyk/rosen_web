@@ -38,8 +38,9 @@ Your main priority is helping the user accurately and clearly.
 `.trim();
 
 export const LIVE_INFO_PROMPT =
-  "LIVE INFO: You have no web search or weather tools for this message. If asked for live or current information, " +
-  "say you can't check it right now instead of guessing.";
+  "LIVE INFO: You have no tools for this message. Rosen can check live weather only when the user asks " +
+  "about the weather, so for weather tell them to just ask (e.g. \"what's the weather?\"). Rosen can't search " +
+  "the web yet: for other current information, say you can't check it right now instead of guessing.";
 
 /** Pictures are made by a separate image tool, never inside a text reply. */
 export const IMAGE_RULE_PROMPT =
@@ -53,8 +54,8 @@ export interface HistoryMessage {
 }
 
 /** Recent chat turns within a character budget (newest kept first), same rules as 3.5.5w. */
-export function trimHistory(messages: HistoryMessage[]): HistoryMessage[] {
-  const recent = messages.slice(-HISTORY_LIMIT);
+export function trimHistory(messages: HistoryMessage[], limit = HISTORY_LIMIT): HistoryMessage[] {
+  const recent = messages.slice(-limit);
   const kept: HistoryMessage[] = [];
   let used = 0;
   [...recent].reverse().forEach((m, position) => {
@@ -73,7 +74,13 @@ export function trimHistory(messages: HistoryMessage[]): HistoryMessage[] {
   return kept.reverse();
 }
 
-export function systemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean; memory: string[]; planner?: string }): string {
+export function systemPrompt(opts: {
+  isAdmin: boolean;
+  alreadyChatting: boolean;
+  memory: string[];
+  planner?: string;
+  live?: string; // live weather data instead of LIVE_INFO_PROMPT
+}): string {
   let p = ROSEN_PERSONALITY + "\n\n";
   if (opts.isAdmin) p += "CURRENT USER: This is Maxim, your creator.\n\n";
   else
@@ -89,6 +96,6 @@ export function systemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean;
     p += "PERSONAL MEMORY FOR THE CURRENT SIGNED-IN USER:\n" + opts.memory.map((m) => `- ${m}`).join("\n") + "\n\n";
   }
   if (opts.planner) p += opts.planner + "\n\n";
-  p += LIVE_INFO_PROMPT + "\n\n" + IMAGE_RULE_PROMPT;
+  p += (opts.live || LIVE_INFO_PROMPT) + "\n\n" + IMAGE_RULE_PROMPT;
   return p;
 }

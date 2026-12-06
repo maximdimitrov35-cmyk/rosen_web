@@ -11,8 +11,13 @@ import {
   prepareFile,
   sendGuestMessage,
   sendMessage,
+  transcribeAudio,
+  type LiveInfo,
+  type ReplyDone,
   type Upload,
 } from "./api";
+import { isWeatherQuestion } from "../worker/detect";
+import { askPosition, silentPosition, type Coords, type GeoState } from "./geo";
 import type { Guest, Me } from "./App";
 import UpdateLogPage from "./UpdateLogPage";
 import AdminPage from "./AdminPage";
@@ -32,6 +37,11 @@ function readingLabel(files: Upload[]): string | undefined {
   return files.length > 1 ? "Reading your files… big ones can take a minute" : "Reading your file… big ones can take a minute";
 }
 
+/** Label next to the typing dots: files, or the weather check. */
+function replyLabel(content: string, files: Upload[]): string | undefined {
+  return readingLabel(files) ?? (isWeatherQuestion(content, files.length > 0) ? WEATHER_LABEL : undefined);
+}
+
 interface Message {
   id: string;
   role: "user" | "assistant";
@@ -47,6 +57,20 @@ interface Message {
 }
 
 const MAX_CHATS = 12;
+const WEATHER_LABEL = "Checking the weather…";
+const VOICE_MAX_SECONDS = 120;
+const VOICE_MAX_BYTES = 10 * 1024 * 1024;
+const canRecord = () =>
+  typeof window !== "undefined" && typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+const pickAudioType = () =>
+  ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg"].find((t) => {
+    try {
+      return MediaRecorder.isTypeSupported(t);
+    } catch {
+      return false;
+    }
+  }) || "";
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const isImageName = (name: string) => /\.(png|jpe?g)$/i.test(name);
 const jpg = (b64: string) => `data:image/jpeg;base64,${b64}`;
 const fileIcon = (name: string) => (/\.pdf$/i.test(name) ? "📄" : /\.(py|json|csv|md)$/i.test(name) ? "🧾" : "📝");
@@ -106,6 +130,147 @@ export default function ChatApp({
   const usage = guest?.usage;
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const messagesRef = useRef<Message[]>([]);
+  messagesRef.current = messages;
+
+  // ---- Weather: location only from the browser's permission, kept in memory ----
+  const coordsRef = useRef<Coords | null>(null);
+  const geoStateRef = useRef<GeoState>("unknown");
+  useEffect(() => {
+    const apply = (r: { state: GeoState; coords?: Coords }) => {
+      geoStateRef.current = r.state;
+      coordsRef.current = r.state === "granted" && r.coords ? r.coords : r.state === "denied" ? null : coordsRef.current;
+    };
+    silentPosition((state) => {
+      geoStateRef.current = state;
+      if (state === "granted") askPosition(10000).then(apply);
+      if (state === "denied") coordsRef.current = null;
+    }).then(apply);
+  }, []);
+
+  async function liveInfo(content: string, files: Upload[]): Promise<LiveInfo> {
+    if (!isWeatherQuestion(content, files.length > 0)) return {};
+    if (!coordsRef.current && geoStateRef.current === "granted") {
+      const r = await askPosition(10000);
+      geoStateRef.current = r.state;
+      if (r.coords) coordsRef.current = r.coords;
+    }
+    return { geo: coordsRef.current, geoState: geoStateRef.current };
+  }
+
+  /** After the "allow location" reply: show the browser's pop-up, then answer the waiting question. */
+  async function afterReply(done: ReplyDone, content: string, chatId: string | null) {
+    if (!done.needLocation || done.blocked) return;
+    const r = await askPosition();
+    geoStateRef.current = r.state;
+    if (r.state !== "granted" || !r.coords) return;
+    coordsRef.current = r.coords;
+    const replyId = `a-${Date.now()}`;
+    setMessages((m) => [...m, { id: replyId, role: "assistant", content: "", streaming: true, reading: WEATHER_LABEL }]);
+    setSending(true);
+    const live: LiveInfo = { geo: r.coords, geoState: "granted", resume: true };
+    try {
+      if (guest) {
+        const history = messagesRef.current.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
+        const res = await sendGuestMessage(guest.token, history, content, [], replyHandlers(replyId), live);
+        finishReply(replyId);
+        if (res.usage) onGuestUpdate?.({ ...guest, usage: res.usage });
+      } else if (chatId) {
+        await sendMessage(chatId, content, [], replyHandlers(replyId), live);
+        finishReply(replyId);
+      }
+    } catch (e: any) {
+      setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
+      setError(e.message);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  // ---- 3.5w Rosen Voice (signed-in only): record → transcript in the message box ----
+  const voiceOn = !isGuest && canRecord();
+  const [voice, setVoice] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [recSeconds, setRecSeconds] = useState(0);
+  const [transcriptShown, setTranscriptShown] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const stopTracks = () => {
+    streamRef.current?.getTracks().forEach((tr) => tr.stop());
+    streamRef.current = null;
+    if (timerRef.current) window.clearInterval(timerRef.current);
+    timerRef.current = null;
+  };
+  useEffect(() => () => {
+    try {
+      recorderRef.current?.state === "recording" && recorderRef.current.stop();
+    } catch {
+      /* already stopped */
+    }
+    stopTracks();
+  }, []);
+
+  async function startRecording() {
+    setError("");
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e: any) {
+      setError(
+        e?.name === "NotAllowedError" || e?.name === "SecurityError"
+          ? "🎙️ Rosen needs your microphone. Tap the 🔒 next to the address bar, allow Microphone, then try again."
+          : "🎙️ Rosen couldn't find a microphone on this device.",
+      );
+      return;
+    }
+    streamRef.current = stream;
+    const type = pickAudioType();
+    const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
+    rec.onstop = async () => {
+      stopTracks();
+      const blob = new Blob(chunks, { type: rec.mimeType || type || "audio/webm" });
+      if (blob.size > VOICE_MAX_BYTES) {
+        setVoice("idle");
+        return setError("That recording is too long. Try a shorter one.");
+      }
+      setVoice("transcribing");
+      try {
+        const text = (await transcribeAudio(blob)).trim();
+        if (text) {
+          setInput((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+          setTranscriptShown(true);
+          setTimeout(() => {
+            const el = inputRef.current;
+            if (!el) return;
+            el.style.height = "auto";
+            el.style.height = Math.min(el.scrollHeight, 200) + "px";
+            el.focus();
+          }, 0);
+        }
+      } catch (e: any) {
+        setError(e.message);
+      } finally {
+        setVoice("idle");
+      }
+    };
+    recorderRef.current = rec;
+    rec.start(1000);
+    setRecSeconds(0);
+    setVoice("recording");
+    timerRef.current = window.setInterval(() => {
+      setRecSeconds((s) => {
+        if (s + 1 >= VOICE_MAX_SECONDS && rec.state === "recording") rec.stop();
+        return s + 1;
+      });
+    }, 1000);
+  }
+
+  function toggleRecording() {
+    if (voice === "recording") recorderRef.current?.state === "recording" && recorderRef.current.stop();
+    else if (voice === "idle") startRecording();
+  }
 
   const activeChat = chats.find((c) => c.id === activeId);
 
@@ -207,6 +372,7 @@ export default function ChatApp({
     if (!content) content = "Please analyze the attached file(s).";
     setError("");
     setSending(true);
+    setTranscriptShown(false);
     if (text === undefined) {
       setInput("");
       setPending([]);
@@ -223,9 +389,12 @@ export default function ChatApp({
       }
       const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
       const replyId = `a-${Date.now()}`;
-      setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: readingLabel(files) }]);
-      const done = await sendMessage(chatId, content, files, replyHandlers(replyId));
+      const live = await liveInfo(content, files);
+      setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files) }]);
+      const done = await sendMessage(chatId, content, files, replyHandlers(replyId), live);
       finishReply(replyId, done.caption);
+      const resumeChat = chatId;
+      if (done.needLocation) setTimeout(() => afterReply(done, content, resumeChat), 0);
       // Pick up the generated title (made in the background on the first message).
       setTimeout(refreshChats, 1500);
     } catch (e: any) {
@@ -243,12 +412,14 @@ export default function ChatApp({
   async function sendAsGuest(content: string, files: Upload[]) {
     const history = messages.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
     const replyId = `a-${Date.now()}`;
-    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content, files }, { id: replyId, role: "assistant", content: "", streaming: true, reading: readingLabel(files) }]);
+    const live = await liveInfo(content, files);
+    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content, files }, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files) }]);
     setActiveId("guest");
     try {
-      const done = await sendGuestMessage(guest!.token, history, content, files, replyHandlers(replyId));
+      const done = await sendGuestMessage(guest!.token, history, content, files, replyHandlers(replyId), live);
       finishReply(replyId, done.caption);
       if (done.usage) onGuestUpdate?.({ ...guest!, usage: done.usage });
+      if (done.needLocation) setTimeout(() => afterReply(done, content, null), 0);
     } catch (e: any) {
       setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
       if (e.status === 401) {
@@ -530,6 +701,22 @@ export default function ChatApp({
               {preparing > 0 && <div className="pending-item busy"><div className="spinner tiny" /> Preparing…</div>}
             </div>
           )}
+          {voiceOn && transcriptShown && input.trim() && (
+            <div className="voice-note">
+              <span>🎙️ Your transcript is in the message box. Edit it if you like, then send.</span>
+              <button
+                aria-label="Remove the transcript"
+                title="Remove the transcript and record again"
+                onClick={() => {
+                  setInput("");
+                  setTranscriptShown(false);
+                  if (inputRef.current) inputRef.current.style.height = "auto";
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
           <div className="composer">
             <input
               ref={fileRef}
@@ -571,6 +758,26 @@ export default function ChatApp({
                 }
               }}
             />
+            {voiceOn && (
+              <button
+                className={`mic ${voice}`}
+                onClick={toggleRecording}
+                disabled={voice === "transcribing" || (sending && voice === "idle")}
+                aria-label={voice === "recording" ? "Stop recording" : "Record a voice message"}
+                title={voice === "recording" ? "Tap to stop" : voice === "transcribing" ? "Turning your voice into text…" : "Speak your message"}
+              >
+                {voice === "recording" ? (
+                  <><span className="rec-dot" /> {clock(recSeconds)}</>
+                ) : voice === "transcribing" ? (
+                  <div className="spinner tiny" />
+                ) : (
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="9" y="2" width="6" height="12" rx="3" />
+                    <path d="M5 10a7 7 0 0014 0M12 17v5M8 22h8" />
+                  </svg>
+                )}
+              </button>
+            )}
             <button className="send" onClick={() => send()} disabled={sending || preparing > 0 || (!input.trim() && !pending.length)} aria-label="Send">↑</button>
           </div>
           <div className="fineprint">Росен can make mistakes. Check anything important.</div>

@@ -498,3 +498,13 @@ textarea.field { min-height: 70px; resize: vertical; }
 .quick-toggle { width: 100%; display: flex; justify-content: space-between; align-items: center; background: transparent; border: 1px solid rgba(255,255,255,0.08); color: inherit; font: inherit; font-size: 14px; padding: 9px 12px; border-radius: 10px; cursor: pointer; }
 .quick-toggle:hover { border-color: rgba(167,139,250,0.4); }
 .quick-list { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 2px 6px; }
+
+/* Phase 5: voice (mic) */
+.mic { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; height: 40px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted, inherit); cursor: pointer; font: inherit; font-size: 13px; }
+.mic:hover:not(:disabled) { color: var(--text); border-color: var(--accent-2); }
+.mic:disabled { opacity: .5; cursor: default; }
+.mic.recording { color: #fff; background: #ef4444; border-color: #ef4444; animation: micpulse 1.2s ease-in-out infinite; font-variant-numeric: tabular-nums; }
+.mic .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+@keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,.55); } 50% { box-shadow: 0 0 0 8px rgba(239,68,68,0); } }
+.voice-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted, inherit); padding: 6px 10px; margin-bottom: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+.voice-note button { background: transparent; border: none; color: inherit; cursor: pointer; font-size: 14px; padding: 2px 6px; }

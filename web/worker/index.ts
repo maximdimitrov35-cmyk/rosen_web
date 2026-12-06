@@ -29,6 +29,8 @@ import {
   updateEvent,
   updateTask,
 } from "./planner";
+import { isWeatherQuestion } from "./detect";
+import { LEAN_HISTORY_LIMIT, LOCATION_BLOCKED_TEXT, LOCATION_NEEDED_TEXT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
   MAIN_MODEL,
@@ -101,6 +103,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, moderation });
   }
   if (moderation.blocked) return fail(moderation.message, 403, { moderation });
+
+  // 3.5w Rosen Voice: speech-to-text for signed-in users (guests never reach this point).
+  if (pathname === "/api/transcribe" && method === "POST") return transcribe(request, env);
 
   // Admin moderation (Phase 3). The admin check happens here on the server, for every call.
   if (pathname.startsWith("/api/admin/")) {
@@ -258,14 +263,25 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // POST /api/chats/:id/send — save the user message, stream Rosen's reply, save it
   if (sub === "send" && method === "POST") {
-    const body = (await request.json().catch(() => ({}))) as { content?: string; files?: unknown; tz?: string };
+    const body = (await request.json().catch(() => ({}))) as {
+      content?: string;
+      files?: unknown;
+      tz?: string;
+      geo?: unknown;
+      geoState?: string;
+      resume?: boolean;
+    };
     const uploads = cleanUploads(body.files);
     if (uploads.error) return fail(uploads.error);
     let content = String(body.content || "").trim();
     if (!content && uploads.files.length) content = "Please analyze the attached file(s).";
     if (!content) return fail("Type a message first.");
     if (content.length > 20000) return fail("That message is too long.");
-    return sendMessage(db, env, ctx, user, chatPath, content, uploads.files, body.tz);
+    return sendMessage(db, env, ctx, user, chatPath, content, uploads.files, body.tz, {
+      geo: cleanGeo(body.geo),
+      geoState: String(body.geoState || ""),
+      resume: body.resume === true,
+    });
   }
 
   return fail("Not found", 404);
@@ -385,7 +401,11 @@ async function sendMessage(
   content: string,
   files: Upload[] = [],
   tz?: string,
+  live: LiveOpts = { geo: null, geoState: "", resume: false },
 ) {
+  // Weather questions get a lean prompt: live forecast, last 6 messages, no memory/tasks/calendar.
+  const weather = isWeatherQuestion(content, files.length > 0);
+  if (live.resume && !(weather && live.geo)) return fail("Ask Росен about the weather again.");
   const [chat, history, memoryDoc, planner] = await Promise.all([
     db.get(chatPath),
     db.query(chatPath, "messages", {
@@ -393,12 +413,12 @@ async function sendMessage(
       limit: 15,
       select: ["role", "content", "sequence"],
     }),
-    db.get(`users/${user.uid}/memory/profile`),
-    plannerContext(db, user.uid, tz).catch(() => ""),
+    weather ? Promise.resolve(null) : db.get(`users/${user.uid}/memory/profile`),
+    weather ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
   ]);
   if (!chat) return fail("That chat no longer exists.", 404);
 
-  const past: HistoryMessage[] = history
+  let past: HistoryMessage[] = history
     .reverse()
     .filter((d) => d.data.role === "user" || d.data.role === "assistant")
     .map((d) => ({ role: d.data.role, content: String(d.data.content || "") }));
@@ -406,14 +426,89 @@ async function sendMessage(
     .filter((s: unknown) => typeof s === "string" && s.trim())
     .slice(0, 30);
 
-  await saveMessage(db, chatPath, "user", content, { files });
+  if (live.resume) past = dropLocationReply(past, content);
+  else await saveMessage(db, chatPath, "user", content, { files });
   const isFirstMessage = past.length === 0;
-  const system = systemPrompt({ isAdmin: user.isAdmin, alreadyChatting: past.some((p) => p.role === "assistant"), memory, planner });
-  const after = isFirstMessage ? () => generateTitle(db, env, chatPath, content) : undefined;
+  const after = isFirstMessage && !live.resume ? () => generateTitle(db, env, chatPath, content) : undefined;
   const save = async (full: string, seconds: number | null, image?: string) => {
     if (full.trim() || image) await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image });
   };
-  return answer(env, ctx, system, past, content, files, save, after);
+  if (weather && !live.geo) {
+    // Same reply as Streamlit; it's saved like any other answer.
+    const blocked = live.geoState === "denied";
+    const text = blocked ? LOCATION_BLOCKED_TEXT : LOCATION_NEEDED_TEXT;
+    if (after) ctx.waitUntil(after());
+    await save(text, 0);
+    return ndjson([{ t: text }, { done: true, seconds: 0, needLocation: true, blocked }]);
+  }
+  const alreadyChatting = past.some((p) => p.role === "assistant");
+  const system = systemPrompt({
+    isAdmin: user.isAdmin,
+    alreadyChatting,
+    memory,
+    planner,
+    live: weather ? await weatherContext(live.geo!, content) : undefined,
+  });
+  return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after);
+}
+
+interface LiveOpts {
+  geo: Geo | null;
+  geoState: string;
+  resume: boolean; // answering a waiting weather question now that the location arrived
+}
+
+/** Drops the "allow location" reply (and the question before it) from the history when resuming. */
+function dropLocationReply(past: HistoryMessage[], question: string): HistoryMessage[] {
+  const out = [...past];
+  const last = out[out.length - 1];
+  if (last?.role === "assistant" && last.content.startsWith("I do not have a location provided")) out.pop();
+  const prev = out[out.length - 1];
+  if (prev?.role === "user" && prev.content.trim() === question.trim()) out.pop();
+  return out;
+}
+
+const AUDIO_EXT: Record<string, string> = {
+  "audio/webm": "webm",
+  "audio/ogg": "ogg",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/aac": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+};
+const VOICE_MAX_BYTES = 10 * 1024 * 1024;
+
+/** Forwards a recording to Groq whisper-large-v3 (language auto-detected) and returns the text. */
+async function transcribe(request: Request, env: Env): Promise<Response> {
+  const type = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const ext = AUDIO_EXT[type];
+  if (!ext) return fail("Rosen couldn't hear that one. Please try recording again.", 415);
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > VOICE_MAX_BYTES) return fail("That recording is too long. Try a shorter one.", 413);
+  const audio = await request.arrayBuffer();
+  if (audio.byteLength > VOICE_MAX_BYTES) return fail("That recording is too long. Try a shorter one.", 413);
+  if (audio.byteLength < 200) return fail("Rosen didn't catch any words. Please try recording again.");
+  const form = new FormData();
+  form.append("file", new File([audio], `voice.${ext}`, { type }));
+  form.append("model", "whisper-large-v3");
+  form.append("temperature", "0");
+  form.append("response_format", "json");
+  const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.GROQ_API_KEY}` },
+    body: form,
+  });
+  if (res.status === 429) return fail(RATE_LIMIT_MESSAGE, 429);
+  if (!res.ok) {
+    console.error("Whisper error", res.status, maskSecrets(await res.text().catch(() => "")));
+    return fail("Rosen couldn't hear that one. Please try recording again.", 502);
+  }
+  const data = (await res.json().catch(() => ({}))) as { text?: string };
+  const text = String(data.text || "").trim();
+  if (!text) return fail("Rosen didn't catch any words. Please try recording again.");
+  return json({ text });
 }
 
 /** Picks the right route for a message: files → vision/docs, "make an image" → Workers AI, else chat. */
@@ -575,13 +670,34 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
   if (!content) return fail("Type a message first.");
   if (content.length > 8000) return fail("That message is too long.");
   const wantsImage = !uploads.files.length && isImageRequest(content);
-  const use = await guestUse(db, env, String(body.token || ""), { files: uploads.files.length, images: wantsImage ? 1 : 0 });
+  const weather = isWeatherQuestion(content, uploads.files.length > 0);
+  const geo = cleanGeo(body.geo);
+  const resume = body.resume === true;
+  if (resume && !(weather && geo)) return fail("Ask Росен about the weather again.");
+  // Weather counts as one of the 20 messages; answering it once the location arrives doesn't count again.
+  const use = await guestUse(db, env, String(body.token || ""), {
+    files: uploads.files.length,
+    images: wantsImage ? 1 : 0,
+    weatherWait: weather && !geo,
+    resume,
+  });
   if (use.error) return fail(use.error, use.status || 400, { usage: use.usage });
-  const past: HistoryMessage[] = (Array.isArray(body.history) ? body.history : [])
+  if (weather && !geo) {
+    const blocked = String(body.geoState || "") === "denied";
+    return ndjson([{ t: blocked ? LOCATION_BLOCKED_TEXT : LOCATION_NEEDED_TEXT }, { done: true, seconds: 0, needLocation: true, blocked, usage: use.usage }]);
+  }
+  let past: HistoryMessage[] = (Array.isArray(body.history) ? body.history : [])
     .slice(-15)
     .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
     .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 8000) }));
-  const system = systemPrompt({ isAdmin: false, alreadyChatting: past.some((p) => p.role === "assistant"), memory: [] });
+  if (resume) past = dropLocationReply(past, content);
+  if (weather) past = past.slice(-LEAN_HISTORY_LIMIT);
+  const system = systemPrompt({
+    isAdmin: false,
+    alreadyChatting: past.some((p) => p.role === "assistant"),
+    memory: [],
+    live: weather ? await weatherContext(geo!, content) : undefined,
+  });
   return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage });
 }
 

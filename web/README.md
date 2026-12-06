@@ -78,3 +78,23 @@ Signed-in users get **✅ Tasks** and **📅 Calendar** buttons in the sidebar. 
 **Rosen in chat:** each signed-in message adds a small read-only summary to Rosen's prompt: up to 8 open tasks plus events in the next 7 days, capped at about 1,400 characters to fit Groq's free-plan budget. The browser sends its timezone with each message. Rosen can't change tasks or events from chat yet.
 
 Nothing to set up in Cloudflare or Firebase.
+
+## Phase 5: Weather + Voice (5 Dec 2026)
+
+Search is not part of this phase (dropped for now).
+
+**Weather** (works for guests too, counts as one of their 20 messages)
+- Location comes only from the browser's own location permission (low accuracy), rounded to ~1 km, kept in page memory, sent with weather questions only, never stored on the server.
+- The page checks the permission silently on load. The browser pop-up only appears after a weather question when there's no location yet.
+- No location: Rosen replies with Streamlit's exact message ("I do not have a location provided…"), or the 🔒 hint if location is blocked. If the user then taps Allow, the waiting question is answered automatically (not saved twice, not counted twice for guests).
+- Forecast from Open-Meteo (free, no key), cached by Cloudflare for 10 minutes per rounded location. 3 days unless a week/weekend/weekday is named, then 7. °F/mph for US timezones, otherwise °C/km/h.
+- Weather questions use a lean prompt: last 6 messages, no memory, no tasks/calendar.
+- Typing label: "Checking the weather…".
+
+**Voice** (signed-in only, hidden for guests)
+- Mic button next to Send. Tap to record (red, pulsing, timer), tap again to stop; stops by itself at 2 minutes. Max 10 MB.
+- `POST /api/transcribe` (sign-in + moderation checked) forwards the audio to Groq `whisper-large-v3`; the language is auto-detected, so Bulgarian stays Bulgarian.
+- The transcript goes into the message box (not sent) with a ✕ to clear it.
+- Friendly errors: mic blocked (🔒 hint), no words heard, too long, and Groq's rate limit ("catching its breath").
+
+No new secrets or settings needed (uses `GROQ_API_KEY`).

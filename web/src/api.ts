@@ -96,10 +96,39 @@ async function streamPost(path: string, body: unknown, hdrs: Record<string, stri
   return result;
 }
 
+/** Live info sent with a message: the browser's approximate location (never stored). */
+export interface LiveInfo {
+  geo?: { lat: number; lon: number } | null;
+  geoState?: string;
+  resume?: boolean; // answer the waiting weather question now that the location arrived
+}
+
+export interface ReplyDone {
+  seconds?: number;
+  caption?: string;
+  needLocation?: boolean;
+  blocked?: boolean;
+  usage?: GuestUsage;
+}
+
 /** Sends a message (with optional files) and streams Rosen's reply. */
-export async function sendMessage(chatId: string, content: string, files: Upload[], h: StreamHandlers): Promise<{ seconds?: number; caption?: string }> {
+export async function sendMessage(chatId: string, content: string, files: Upload[], h: StreamHandlers, live: LiveInfo = {}): Promise<ReplyDone> {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return streamPost(`/api/chats/${chatId}/send`, { content, files, tz }, await headers(), h);
+  return streamPost(`/api/chats/${chatId}/send`, { content, files, tz, ...live }, await headers(), h);
+}
+
+/** 3.5w Rosen Voice: sends a recording, gets back the words (in the language spoken). */
+export async function transcribeAudio(audio: Blob): Promise<string> {
+  const token = await auth?.currentUser?.getIdToken();
+  const type = (audio.type || "audio/webm").split(";")[0];
+  const res = await fetch("/api/transcribe", {
+    method: "POST",
+    headers: { "content-type": type, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: audio,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error || "Rosen couldn't hear that one. Please try recording again.", res.status, data);
+  return String(data.text || "");
 }
 
 /** Guest message: nothing is saved, so the recent turns are sent along. */
@@ -109,8 +138,9 @@ export async function sendGuestMessage(
   content: string,
   files: Upload[],
   h: StreamHandlers,
-): Promise<{ usage?: GuestUsage; caption?: string }> {
-  return streamPost("/api/guest/send", { token, history, content, files }, { "content-type": "application/json" }, h);
+  live: LiveInfo = {},
+): Promise<ReplyDone> {
+  return streamPost("/api/guest/send", { token, history, content, files, ...live }, { "content-type": "application/json" }, h);
 }
 
 // ---------- Saved images / attachments (loaded only when a message is shown) ----------
