@@ -516,3 +516,11 @@ textarea.field { min-height: 70px; resize: vertical; }
 .search-toggle .search-label { line-height: 1; }
 .sources a { display: inline-block; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
 .sources a:hover { border-color: var(--accent-2); }
+
+/* Phones: keep the 🔎 button icon-only (still purple when on) so the message box keeps its width */
+@media (max-width: 768px) {
+  .search-toggle .search-label { display: none; }
+  .search-toggle { width: 40px; min-width: 40px; padding: 0; }
+  .composer { gap: 8px; }
+  .composer textarea { min-width: 80px; }
+}
