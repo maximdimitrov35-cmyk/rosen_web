@@ -158,33 +158,13 @@ export default function ChatApp({
     return { geo: coordsRef.current, geoState: geoStateRef.current };
   }
 
-  /** After the "allow location" reply: show the browser's pop-up, then answer the waiting question. */
-  async function afterReply(done: ReplyDone, content: string, chatId: string | null) {
+  /** After the "allow location" reply: show the browser's pop-up and remember the location.
+   *  Rosen does NOT answer on its own; the user asks again once they've allowed it. */
+  async function afterReply(done: ReplyDone, _content: string, _chatId: string | null) {
     if (!done.needLocation || done.blocked) return;
     const r = await askPosition();
     geoStateRef.current = r.state;
-    if (r.state !== "granted" || !r.coords) return;
-    coordsRef.current = r.coords;
-    const replyId = `a-${Date.now()}`;
-    setMessages((m) => [...m, { id: replyId, role: "assistant", content: "", streaming: true, reading: WEATHER_LABEL }]);
-    setSending(true);
-    const live: LiveInfo = { geo: r.coords, geoState: "granted", resume: true };
-    try {
-      if (guest) {
-        const history = messagesRef.current.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
-        const res = await sendGuestMessage(guest.token, history, content, [], replyHandlers(replyId), live);
-        finishReply(replyId);
-        if (res.usage) onGuestUpdate?.({ ...guest, usage: res.usage });
-      } else if (chatId) {
-        await sendMessage(chatId, content, [], replyHandlers(replyId), live);
-        finishReply(replyId);
-      }
-    } catch (e: any) {
-      setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
-      setError(e.message);
-    } finally {
-      setSending(false);
-    }
+    if (r.state === "granted" && r.coords) coordsRef.current = r.coords;
   }
 
   // ---- 3.5w Rosen Voice (signed-in only): record → transcript in the message box ----
