@@ -16,7 +16,7 @@ import {
   type ReplyDone,
   type Upload,
 } from "./api";
-import { isWeatherQuestion } from "../worker/detect";
+import { isSearchQuestion, isWeatherQuestion, looksLikeImageRequest } from "../worker/detect";
 import { askPosition, silentPosition, type Coords, type GeoState } from "./geo";
 import type { Guest, Me } from "./App";
 import UpdateLogPage from "./UpdateLogPage";
@@ -37,9 +37,22 @@ function readingLabel(files: Upload[]): string | undefined {
   return files.length > 1 ? "Reading your files… big ones can take a minute" : "Reading your file… big ones can take a minute";
 }
 
-/** Label next to the typing dots: files, or the weather check. */
-function replyLabel(content: string, files: Upload[]): string | undefined {
-  return readingLabel(files) ?? (isWeatherQuestion(content, files.length > 0) ? WEATHER_LABEL : undefined);
+/** Label next to the typing dots: files, the web search, or the weather check (same rules as the Worker). */
+function replyLabel(content: string, files: Upload[], searchOn = false): string | undefined {
+  const reading = readingLabel(files);
+  if (reading) return reading;
+  const weather = !searchOn && isWeatherQuestion(content, false);
+  if (!weather && !looksLikeImageRequest(content) && (searchOn || isSearchQuestion(content, false))) return SEARCH_LABEL;
+  return weather ? WEATHER_LABEL : undefined;
+}
+
+/** "bbc.co.uk" from a source link, for the little source bubbles. */
+function siteName(url?: string): string {
+  try {
+    return new URL(url || "").hostname.replace(/^www\./i, "");
+  } catch {
+    return "";
+  }
 }
 
 interface Message {
@@ -58,6 +71,7 @@ interface Message {
 
 const MAX_CHATS = 12;
 const WEATHER_LABEL = "Checking the weather…";
+const SEARCH_LABEL = "Searching the web…";
 const VOICE_MAX_SECONDS = 120;
 const VOICE_MAX_BYTES = 10 * 1024 * 1024;
 const canRecord = () =>
@@ -114,6 +128,7 @@ export default function ChatApp({
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [searchOn, setSearchOn] = useState(false); // 🔎 stays on until tapped off, like ChatGPT
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
@@ -149,6 +164,7 @@ export default function ChatApp({
   }, []);
 
   async function liveInfo(content: string, files: Upload[]): Promise<LiveInfo> {
+    if (searchOn && !files.length) return { search: true }; // the 🔎 button wins over weather
     if (!isWeatherQuestion(content, files.length > 0)) return {};
     if (!coordsRef.current && geoStateRef.current === "granted") {
       const r = await askPosition(10000);
@@ -342,8 +358,14 @@ export default function ChatApp({
     onDelta: (delta: string) => setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, content: msg.content + delta } : msg))),
     onImage: (img: string) => setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, image: img, type: "image" } : msg))),
   });
-  const finishReply = (replyId: string, caption?: string) =>
-    setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, streaming: false, content: caption && msg.image ? caption : msg.content } : msg)));
+  const finishReply = (replyId: string, caption?: string, sources?: ReplyDone["sources"]) =>
+    setMessages((m) =>
+      m.map((msg) =>
+        msg.id === replyId
+          ? { ...msg, streaming: false, content: caption && msg.image ? caption : msg.content, ...(sources?.length ? { sources } : {}) }
+          : msg,
+      ),
+    );
 
   async function send(text?: string) {
     const files = text === undefined ? pending : [];
@@ -370,9 +392,9 @@ export default function ChatApp({
       const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
       const replyId = `a-${Date.now()}`;
       const live = await liveInfo(content, files);
-      setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files) }]);
+      setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
       const done = await sendMessage(chatId, content, files, replyHandlers(replyId), live);
-      finishReply(replyId, done.caption);
+      finishReply(replyId, done.caption, done.sources);
       const resumeChat = chatId;
       if (done.needLocation) setTimeout(() => afterReply(done, content, resumeChat), 0);
       // Pick up the generated title (made in the background on the first message).
@@ -393,11 +415,11 @@ export default function ChatApp({
     const history = messages.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
     const replyId = `a-${Date.now()}`;
     const live = await liveInfo(content, files);
-    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content, files }, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files) }]);
+    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content, files }, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
     setActiveId("guest");
     try {
       const done = await sendGuestMessage(guest!.token, history, content, files, replyHandlers(replyId), live);
-      finishReply(replyId, done.caption);
+      finishReply(replyId, done.caption, done.sources);
       if (done.usage) onGuestUpdate?.({ ...guest!, usage: done.usage });
       if (done.needLocation) setTimeout(() => afterReply(done, content, null), 0);
     } catch (e: any) {
@@ -657,7 +679,9 @@ export default function ChatApp({
                 {m.sources && m.sources.length > 0 && (
                   <div className="sources">
                     {m.sources.slice(0, 6).map((s, i) => (
-                      <a key={i} href={s.url} target="_blank" rel="noreferrer" title={s.title}>{s.label || s.title || "Source"}</a>
+                      <a key={i} href={s.url} target="_blank" rel="noopener noreferrer" title={s.title || siteName(s.url)}>
+                        🔗 {s.label || siteName(s.url) || s.title || "Source"}
+                      </a>
                     ))}
                   </div>
                 )}
@@ -717,7 +741,7 @@ export default function ChatApp({
             <textarea
               ref={inputRef}
               rows={1}
-              placeholder={pending.length ? "Add a message (optional)…" : "Message Росен…"}
+              placeholder={pending.length ? "Add a message (optional)…" : searchOn ? "Search the web…" : "Message Росен…"}
               onPaste={(e) => {
                 const files = Array.from(e.clipboardData.files || []);
                 if (files.length) {
@@ -738,6 +762,22 @@ export default function ChatApp({
                 }
               }}
             />
+            <button
+              className={`search-toggle${searchOn ? " on" : ""}`}
+              onClick={() => {
+                setSearchOn((v) => !v);
+                inputRef.current?.focus();
+              }}
+              aria-pressed={searchOn}
+              aria-label={searchOn ? "Web search is on. Tap to turn it off" : "Search the web"}
+              title={searchOn ? "Web search is on — every message searches the web. Tap to turn off." : "Search the web for your next messages"}
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="7" />
+                <path d="M21 21l-4.3-4.3" />
+              </svg>
+              {searchOn && <span className="search-label">Search</span>}
+            </button>
             {voiceOn && (
               <button
                 className={`mic ${voice}`}

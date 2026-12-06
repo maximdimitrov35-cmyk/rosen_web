@@ -98,3 +98,12 @@ Search is not part of this phase (dropped for now).
 - Friendly errors: mic blocked (🔒 hint), no words heard, too long, and Groq's rate limit ("catching its breath").
 
 No new secrets or settings needed (uses `GROQ_API_KEY`).
+
+## Phase 5b — Web search (6 Dec 2026)
+
+- **Two ways to search:** the 🔎 button in the chat box (stays on, highlighted, until you tap it off — every message searches while it's on, and it wins over weather), or automatic detection of clearly "needs the web" messages (latest/news/who won/price of/stock price/release date/"search for…", or "what/who … right now/today" questions that aren't about *you*). Weather questions still go to weather; messages with files or picture requests never search.
+- **Lean request:** Groq `openai/gpt-oss-20b` with the built-in `browser_search` tool, `tool_choice: "required"`, `reasoning_effort: "low"`, not streamed. Only a short Rosen prompt (with today's date), the last 2 messages (shortened to 600 chars) and the question — no memory, tasks or calendar — so it stays under Groq's free 8K tokens/minute.
+- **No fallback chat call** (that's what produced Streamlit's "Tool choice is none, but model called a tool"). If the search fails, Rosen says so with a `Details:` line showing Groq's real error (keys masked). Groq 429/503 gets one automatic retry (honours `retry-after` up to 5 s, else 3 s), then the usual "catching its breath" message.
+- **Sources:** citation marks like 【2†L6-L10】 are stripped; up to 6 deduped http(s) pages from `executed_tools` (or `annotations`) show as 🔗 site bubbles (title on hover, new tab) and are saved in the message's `sources` field as `[{url, title}]`, the same shape Streamlit uses — so they show on both sites.
+- **Guests:** search works for guests and counts as 1 of their 20 messages.
+- Code: `worker/search.ts` (request, retry, citation stripping, source extraction), `worker/detect.ts` (`isSearchQuestion`, shared with the browser for the "Searching the web…" label). No new secrets.

@@ -29,7 +29,8 @@ import {
   updateEvent,
   updateTask,
 } from "./planner";
-import { isWeatherQuestion } from "./detect";
+import { isSearchQuestion, isWeatherQuestion } from "./detect";
+import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { LEAN_HISTORY_LIMIT, LOCATION_BLOCKED_TEXT, LOCATION_NEEDED_TEXT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
@@ -37,6 +38,7 @@ import {
   MAX_CHATS,
   RATE_LIMIT_MESSAGE,
   TITLE_MODEL,
+  searchSystemPrompt,
   systemPrompt,
   trimHistory,
   type HistoryMessage,
@@ -270,6 +272,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       geo?: unknown;
       geoState?: string;
       resume?: boolean;
+      search?: boolean;
     };
     const uploads = cleanUploads(body.files);
     if (uploads.error) return fail(uploads.error);
@@ -281,6 +284,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       geo: cleanGeo(body.geo),
       geoState: String(body.geoState || ""),
       resume: body.resume === true,
+      search: body.search === true,
     });
   }
 
@@ -328,6 +332,7 @@ interface SaveExtra {
   timing?: number | null;
   image?: string; // base64 JPEG (generated image)
   files?: Upload[]; // user attachments
+  sources?: Source[]; // web search pages, same {url, title} shape as Streamlit
 }
 
 function utf8ToB64(s: string) {
@@ -369,7 +374,7 @@ async function saveMessage(db: Firestore, chatPath: string, role: string, conten
               type,
               image: extra.image && extra.image.length <= STORE_LIMIT_B64 ? new Bytes(extra.image) : null,
               timing: extra.timing ?? null,
-              sources: [],
+              sources: (extra.sources || []).map((s) => ({ url: s.url, title: s.title })),
               attachment_count: files.length,
             }),
           },
@@ -404,7 +409,10 @@ async function sendMessage(
   live: LiveOpts = { geo: null, geoState: "", resume: false },
 ) {
   // Weather questions get a lean prompt: live forecast, last 6 messages, no memory/tasks/calendar.
-  const weather = isWeatherQuestion(content, files.length > 0);
+  // The 🔎 Search button wins over weather; searches are even leaner (last 2 messages, nothing else).
+  const weather = !live.search && isWeatherQuestion(content, files.length > 0);
+  const searching = !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
+  const lean = weather || searching;
   if (live.resume && !(weather && live.geo)) return fail("Ask Росен about the weather again.");
   const [chat, history, memoryDoc, planner] = await Promise.all([
     db.get(chatPath),
@@ -413,8 +421,8 @@ async function sendMessage(
       limit: 15,
       select: ["role", "content", "sequence"],
     }),
-    weather ? Promise.resolve(null) : db.get(`users/${user.uid}/memory/profile`),
-    weather ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
+    lean ? Promise.resolve(null) : db.get(`users/${user.uid}/memory/profile`),
+    lean ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
   ]);
   if (!chat) return fail("That chat no longer exists.", 404);
 
@@ -430,8 +438,8 @@ async function sendMessage(
   else await saveMessage(db, chatPath, "user", content, { files });
   const isFirstMessage = past.length === 0;
   const after = isFirstMessage && !live.resume ? () => generateTitle(db, env, chatPath, content) : undefined;
-  const save = async (full: string, seconds: number | null, image?: string) => {
-    if (full.trim() || image) await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image });
+  const save = async (full: string, seconds: number | null, image?: string, sources?: Source[]) => {
+    if (full.trim() || image) await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image, sources });
   };
   if (weather && !live.geo) {
     // Same reply as Streamlit; it's saved like any other answer.
@@ -442,6 +450,10 @@ async function sendMessage(
     return ndjson([{ t: text }, { done: true, seconds: 0, needLocation: true, blocked }]);
   }
   const alreadyChatting = past.some((p) => p.role === "assistant");
+  if (searching) {
+    const system = searchSystemPrompt({ isAdmin: user.isAdmin, alreadyChatting, tz });
+    return answer(env, ctx, system, past, content, files, save, after, {}, { search: true });
+  }
   const system = systemPrompt({
     isAdmin: user.isAdmin,
     alreadyChatting,
@@ -456,6 +468,7 @@ interface LiveOpts {
   geo: Geo | null;
   geoState: string;
   resume: boolean; // answering a waiting weather question now that the location arrived
+  search?: boolean; // the 🔎 Search button was on
 }
 
 /** Drops the "allow location" reply (and the question before it) from the history when resuming. */
@@ -519,9 +532,10 @@ async function answer(
   past: HistoryMessage[],
   content: string,
   files: Upload[],
-  save: (full: string, seconds: number | null, image?: string) => Promise<void>,
+  save: (full: string, seconds: number | null, image?: string, sources?: Source[]) => Promise<void>,
   after?: () => Promise<void>,
   extraDone: Record<string, unknown> = {},
+  opts: { search?: boolean } = {},
 ): Promise<Response> {
   if (after) ctx.waitUntil(after());
   const started = Date.now();
@@ -574,6 +588,22 @@ async function answer(
     } catch (err) {
       console.error("Image generation failed", String(err));
       return fail("Росен could not generate the image. Please try again.", 502);
+    }
+  }
+
+  if (opts.search) {
+    // One lean, non-streamed browser_search call. No fallback chat call: if it fails, say so.
+    const messages = [{ role: "system", content: system }, ...searchHistory(past), { role: "user", content }];
+    try {
+      const { text, sources } = await runSearch(env, messages);
+      await save(text, seconds(), undefined, sources);
+      return ndjson([{ t: text }, { done: true, seconds: seconds(), sources, ...extraDone }]);
+    } catch (err) {
+      if (err instanceof SearchError && err.rateLimited) return fail(RATE_LIMIT_MESSAGE, 429, extraDone);
+      const detail = (err instanceof SearchError ? err.detail : maskSecrets(String(err))).replace(/`/g, "'");
+      console.error("Search failed", detail);
+      const text = "🔎 Rosen couldn't search the web this time. Please try again in a moment.\n\nDetails: `" + detail + "`";
+      return ndjson([{ t: text }, { done: true, seconds: seconds(), searchFailed: true, ...extraDone }]); // not saved
     }
   }
 
@@ -670,7 +700,9 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
   if (!content) return fail("Type a message first.");
   if (content.length > 8000) return fail("That message is too long.");
   const wantsImage = !uploads.files.length && isImageRequest(content);
-  const weather = isWeatherQuestion(content, uploads.files.length > 0);
+  const forceSearch = body.search === true;
+  const weather = !forceSearch && isWeatherQuestion(content, uploads.files.length > 0);
+  const searching = !weather && !uploads.files.length && !wantsImage && (forceSearch || isSearchQuestion(content, false));
   const geo = cleanGeo(body.geo);
   const resume = body.resume === true;
   if (resume && !(weather && geo)) return fail("Ask Росен about the weather again.");
@@ -692,6 +724,10 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
     .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 8000) }));
   if (resume) past = dropLocationReply(past, content);
   if (weather) past = past.slice(-LEAN_HISTORY_LIMIT);
+  if (searching) {
+    const system = searchSystemPrompt({ isAdmin: false, alreadyChatting: past.some((p) => p.role === "assistant"), tz: typeof body.tz === "string" ? body.tz : undefined });
+    return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { search: true });
+  }
   const system = systemPrompt({
     isAdmin: false,
     alreadyChatting: past.some((p) => p.role === "assistant"),

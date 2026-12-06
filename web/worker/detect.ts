@@ -33,3 +33,33 @@ return Boolean(message) && WEATHER_PATTERN.test(message);
 export function isWeatherQuestion(message: string, hasFiles = false): boolean {
   return !hasFiles && !looksLikeImageRequest(message) && isWeatherRequest(message);
 }
+
+// ---- Web search detection (based on Streamlit's SEARCH_PATTERN, tightened to avoid false hits) ----
+// Dropped on purpose: bare "right now", "currently", "this week", "recent(ly)" and "online" — they fire on
+// everyday chat ("I'm tired right now", "I have exams this week", "what's on my calendar this week").
+// Those time words only count when they're part of a question about the world (see SEARCH_TIME_QUESTION).
+export const SEARCH_PATTERN = words(
+"(?<!binary |linear |depth-first |breadth-first |word |image )search(?: for| up| the web| online| it)?|" +
+"look (?:it )?up|google it|on the internet|on the web|latest|(?<!good |bad |great |some |sad |happy )news|headlines|" +
+"price of|stock price|how much (?:is|are|does|do) .{1,40}(?:cost|worth)|exchange rate|" +
+"who won|who is winning|who's winning|final score|live score|score of|scores? (?:of|in|for) the|" +
+"election results?|release date|" +
+"търси|потърси|новини|последни(?:те)? новини|актуалн[\\p{L}]*|busca|buscar|noticias|cherche|actualités",
+);
+const SEARCH_TIME_QUESTION = new RegExp(
+  `(?<!${L})(?:what|who|which|when|where|how|is|are|was|did|does)(?!${L}).{0,60}(?<!${L})(?:right now|currently|today|this week|these days|recently|at the moment)(?!${L})`,
+  "iu",
+);
+/** Personal/planner questions stay with Rosen's own planner, not the web. */
+const PERSONAL = new RegExp(`(?<!${L})(?:my|i|i'm|me|our)(?!${L})`, "iu");
+
+export function isSearchRequest(message: string): boolean {
+  if (!message) return false;
+  if (SEARCH_PATTERN.test(message)) return true;
+  return SEARCH_TIME_QUESTION.test(message) && !PERSONAL.test(message);
+}
+
+/** A text-only, non-picture, non-weather message that sounds like it needs the web. */
+export function isSearchQuestion(message: string, hasFiles = false): boolean {
+  return !hasFiles && !looksLikeImageRequest(message) && !isWeatherRequest(message) && isSearchRequest(message);
+}

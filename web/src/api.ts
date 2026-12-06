@@ -101,6 +101,7 @@ export interface LiveInfo {
   geo?: { lat: number; lon: number } | null;
   geoState?: string;
   resume?: boolean; // answer the waiting weather question now that the location arrived
+  search?: boolean; // the 🔎 Search button is on: search the web for this message
 }
 
 export interface ReplyDone {
@@ -109,6 +110,8 @@ export interface ReplyDone {
   needLocation?: boolean;
   blocked?: boolean;
   usage?: GuestUsage;
+  sources?: { url: string; title: string }[]; // pages a web search used
+  searchFailed?: boolean;
 }
 
 /** Sends a message (with optional files) and streams Rosen's reply. */
@@ -140,7 +143,8 @@ export async function sendGuestMessage(
   h: StreamHandlers,
   live: LiveInfo = {},
 ): Promise<ReplyDone> {
-  return streamPost("/api/guest/send", { token, history, content, files, ...live }, { "content-type": "application/json" }, h);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return streamPost("/api/guest/send", { token, history, content, files, tz, ...live }, { "content-type": "application/json" }, h);
 }
 
 // ---------- Saved images / attachments (loaded only when a message is shown) ----------

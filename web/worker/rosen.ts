@@ -38,9 +38,9 @@ Your main priority is helping the user accurately and clearly.
 `.trim();
 
 export const LIVE_INFO_PROMPT =
-  "LIVE INFO: You have no tools for this message. Rosen can check live weather only when the user asks " +
-  "about the weather, so for weather tell them to just ask (e.g. \"what's the weather?\"). Rosen can't search " +
-  "the web yet: for other current information, say you can't check it right now instead of guessing.";
+  "LIVE INFO: You have no tools for this message. Rosen can check live weather when the user asks about the weather, " +
+  "and can search the web when they ask to search or tap the 🔎 Search button. If they need current information you " +
+  "don't have, don't guess and don't say you lack internet access: tell them to ask you to search for it.";
 
 /** Pictures are made by a separate image tool, never inside a text reply. */
 export const IMAGE_RULE_PROMPT =
@@ -97,5 +97,28 @@ export function systemPrompt(opts: {
   }
   if (opts.planner) p += opts.planner + "\n\n";
   p += (opts.live || LIVE_INFO_PROMPT) + "\n\n" + IMAGE_RULE_PROMPT;
+  return p;
+}
+
+/** Short prompt for a web-search reply: no memory, tasks or calendar, so the request stays small. */
+export function searchSystemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean; tz?: string }): string {
+  let today: string;
+  try {
+    today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: opts.tz || "UTC" });
+  } catch {
+    today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  }
+  let p =
+    "You are Росен AI (Rosen), an AI assistant created by Maxim: confident, practical, straightforward, friendly, " +
+    "lightly humorous. Never claim to be human. Default to English unless the user writes in another language.\n\n";
+  p += opts.isAdmin
+    ? "CURRENT USER: This is Maxim, your creator.\n\n"
+    : "CURRENT USER: This is NOT Maxim. Never call them Maxim or assume they created you.\n\n";
+  p += opts.alreadyChatting
+    ? "GREETING RULE: The conversation is already going. Do NOT start with a greeting; answer directly.\n\n"
+    : "GREETING RULE: This is the first reply in this chat, so a short greeting is fine.\n\n";
+  p +=
+    `WEB SEARCH: Today is ${today}. Use the browser_search tool, then answer concisely using what you found. ` +
+    "Briefly name your sources in plain words. If the results don't answer it, say so instead of guessing.";
   return p;
 }
