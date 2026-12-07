@@ -1,109 +1,123 @@
-# Rosen AI 5.0w (Cloudflare)
+# Rosen AI 5.0w
 
-React app + one Cloudflare Worker. Same Firebase and Groq as the Streamlit app, so accounts and chats carry over.
+**Rosen** (Росен) is a personal AI chat assistant with its own personality and memory. It also has tasks, a calendar, web search, weather, voice input, image generation and file reading. Version 5.0w is a rebuild of Rosen as a **React app plus one Cloudflare Worker**. It uses the same Firebase project (accounts, chats, tasks, moderation) and the same Groq models as before, so every existing account and chat carried over.
 
-**Phase 1 (this folder today):** sign in (Google or email/password, existing accounts), saved chats (open, rename, delete, 8-chat limit), new chats with auto titles, streaming replies with Rosen's personality, memory, greeting rule and token limits, and moderation enforced on the server (banned/suspended screens, warning banner). Not here yet: sign-up, guest mode, voice, weather/search, images, files, tasks, calendar, Hash Pass, admin page.
+> **The Streamlit version (rosenai.streamlit.app) is retired.** It was deleted in December 2026, and this Cloudflare app is now the only Rosen. Firestore field names still match what Streamlit used, which is why old chats, pictures, tasks and moderation records all show up here.
 
-## Cloudflare setup (Workers → Create → Import a repository)
-- Repository: `rosen_cloud_test`, branch: `rosen-5`
-- Project name: `rosen-ai`
-- Root directory: `web`
-- Build command: `npm run build`
-- Deploy command: `npx wrangler deploy`
+Live at **rosen-ai.maximdimitrov35.workers.dev**.
 
-## Settings (Worker → Settings → Variables and Secrets)
-Text: `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY` (Firebase web API key), `ROSEN_ADMIN_EMAILS` (comma separated), optional `FIREBASE_AUTH_DOMAIN`.
-Secret: `GROQ_API_KEY`, `FIREBASE_SERVICE_ACCOUNT` (the whole service-account JSON, same as Streamlit's secret).
+---
 
-## Firebase
-Authentication → Settings → Authorized domains → add `rosen-ai.<subdomain>.workers.dev`.
+## Features
 
-## Local
-`npm install`, put settings in `.dev.vars`, then `npm run build && npx wrangler dev`.
+| Area | What it does |
+|---|---|
+| **Sign-in** | Google, or email + password, using existing Firebase accounts. Sign-up uses an emailed 6-digit code. *Forgot password* and *add a password* to a Google-only account also work by code. |
+| **Guest mode** | No account needed. Guests get 20 messages, 2 images and 3 uploads per session, with a 3 s cooldown, all counted on the server. Nothing is saved. |
+| **Chats** | Up to 12 saved chats per user (open, rename, delete), auto titles, and replies that stream word by word. Rosen's memory is extracted in the background. It greets only on the first reply of a chat. |
+| **Interactive chats** | Replies can include tickable checklists, quizzes, progress bars, cards, sortable tables, bar/line/pie charts, step diagrams, and **Add as task / Add to calendar** buttons. Ticks and answers are saved per message. See [below](#interactive-chats). |
+| **Images & files** | Attach, paste or drop PNG/JPG/PDF/TXT/PY/CSV/JSON/MD. Screenshots are read by Groq vision. PDFs are read by Google Gemma. Text or code over 20K characters (up to 600K) is read by Gemini Flash-Lite. "Make an image…" uses Workers AI flux, and a follow-up like "make it green" redraws the latest picture. |
+| **Web search** | A 🔎 toggle plus auto-detection of questions that need the web. Shows up to 6 source bubbles and the real error in *Details* if it fails. |
+| **Weather** | Uses the browser's own location permission, which is never stored, with forecasts from Open-Meteo. Available to guests too. |
+| **Voice** | A mic button transcribes speech with Groq Whisper and auto-detects the language. The transcript goes into the message box and isn't sent automatically. Signed-in users only. |
+| **Tasks & Calendar** | A fully custom planner with no Google sync: tasks with due dates and priority, and a Month/Week/Day calendar with drag/resize and repeats. Rosen sees upcoming items when it answers. |
+| **Moderation** | Warnings, suspensions and bans are enforced on the server for every request. Admins get a 🛡️ Moderation page to warn, suspend, ban or unban, with a log. |
+| **Update Log** | 📜 The version history, word for word. |
 
+## Stack
 
-## Phase 2: accounts + guests
+- **Frontend:** Vite + React 19 + TypeScript (`src/`). Markdown goes through `marked` + `DOMPurify`. The only client SDK is Firebase Auth.
+- **Backend:** one Cloudflare Worker (`worker/`). It serves the built app from `dist/` and handles everything under `/api/*`. It talks to Firestore and Identity Toolkit over REST with a service account, and verifies Firebase ID tokens with `jose`.
+- **AI:**
+  - Groq: `openai/gpt-oss-120b` for chat, `openai/gpt-oss-20b` for search and titles, `qwen/qwen3.8-27b` for vision, `whisper-large-v3` for voice.
+  - Google: `gemma-4-26b-a4b-it` for PDFs and `gemini-3.1-flash-lite` for big files.
+  - Cloudflare Workers AI: `flux-1-schnell` for images.
+- **Email:** Gmail SMTP from the Worker (`cloudflare:sockets`), sending from rosen.ai.noreply@gmail.com.
 
-New secret (copy from Streamlit's `ROSEN_EMAIL_APP_PASSWORD`):
+```
+web/
+  src/        React app (ChatApp, TasksPage, CalendarPage, AdminPage, UpdateLogPage, Login …)
+    blocks.ts      interactive block parser/validator (shared with the Worker)
+    RichReply.tsx  renders a reply: Markdown + interactive blocks
+  worker/     Cloudflare Worker (index.ts routes, rosen.ts prompts, search, media, planner, admin, mail …)
+  wrangler.jsonc
+```
 
-- `ROSEN_EMAIL_APP_PASSWORD` (Secret): the Gmail app password for rosen.ai.noreply@gmail.com
-- optional `ROSEN_EMAIL_ADDRESS` (Text) if the sender ever changes
+## Local development
 
-Sign-up, forgot password and add-a-password use the same codes and Firestore
-`email_verifications` documents as Streamlit 3.7w (10 min, 5 tries, 60 s resend,
-3 per 15 min). Guests get 20 messages per session (3 s cooldown), counted on the
-server in `guest_sessions`; guest chats are never saved.
+```bash
+npm install
+# create .dev.vars with the variables/secrets listed below (never commit it)
+npm run build && npx wrangler dev     # full app + API on http://localhost:8787
+npm run typecheck                     # tsc -b
+```
 
-## 5.0w: images, files and screenshots (12 chats)
+`npm run dev` runs only the Vite frontend, which has no API. Use `wrangler dev` to get the API.
 
-- **Make an image**: messages like "make a picture of…" use Workers AI `flux-1-schnell` through the existing `AI` binding (same Cloudflare account). No new setting.
-- **Screenshots/photos** (PNG/JPG, max 3 per message): shrunk in the browser to JPEG ≤1600px, then read by Groq vision `qwen/qwen3.8-27b`.
-- **Text/code files** (TXT/PY/CSV/JSON/MD): added to the prompt.
-- **PDFs**: read by Google `gemma-4-26b-a4b-it`. Needs a new Cloudflare **Secret** `GOOGLE_API_KEY` (same value as Streamlit's).
-- Saved like Streamlit (`type` image/screenshots, `image` bytes, `attachments` subcollection), so old pictures show in the new site and new ones show in the old site.
-- Guests: 2 images + 3 uploads per session. Chat limit is now 12.
+## Deploy
 
-## Phase 3 — admin moderation page
+- Cloudflare Worker **`rosen-ai`** is connected to this GitHub repo. It **auto-deploys on every push to the `rosen-5` branch** (root directory `web`, build `npm run build`, deploy `npx wrangler deploy`).
+- Manual deploy: `npm run deploy`.
+- In Firebase, go to Authentication → Settings → Authorized domains, and make sure the `workers.dev` address is listed (needed for Google sign-in).
+- `wrangler.jsonc` has `keep_vars: true`, so a deploy never wipes the settings in the dashboard.
 
-- Admins (emails in `ROSEN_ADMIN_EMAILS`) see **🛡️ Moderation** in the sidebar. Every `/api/admin/*` call re-checks
-  the admin email on the server and returns 403 for anyone else.
-- Users tab: every Firebase Auth account (Identity Toolkit `accounts:batchGet`, up to 3,000) with status badge
-  (Active / N warnings / Suspended until … / Banned), last sign-in, search by email/name/UID, filters.
-- Actions per user, each with a reason and a confirm step: **Warn**, **Suspend** (1–365 days), **Ban**, **Unban / lift**.
-  Admins can't moderate themselves or other admins.
-- Same Firestore data as the Streamlit app's `apply_moderation_action()`: `user_moderation/{uid}` (merge-written:
-  `status`, `reason`, `expires_at`, `warnings` (+1), `last_warning`, `last_warning_at`, `suspended_at`, `banned_at`,
-  `unbanned_at`, `updated_at`, `uid`, `email`) and an audit entry in `user_moderation/{uid}/actions`
-  (`action`, `reason`, `target_uid`, `target_email`, `admin_uid`, `admin_email`, `created_at`, `duration_days`).
-- Log tab: latest 40 actions across the 25 most recently moderated users (no extra Firestore index needed).
-- An expired suspension is lifted in Firestore on the user's next request, like Streamlit does.
-- Nothing new to set up in Cloudflare or Firebase.
+## Variables and secrets
 
-## Phase 4: Tasks + Calendar (fully custom, no Google sync)
+Set these in Cloudflare → Worker → Settings → Variables and Secrets, or in `.dev.vars` locally. **Names only. Values never go in the repo.**
 
-Signed-in users get **✅ Tasks** and **📅 Calendar** buttons in the sidebar. Guests don't see them, and the Worker refuses guests anyway because every route needs a signed-in user.
+| Name | Type | Used for |
+|---|---|---|
+| `FIREBASE_PROJECT_ID` | Text | Firebase project (Auth + Firestore) |
+| `FIREBASE_API_KEY` | Text | Firebase web API key (public by design, sent to the browser) |
+| `ROSEN_ADMIN_EMAILS` | Text | Admin emails, comma separated |
+| `GROQ_API_KEY` | Secret | Chat, search, vision, voice, titles, memory |
+| `FIREBASE_SERVICE_ACCOUNT` | Secret | Service-account JSON for Firestore / Identity Toolkit |
+| `ROSEN_EMAIL_APP_PASSWORD` | Secret | Gmail app password for sign-up / reset codes |
+| `GOOGLE_API_KEY` | Secret | PDFs (Gemma) and big files (Gemini Flash-Lite) |
 
-**Data (Firestore, private per user, through the Worker's service account):**
-- Tasks: `users/{uid}/tasks`, the **same collection and fields as the Streamlit app** (`text`, `done`, `deadline` timestamp or null, `created_at`), so tasks show up in both apps. New optional fields `priority` (`none|low|medium|high`) and `has_time` (false = date-only, stored at 23:59 local) are ignored by Streamlit.
-- Events: `users/{uid}/calendar_events` (Streamlit reserved this collection name but never used it, because it read Google Calendar instead). Fields: `title`, `all_day`, `start`/`end` (timestamps, timed events), `start_date`/`end_date` (`YYYY-MM-DD`, inclusive, all-day events), `color`, `location`, `notes`, `repeat` (`none|daily|weekly|monthly|yearly`), `created_at`, `updated_at`.
-- Only single-field ordering is used, so **no Firestore composite index is needed**.
-- Limits: 500 tasks, 1,000 events per user.
+Optional: `FIREBASE_AUTH_DOMAIN` (Text, defaults to `<project>.firebaseapp.com`) and `ROSEN_EMAIL_ADDRESS` (Text, defaults to the noreply Gmail). The `AI` binding (Workers AI) is in `wrangler.jsonc`.
 
-**API:** `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/:id`, `GET/POST /api/events`, `PATCH/DELETE /api/events/:id`.
+## Firestore layout
 
-**Tasks page:** quick-add (Enter, Today/Tomorrow/Next week chips, optional date + time, priority), sections Overdue / Today / Upcoming / No deadline / Completed (collapsible), priority colour bars, animated tick, click a task to edit it inline, delete with a 5-second Undo, search and priority filters.
+| Path | What |
+|---|---|
+| `users/{uid}/chats/{chatId}` | Chat (`title`, `updated_at`, …) |
+| `…/messages/{msgId}` | `role`, `content`, `type`, `sequence`, `sources`, `image`, `timing`, `ui_state` (interactive state) |
+| `…/messages/{msgId}/attachments` | Screenshot bytes for a message |
+| `users/{uid}/memory/profile` | Rosen's memory items |
+| `users/{uid}/tasks` | `text`, `done`, `deadline`, `created_at`, `priority`, `has_time` |
+| `users/{uid}/calendar_events` | `title`, `all_day`, `start`/`end` or `start_date`/`end_date`, `color`, `location`, `notes`, `repeat` |
+| `user_moderation/{uid}` (+ `/actions`) | Moderation status and audit log |
+| `email_verifications`, `guest_sessions` | Sign-up/reset codes, and guest counters |
 
-**Calendar page:** Month / Week / Day, weeks start on Sunday, Today and ‹ › buttons (keyboard: ← → T M W D, Esc). Click a day or time slot to create an event, click an event for its card (Edit / Delete with Undo). In week/day view, drag an event to move it (also across days) and drag its bottom edge to resize it (15-minute steps). Repeats are expanded in the browser; editing, dragging or deleting a repeating event changes the whole series. Tasks with due dates appear as tickable chips. On phones the month view shows dots plus an agenda for the selected day. All times use the browser's timezone.
+Only single-field ordering is used, so no composite indexes are needed.
 
-**Rosen in chat:** each signed-in message adds a small read-only summary to Rosen's prompt: up to 8 open tasks plus events in the next 7 days, capped at about 1,400 characters to fit Groq's free-plan budget. The browser sends its timezone with each message. Rosen can't change tasks or events from chat yet.
+## Interactive chats
 
-Nothing to set up in Cloudflare or Firebase.
+Rosen writes a block on its own lines as `[[ROSEN_NAME]]{JSON}[[/ROSEN_NAME]]`. The browser turns it into UI using plain React components: everything is shown as text, and the model's output is never inserted as HTML. A block that is malformed, unknown or invalid is **shown as normal text**, so nothing breaks. While a reply is still streaming, an unfinished block shows a small "Building something interactive…" placeholder instead of raw JSON.
 
-## Phase 5: Weather + Voice (5 Dec 2026)
+| Block | JSON | UI |
+|---|---|---|
+| `CHECKLIST` | `{"title","items":["…"]}` | Tickable list with a done count and bar |
+| `QUIZ` | `{"title","questions":[{"question","options":[…],"answer":"option text, letter or index","explanation"}]}` | Clickable answers, instant ✓/✗ with the explanation, score, *Try again* |
+| `PROGRESS` | `{"label","value","max"}` | Progress bar |
+| `CARD` | `{"title","body","metrics":[{"label","value"}]}` | Card with metric tiles |
+| `TABLE` | `{"headers":[…],"rows":[[…]]}` | Table that sorts when you tap a header and scrolls sideways on phones |
+| `CHART` | `{"type":"bar\|line\|pie","title","labels":[…],"series":[{"name","values":[…]}],"unit"}` | Horizontal bars, SVG line chart (tap for values), donut pie |
+| `DIAGRAM` | `{"title","steps":[{"label","note"}],"cycle"}` | Numbered flow with arrows; tap a step for its note |
+| `TASK` | `{"text","due":"YYYY-MM-DD[THH:MM]","priority"}` | **Add as task** button that writes to `users/{uid}/tasks` |
+| `EVENT` | `{"title","start","end","location","notes"}` (all-day: `"start":"YYYY-MM-DD"`) | **Add to calendar** button that writes to `users/{uid}/calendar_events` |
 
-Search is not part of this phase (dropped for now).
+The old Streamlit `CALENDAR_ACTION` (create) and `TASK` (`action:"create"`) markers are also accepted.
 
-**Weather** (works for guests too, counts as one of their 20 messages)
-- Location comes only from the browser's own location permission (low accuracy), rounded to ~1 km, kept in page memory, sent with weather questions only, never stored on the server.
-- The page checks the permission silently on load. The browser pop-up only appears after a weather question when there's no location yet.
-- No location: Rosen replies with Streamlit's exact message ("I do not have a location provided…"), or the 🔒 hint if location is blocked. If the user then taps Allow, the waiting question is answered automatically (not saved twice, not counted twice for guests).
-- Forecast from Open-Meteo (free, no key), cached by Cloudflare for 10 minutes per rounded location. 3 days unless a week/weekend/weekday is named, then 7. °F/mph for US timezones, otherwise °C/km/h.
-- Weather questions use a lean prompt: last 6 messages, no memory, no tasks/calendar.
-- Typing label: "Checking the weather…".
+- **Limits:** at most 3 blocks per reply (prompt rule); tables up to 12 × 60; quizzes up to 10 questions with 2–6 options; checklists up to 30 items; charts up to 24 labels and 4 series.
+- **Task/calendar buttons** do nothing until the user taps them, and they only work when signed in. Guests see a disabled "Sign in to add" button. Rosen is told never to claim it added something.
+- **Saved state:** ticks, quiz answers and "added" are stored on the message as `ui_state.b<blockIndex>`. The browser saves them with `PATCH /api/chats/:id/messages/:mid/ui` (debounced, and the server validates the key and value). For guests, the state stays in page memory only.
+- **Prompt cost:** the block spec adds about 1,400 characters (~350 tokens) to normal chat requests. It isn't sent with weather or search requests. A *quiz mode* note is added only when the message asks to be quizzed.
+- Code: `src/blocks.ts` (parser + validation, also used by the Worker), `src/RichReply.tsx` (components), `worker/rosen.ts` (`interactivePrompt`), `worker/detect.ts` (`isQuizRequest`).
 
-**Voice** (signed-in only, hidden for guests)
-- Mic button next to Send. Tap to record (red, pulsing, timer), tap again to stop; stops by itself at 2 minutes. Max 10 MB.
-- `POST /api/transcribe` (sign-in + moderation checked) forwards the audio to Groq `whisper-large-v3`; the language is auto-detected, so Bulgarian stays Bulgarian.
-- The transcript goes into the message box (not sent) with a ✕ to clear it.
-- Friendly errors: mic blocked (🔒 hint), no words heard, too long, and Groq's rate limit ("catching its breath").
+## Notes
 
-No new secrets or settings needed (uses `GROQ_API_KEY`).
-
-## Phase 5b — Web search (6 Dec 2026)
-
-- **Two ways to search:** the 🔎 button in the chat box (stays on, highlighted, until you tap it off — every message searches while it's on, and it wins over weather), or automatic detection of clearly "needs the web" messages (latest/news/who won/price of/stock price/release date/"search for…", or "what/who … right now/today" questions that aren't about *you*). Weather questions still go to weather; messages with files or picture requests never search.
-- **Lean request:** Groq `openai/gpt-oss-20b` with the built-in `browser_search` tool, `tool_choice: "required"`, `reasoning_effort: "low"`, not streamed. Only a short Rosen prompt (with today's date), the last 2 messages (shortened to 600 chars) and the question — no memory, tasks or calendar — so it stays under Groq's free 8K tokens/minute.
-- **No fallback chat call** (that's what produced Streamlit's "Tool choice is none, but model called a tool"). If the search fails, Rosen says so with a `Details:` line showing Groq's real error (keys masked). Groq 429/503 gets one automatic retry (honours `retry-after` up to 5 s, else 3 s), then the usual "catching its breath" message.
-- **Sources:** citation marks like 【2†L6-L10】 are stripped; up to 6 deduped http(s) pages from `executed_tools` (or `annotations`) show as 🔗 site bubbles (title on hover, new tab) and are saved in the message's `sources` field as `[{url, title}]`, the same shape Streamlit uses — so they show on both sites.
-- **Guests:** search works for guests and counts as 1 of their 20 messages.
-- Code: `worker/search.ts` (request, retry, citation stripping, source extraction), `worker/detect.ts` (`isSearchQuestion`, shared with the browser for the "Searching the web…" label). No new secrets.
+- Moderation is enforced in the Worker for every signed-in request, not just in the UI.
+- Weather location is rounded to about 1 km, kept in page memory and sent only with weather questions. If location is missing, Rosen asks for permission and then waits for the user to ask again.
+- Groq rate limits (429) show a friendly "Rosen is catching its breath…" message.

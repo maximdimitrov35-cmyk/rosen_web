@@ -9,6 +9,7 @@ import {
   loadSavedAttachments,
   loadSavedImage,
   prepareFile,
+  saveUiState,
   sendGuestMessage,
   sendMessage,
   transcribeAudio,
@@ -23,6 +24,8 @@ import UpdateLogPage from "./UpdateLogPage";
 import AdminPage from "./AdminPage";
 import TasksPage from "./TasksPage";
 import CalendarPage from "./CalendarPage";
+import RichReply from "./RichReply";
+import type { UiState, UiValue } from "./blocks";
 
 interface Chat {
   id: string;
@@ -67,6 +70,8 @@ interface Message {
   reading?: string; // "Reading your file…" while Rosen works on an upload
   image?: string; // base64 JPEG, for images made in this session
   files?: Upload[]; // files attached in this session
+  savedId?: string; // Firestore id of the saved reply (for saving ticks/quiz answers)
+  ui?: UiState; // interactive state: checklist ticks, quiz answers, "added" buttons
 }
 
 const MAX_CHATS = 12;
@@ -98,7 +103,7 @@ const QUICK_LINKS: [string, string][] = [
 marked.setOptions({ breaks: true, gfm: true });
 
 function renderMarkdown(text: string) {
-  // Rosen's old Streamlit-only blocks ([[ROSEN_CARD]] etc.) are shown as plain text for now.
+  // Interactive [[ROSEN_…]] blocks are pulled out first by <RichReply>; only plain text reaches here.
   return { __html: DOMPurify.sanitize(marked.parse(text || "") as string) };
 }
 
@@ -298,8 +303,8 @@ export default function ChatApp({
     setMessagesLoading(true);
     setMessages([]);
     try {
-      const data = await api<{ messages: Message[] }>(`/api/chats/${id}/messages`);
-      setMessages(data.messages);
+      const data = await api<{ messages: (Message & { ui_state?: UiState })[] }>(`/api/chats/${id}/messages`);
+      setMessages(data.messages.map(({ ui_state, ...m }) => ({ ...m, savedId: m.id, ui: ui_state || {} })));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -358,14 +363,36 @@ export default function ChatApp({
     onDelta: (delta: string) => setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, content: msg.content + delta } : msg))),
     onImage: (img: string) => setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, image: img, type: "image" } : msg))),
   });
-  const finishReply = (replyId: string, caption?: string, sources?: ReplyDone["sources"]) =>
+  const finishReply = (replyId: string, caption?: string, sources?: ReplyDone["sources"], savedId?: string) =>
     setMessages((m) =>
       m.map((msg) =>
         msg.id === replyId
-          ? { ...msg, streaming: false, content: caption && msg.image ? caption : msg.content, ...(sources?.length ? { sources } : {}) }
+          ? {
+              ...msg,
+              streaming: false,
+              content: caption && msg.image ? caption : msg.content,
+              ...(sources?.length ? { sources } : {}),
+              ...(savedId ? { savedId } : {}),
+            }
           : msg,
       ),
     );
+
+  // ---- Interactive chats: ticks, quiz answers and "Added" buttons ----
+  // Signed in: saved on the message in Firestore (debounced). Guests: kept in page memory only.
+  const uiTimers = useRef<Record<string, number>>({});
+  function changeUi(msgId: string, key: string, value: UiValue) {
+    setMessages((m) => m.map((msg) => (msg.id === msgId ? { ...msg, ui: { ...(msg.ui || {}), [key]: value } } : msg)));
+    const msg = messagesRef.current.find((x) => x.id === msgId);
+    const chatId = activeId;
+    if (isGuest || !msg?.savedId || !chatId || chatId === "guest") return;
+    const timerKey = `${msg.savedId}:${key}`;
+    window.clearTimeout(uiTimers.current[timerKey]);
+    uiTimers.current[timerKey] = window.setTimeout(() => {
+      delete uiTimers.current[timerKey];
+      saveUiState(chatId, msg.savedId!, key, value).catch(() => setError("Couldn't save that tick. Check your connection."));
+    }, 400);
+  }
 
   async function send(text?: string) {
     const files = text === undefined ? pending : [];
@@ -394,7 +421,7 @@ export default function ChatApp({
       const live = await liveInfo(content, files);
       setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
       const done = await sendMessage(chatId, content, files, replyHandlers(replyId), live);
-      finishReply(replyId, done.caption, done.sources);
+      finishReply(replyId, done.caption, done.sources, done.messageId);
       const resumeChat = chatId;
       if (done.needLocation) setTimeout(() => afterReply(done, content, resumeChat), 0);
       // Pick up the generated title (made in the background on the first message).
@@ -666,7 +693,14 @@ export default function ChatApp({
                   !m.image && !m.hasImage && <div className="typing"><span /><span /><span /></div>
                 ) : m.role === "assistant" ? (
                   m.content ? (
-                    <div className={`md ${m.streaming ? "streaming" : ""}`} dangerouslySetInnerHTML={renderMarkdown(m.content)} />
+                    <RichReply
+                      content={m.content}
+                      streaming={m.streaming}
+                      ui={m.ui}
+                      onUi={(key, value) => changeUi(m.id, key, value)}
+                      canPlan={!isGuest}
+                      markdown={renderMarkdown}
+                    />
                   ) : (
                     <div className="typing-row">
                       <div className="typing"><span /><span /><span /></div>

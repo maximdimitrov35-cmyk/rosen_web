@@ -29,7 +29,8 @@ import {
   updateEvent,
   updateTask,
 } from "./planner";
-import { isSearchQuestion, isWeatherQuestion } from "./detect";
+import { isQuizRequest, isSearchQuestion, isWeatherQuestion } from "./detect";
+import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { LEAN_HISTORY_LIMIT, LOCATION_BLOCKED_TEXT, LOCATION_NEEDED_TEXT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
@@ -178,6 +179,28 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     );
   }
 
+  // PATCH /api/chats/:id/messages/:mid/ui — interactive chats: save one block's ticks / quiz answers / "added"
+  const uiMatch = pathname.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/messages\/([A-Za-z0-9_-]+)\/ui$/);
+  if (uiMatch && method === "PATCH") {
+    const body = (await request.json().catch(() => ({}))) as { key?: unknown; value?: unknown };
+    const key = String(body.key || "");
+    const value = cleanUiValue(body.value);
+    if (!UI_KEY_RE.test(key) || value === null) return fail("That doesn't look right.");
+    const msgPath = `${chatsPath}/chats/${uiMatch[1]}/messages/${uiMatch[2]}`;
+    try {
+      await db.commit([
+        {
+          update: { name: db.docName(msgPath), fields: toFields({ ui_state: { [key]: value } }) },
+          updateMask: { fieldPaths: [`ui_state.${key}`] },
+          currentDocument: { exists: true },
+        },
+      ]);
+    } catch {
+      return fail("That message no longer exists.", 404);
+    }
+    return json({ ok: true });
+  }
+
   const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send))?$/);
   if (!m) return fail("Not found", 404);
   const chatId = m[1];
@@ -248,7 +271,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const docs = await db.query(chatPath, "messages", {
       orderBy: [{ field: "sequence", direction: "ASCENDING" }],
       limit: 500,
-      select: ["role", "content", "type", "sequence", "sources", "attachment_count"], // image bytes load separately
+      select: ["role", "content", "type", "sequence", "sources", "attachment_count", "ui_state"], // image bytes load separately
     });
     return json({
       messages: docs.map((d) => ({
@@ -259,6 +282,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         hasImage: d.data.type === "image",
         attachments: Number(d.data.attachment_count || 0),
         sources: Array.isArray(d.data.sources) ? d.data.sources : [],
+        ui_state: d.data.ui_state && typeof d.data.ui_state === "object" && !Array.isArray(d.data.ui_state) ? d.data.ui_state : {},
       })),
     });
   }
@@ -389,12 +413,12 @@ async function saveMessage(db: Firestore, chatPath: string, role: string, conten
           updateTransforms: [serverTime("updated_at")],
         },
       ]);
-      return sequence;
+      return msgId;
     } catch (err) {
       if (attempt === 2) throw err; // someone else wrote at the same moment; retry
     }
   }
-  return 0;
+  return "";
 }
 
 async function sendMessage(
@@ -438,8 +462,10 @@ async function sendMessage(
   else await saveMessage(db, chatPath, "user", content, { files });
   const isFirstMessage = past.length === 0;
   const after = isFirstMessage && !live.resume ? () => generateTitle(db, env, chatPath, content) : undefined;
+  // The saved reply's id goes back in the final "done" line, so the browser can save ticks / quiz answers on it.
+  const doneExtra: Record<string, unknown> = {};
   const save = async (full: string, seconds: number | null, image?: string, sources?: Source[]) => {
-    if (full.trim() || image) await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image, sources });
+    if (full.trim() || image) doneExtra.messageId = await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image, sources });
   };
   if (weather && !live.geo) {
     // Same reply as Streamlit; it's saved like any other answer.
@@ -452,7 +478,7 @@ async function sendMessage(
   const alreadyChatting = past.some((p) => p.role === "assistant");
   if (searching) {
     const system = searchSystemPrompt({ isAdmin: user.isAdmin, alreadyChatting, tz });
-    return answer(env, ctx, system, past, content, files, save, after, {}, { search: true });
+    return answer(env, ctx, system, past, content, files, save, after, doneExtra, { search: true });
   }
   const system = systemPrompt({
     isAdmin: user.isAdmin,
@@ -460,8 +486,9 @@ async function sendMessage(
     memory,
     planner,
     live: weather ? await weatherContext(live.geo!, content) : undefined,
+    interactive: weather ? undefined : { canPlan: true, quiz: !files.length && isQuizRequest(content), tz },
   });
-  return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after);
+  return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra);
 }
 
 interface LiveOpts {
@@ -733,6 +760,9 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
     alreadyChatting: past.some((p) => p.role === "assistant"),
     memory: [],
     live: weather ? await weatherContext(geo!, content) : undefined,
+    interactive: weather
+      ? undefined
+      : { canPlan: false, quiz: !uploads.files.length && isQuizRequest(content), tz: typeof body.tz === "string" ? body.tz : undefined },
   });
   return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage });
 }

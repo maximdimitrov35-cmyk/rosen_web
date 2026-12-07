@@ -48,6 +48,45 @@ export const IMAGE_RULE_PROMPT =
   "to make or change an image, by a separate tool. Never write 'Generated image:', a file name, or describe a picture " +
   "as if you just made it. If the user wants a new or changed picture, tell them to ask like: \"make an image of a green apple\".";
 
+/**
+ * 5.0w interactive chats: blocks the app turns into ticks, quizzes, bars, charts and buttons.
+ * Kept short on purpose (it rides along on every normal chat message; weather/search skip it).
+ */
+export function interactivePrompt(opts: { canPlan: boolean; quiz?: boolean; tz?: string }): string {
+  let p =
+    "INTERACTIVE BLOCKS: The app turns these exact blocks into interactive UI. Use one only when it clearly helps " +
+    "(steps, plans, studying, comparisons, numbers); plain Markdown for normal chat, and never more than 3 per reply. " +
+    "Write each on its own lines as [[ROSEN_NAME]]{valid JSON}[[/ROSEN_NAME]] — no code fences, never invent data.\n" +
+    '- CHECKLIST {"title":"…","items":["…"]} steps or to-dos the user can tick\n' +
+    '- QUIZ {"title":"…","questions":[{"question":"…","options":["…","…","…","…"],"answer":"exact option text","explanation":"…"}]} only when they want to be quizzed or practise\n' +
+    '- PROGRESS {"label":"…","value":3,"max":10}\n' +
+    '- CARD {"title":"…","body":"…","metrics":[{"label":"…","value":"…"}]}\n' +
+    '- TABLE {"headers":["…"],"rows":[["…"]]}\n' +
+    '- CHART {"type":"bar|line|pie","title":"…","labels":["…"],"series":[{"name":"…","values":[1,2]}],"unit":"…"}\n' +
+    '- DIAGRAM {"title":"…","steps":[{"label":"…","note":"…"}],"cycle":false} a step-by-step flow or process\n';
+  if (opts.canPlan) {
+    let today = "";
+    try {
+      today = new Date().toLocaleDateString("en-CA", { timeZone: opts.tz || "UTC" });
+    } catch {
+      today = new Date().toISOString().slice(0, 10);
+    }
+    p +=
+      '- TASK {"text":"…","due":"YYYY-MM-DD" or "YYYY-MM-DDTHH:MM"} an "Add as task" button\n' +
+      '- EVENT {"title":"…","start":"YYYY-MM-DDTHH:MM","end":"YYYY-MM-DDTHH:MM","location":"…"} an "Add to calendar" button (or "start":"YYYY-MM-DD" for all day)\n' +
+      `Offer TASK/EVENT only when the user wants to remember, plan or schedule something (today is ${today}, local time). ` +
+      "Nothing is saved until they tap the button, so never say you added it.";
+  } else {
+    p += "This user is a guest, so don't offer task or calendar buttons.";
+  }
+  if (opts.quiz)
+    p +=
+      "\n\nQUIZ MODE (this message): The user asked to be quizzed. Reply with one short line, then ONE QUIZ block about " +
+      "the topic they named (if it's broad, use a matching open task when there is one): 5 questions unless they asked " +
+      "for another number, 4 options each, one correct answer, plausible distractors. Don't reveal answers outside the block.";
+  return p;
+}
+
 export interface HistoryMessage {
   role: string;
   content: string;
@@ -80,6 +119,7 @@ export function systemPrompt(opts: {
   memory: string[];
   planner?: string;
   live?: string; // live weather data instead of LIVE_INFO_PROMPT
+  interactive?: { canPlan: boolean; quiz?: boolean; tz?: string }; // 5.0w interactive chat blocks
 }): string {
   let p = ROSEN_PERSONALITY + "\n\n";
   if (opts.isAdmin) p += "CURRENT USER: This is Maxim, your creator.\n\n";
@@ -97,6 +137,7 @@ export function systemPrompt(opts: {
   }
   if (opts.planner) p += opts.planner + "\n\n";
   p += (opts.live || LIVE_INFO_PROMPT) + "\n\n" + IMAGE_RULE_PROMPT;
+  if (opts.interactive) p += "\n\n" + interactivePrompt(opts.interactive);
   return p;
 }
 

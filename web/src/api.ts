@@ -112,12 +112,18 @@ export interface ReplyDone {
   usage?: GuestUsage;
   sources?: { url: string; title: string }[]; // pages a web search used
   searchFailed?: boolean;
+  messageId?: string; // id of the saved reply (signed-in chats), for saving interactive state
 }
 
 /** Sends a message (with optional files) and streams Rosen's reply. */
 export async function sendMessage(chatId: string, content: string, files: Upload[], h: StreamHandlers, live: LiveInfo = {}): Promise<ReplyDone> {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return streamPost(`/api/chats/${chatId}/send`, { content, files, tz, ...live }, await headers(), h);
+}
+
+/** Interactive chats: saves one block's state (ticks, quiz answers, "added") on a saved reply. */
+export function saveUiState(chatId: string, messageId: string, key: string, value: number[] | string): Promise<unknown> {
+  return api(`/api/chats/${chatId}/messages/${messageId}/ui`, { method: "PATCH", body: JSON.stringify({ key, value }) });
 }
 
 /** 3.5w Rosen Voice: sends a recording, gets back the words (in the language spoken). */

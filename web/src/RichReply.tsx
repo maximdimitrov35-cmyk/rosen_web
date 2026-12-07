@@ -1,0 +1,466 @@
+// Rosen 5.0w interactive chats: renders a reply's text + interactive blocks.
+// Block content is model output, so it is only ever rendered as React text (never raw HTML).
+// Text between blocks goes through the same marked + DOMPurify path as before.
+import { useState } from "react";
+import {
+  parseReply,
+  type Block,
+  type CardBlock,
+  type ChartBlock,
+  type ChecklistBlock,
+  type DiagramBlock,
+  type EventBlock,
+  type ProgressBlock,
+  type QuizBlock,
+  type TableBlock,
+  type TaskBlock,
+  type UiState,
+  type UiValue,
+} from "./blocks";
+import { addEvent, addTask, atTime, fmtDay, fmtTime, makeDeadline, parseYmd } from "./planner";
+
+export interface RichReplyProps {
+  content: string;
+  streaming?: boolean;
+  ui?: UiState;
+  onUi?: (key: string, value: UiValue) => void;
+  canPlan: boolean; // signed in: "Add as task / Add to calendar" work
+  markdown: (text: string) => { __html: string };
+}
+
+const PALETTE = ["#f472b6", "#a78bfa", "#60a5fa", "#34d399", "#fbbf24", "#fb923c", "#f87171", "#22d3ee"];
+const fmtNum = (n: number) => (Math.abs(n) >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 1 }) : String(Math.round(n * 100) / 100));
+
+export default function RichReply({ content, streaming, ui = {}, onUi, canPlan, markdown }: RichReplyProps) {
+  const segments = parseReply(content, streaming);
+  const set = (key: string) => (v: UiValue) => onUi?.(key, v);
+  return (
+    <div className={`md ${streaming ? "streaming" : ""}`}>
+      {segments.map((s, i) => {
+        if (s.type === "text") return <div key={i} className="md-part" dangerouslySetInnerHTML={markdown(s.text)} />;
+        if (s.type === "pending")
+          return (
+            <div key={i} className="rb rb-pending" aria-live="polite">
+              <div className="typing"><span /><span /><span /></div> Building something interactive…
+            </div>
+          );
+        const key = `b${s.index}`;
+        return <BlockView key={i} block={s.block} value={ui[key]} onChange={set(key)} canPlan={canPlan} />;
+      })}
+    </div>
+  );
+}
+
+function BlockView({ block, value, onChange, canPlan }: { block: Block; value?: UiValue; onChange: (v: UiValue) => void; canPlan: boolean }) {
+  switch (block.kind) {
+    case "card":
+      return <Card b={block} />;
+    case "table":
+      return <Table b={block} />;
+    case "progress":
+      return <Progress b={block} />;
+    case "checklist":
+      return <Checklist b={block} value={Array.isArray(value) ? value : []} onChange={onChange} />;
+    case "quiz":
+      return <Quiz b={block} value={Array.isArray(value) ? value : []} onChange={onChange} />;
+    case "chart":
+      return <Chart b={block} />;
+    case "diagram":
+      return <Diagram b={block} />;
+    case "task":
+      return <TaskButton b={block} added={value === "added"} onAdded={() => onChange("added")} canPlan={canPlan} />;
+    case "event":
+      return <EventButton b={block} added={value === "added"} onAdded={() => onChange("added")} canPlan={canPlan} />;
+  }
+}
+
+function Title({ text, icon }: { text: string; icon: string }) {
+  return text ? <div className="rb-title"><span aria-hidden>{icon}</span> {text}</div> : null;
+}
+
+function Card({ b }: { b: CardBlock }) {
+  return (
+    <div className="rb rb-card">
+      {b.title && <div className="rb-title">{b.title}</div>}
+      {b.body && <p className="rb-body">{b.body}</p>}
+      {b.metrics.length > 0 && (
+        <div className="rb-metrics">
+          {b.metrics.map((m, i) => (
+            <div key={i} className="rb-metric">
+              <div className="rb-metric-value">{m.value}</div>
+              <div className="rb-metric-label">{m.label}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Table({ b }: { b: TableBlock }) {
+  const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
+  const rows = [...b.rows];
+  if (sort) {
+    const asNum = (v: string) => Number(v.replace(/[^0-9.\-]/g, ""));
+    const numeric = rows.every((r) => r[sort.col] === "" || Number.isFinite(asNum(r[sort.col])));
+    rows.sort((x, y) => {
+      const a = x[sort.col] || "";
+      const c = y[sort.col] || "";
+      return (numeric ? asNum(a) - asNum(c) : a.localeCompare(c, undefined, { numeric: true })) * sort.dir;
+    });
+  }
+  return (
+    <div className="rb rb-table-wrap">
+      <table className="rb-table">
+        {b.headers.length > 0 && (
+          <thead>
+            <tr>
+              {b.headers.map((h, i) => (
+                <th key={i}>
+                  <button
+                    className="rb-sort"
+                    onClick={() => setSort((s) => (s?.col === i ? (s.dir === 1 ? { col: i, dir: -1 } : null) : { col: i, dir: 1 }))}
+                    title="Sort by this column"
+                  >
+                    {h}
+                    <span className="rb-sort-mark">{sort?.col === i ? (sort.dir === 1 ? " ▲" : " ▼") : ""}</span>
+                  </button>
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Bar({ pct, label }: { pct: number; label?: string }) {
+  return (
+    <div className="rb-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={label}>
+      <div className="rb-bar-fill" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+    </div>
+  );
+}
+
+function Progress({ b }: { b: ProgressBlock }) {
+  const pct = (b.value / b.max) * 100;
+  return (
+    <div className="rb rb-progress">
+      <div className="rb-row">
+        <span className="rb-label">{b.label || "Progress"}</span>
+        <span className="rb-muted">{b.max === 100 ? `${fmtNum(b.value)}%` : `${fmtNum(b.value)} / ${fmtNum(b.max)} · ${Math.round(pct)}%`}</span>
+      </div>
+      <Bar pct={pct} label={b.label} />
+    </div>
+  );
+}
+
+function Checklist({ b, value, onChange }: { b: ChecklistBlock; value: number[]; onChange: (v: UiValue) => void }) {
+  const ticked = new Set(value.filter((n) => n >= 0 && n < b.items.length));
+  const toggle = (i: number) => {
+    const next = new Set(ticked);
+    if (next.has(i)) next.delete(i);
+    else next.add(i);
+    onChange([...next].sort((x, y) => x - y));
+  };
+  const done = ticked.size;
+  return (
+    <div className="rb rb-checklist">
+      <div className="rb-row">
+        <Title text={b.title || "Checklist"} icon="✅" />
+        <span className="rb-muted">{done}/{b.items.length}{done === b.items.length ? " · all done 🎉" : ""}</span>
+      </div>
+      <Bar pct={(done / b.items.length) * 100} label="Checklist progress" />
+      <ul>
+        {b.items.map((item, i) => (
+          <li key={i}>
+            <label className={ticked.has(i) ? "done" : ""}>
+              <input type="checkbox" checked={ticked.has(i)} onChange={() => toggle(i)} />
+              <span>{item}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Quiz({ b, value, onChange }: { b: QuizBlock; value: number[]; onChange: (v: UiValue) => void }) {
+  const answers = b.questions.map((_, i) => (Number.isInteger(value[i]) && value[i] >= 0 && value[i] < b.questions[i].options.length ? value[i] : -1));
+  const answered = answers.filter((a) => a >= 0).length;
+  const score = answers.filter((a, i) => a === b.questions[i].answer).length;
+  const finished = answered === b.questions.length;
+  const pick = (q: number, o: number) => {
+    if (answers[q] >= 0) return; // one try per question, like a real quiz
+    const next = [...answers];
+    next[q] = o;
+    onChange(next);
+  };
+  return (
+    <div className="rb rb-quiz">
+      <div className="rb-row">
+        <Title text={b.title} icon="🧠" />
+        <span className="rb-muted">{answered ? `${score}/${answered} right` : `${b.questions.length} questions`}</span>
+      </div>
+      <Bar pct={(answered / b.questions.length) * 100} label="Quiz progress" />
+      <ol className="rb-questions">
+        {b.questions.map((q, qi) => {
+          const a = answers[qi];
+          return (
+            <li key={qi} className="rb-question">
+              <div className="rb-q">{q.question}</div>
+              <div className="rb-options">
+                {q.options.map((o, oi) => {
+                  const state = a < 0 ? "" : oi === q.answer ? "right" : oi === a ? "wrong" : "dim";
+                  return (
+                    <button key={oi} className={`rb-option ${state}`} onClick={() => pick(qi, oi)} disabled={a >= 0} aria-pressed={a === oi}>
+                      <span className="rb-letter">{String.fromCharCode(65 + oi)}</span>
+                      <span>{o}</span>
+                      {state === "right" && <span className="rb-mark">✓</span>}
+                      {state === "wrong" && <span className="rb-mark">✗</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              {a >= 0 && (
+                <div className={`rb-feedback ${a === q.answer ? "right" : "wrong"}`}>
+                  {a === q.answer ? "Correct!" : `Not quite — it's ${String.fromCharCode(65 + q.answer)}.`}
+                  {q.explanation && <> {q.explanation}</>}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {finished && (
+        <div className="rb-score">
+          <strong>
+            Score: {score}/{b.questions.length}
+          </strong>{" "}
+          {score === b.questions.length ? "🏆 Perfect!" : score / b.questions.length >= 0.7 ? "💪 Nice work!" : "📚 Worth another look."}
+          <button className="rb-btn" onClick={() => onChange(b.questions.map(() => -1))}>↺ Try again</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Legend({ names }: { names: string[] }) {
+  if (names.filter(Boolean).length < 2) return null;
+  return (
+    <div className="rb-legend">
+      {names.map((n, i) => (
+        <span key={i}><i style={{ background: PALETTE[i % PALETTE.length] }} /> {n}</span>
+      ))}
+    </div>
+  );
+}
+
+function Chart({ b }: { b: ChartBlock }) {
+  const unit = b.unit ? ` ${b.unit}` : "";
+  return (
+    <div className="rb rb-chart">
+      <Title text={b.title} icon="📊" />
+      {b.type === "pie" ? <Pie b={b} unit={unit} /> : b.type === "line" ? <Line b={b} unit={unit} /> : <Bars b={b} unit={unit} />}
+    </div>
+  );
+}
+
+function Bars({ b, unit }: { b: ChartBlock; unit: string }) {
+  const all = b.series.flatMap((s) => s.values);
+  const max = Math.max(...all.map(Math.abs), 0) || 1;
+  return (
+    <>
+      <Legend names={b.series.map((s) => s.name)} />
+      <div className="rb-hbars">
+        {b.labels.map((l, i) => (
+          <div key={i} className="rb-hbar-row">
+            <div className="rb-hbar-label" title={l}>{l}</div>
+            <div className="rb-hbar-cells">
+              {b.series.map((s, si) => (
+                <div key={si} className="rb-hbar-line">
+                  <div className="rb-hbar" style={{ width: `${(Math.abs(s.values[i]) / max) * 100}%`, background: PALETTE[si % PALETTE.length] }} />
+                  <span className="rb-hbar-val">{fmtNum(s.values[i])}{unit}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Line({ b, unit }: { b: ChartBlock; unit: string }) {
+  const W = 320, H = 170, L = 34, R = 10, T = 10, B = 30;
+  const all = b.series.flatMap((s) => s.values);
+  let lo = Math.min(...all, 0);
+  let hi = Math.max(...all);
+  if (hi === lo) hi = lo + 1;
+  const x = (i: number) => L + (b.labels.length === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (b.labels.length - 1));
+  const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const every = Math.ceil(b.labels.length / 6);
+  const [hover, setHover] = useState<number | null>(null);
+  return (
+    <>
+      <Legend names={b.series.map((s) => s.name)} />
+      <svg className="rb-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={b.title || "Line chart"}>
+        {[0, 0.5, 1].map((f) => (
+          <g key={f}>
+            <line x1={L} x2={W - R} y1={y(lo + f * (hi - lo))} y2={y(lo + f * (hi - lo))} className="rb-grid" />
+            <text x={L - 4} y={y(lo + f * (hi - lo)) + 3} className="rb-axis" textAnchor="end">{fmtNum(lo + f * (hi - lo))}</text>
+          </g>
+        ))}
+        {b.labels.map((l, i) => (i % every === 0 ? <text key={i} x={x(i)} y={H - 10} className="rb-axis" textAnchor="middle">{l.slice(0, 8)}</text> : null))}
+        {b.series.map((s, si) => (
+          <g key={si}>
+            <polyline fill="none" stroke={PALETTE[si % PALETTE.length]} strokeWidth="2.2" points={s.values.map((v, i) => `${x(i)},${y(v)}`).join(" ")} />
+            {s.values.map((v, i) => (
+              <circle key={i} cx={x(i)} cy={y(v)} r={hover === i ? 4.5 : 3} fill={PALETTE[si % PALETTE.length]} />
+            ))}
+          </g>
+        ))}
+        {b.labels.map((_, i) => (
+          <rect key={i} x={x(i) - 10} y={T} width={20} height={H - T - B} fill="transparent" onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onClick={() => setHover(i)} />
+        ))}
+      </svg>
+      <div className="rb-muted rb-hover">
+        {hover !== null ? `${b.labels[hover]}: ${b.series.map((s) => `${s.name ? s.name + " " : ""}${fmtNum(s.values[hover])}${unit}`).join(" · ")}` : "Tap a point to see its value"}
+      </div>
+    </>
+  );
+}
+
+function Pie({ b, unit }: { b: ChartBlock; unit: string }) {
+  const vals = b.series[0].values;
+  const total = vals.reduce((a, c) => a + c, 0);
+  let angle = -Math.PI / 2;
+  const R = 60, r = 34, C = 70;
+  const arcs = vals.map((v, i) => {
+    const a0 = angle;
+    const a1 = angle + (v / total) * Math.PI * 2;
+    angle = a1;
+    const big = a1 - a0 > Math.PI ? 1 : 0;
+    const p = (rad: number, a: number) => `${C + rad * Math.cos(a)},${C + rad * Math.sin(a)}`;
+    const d =
+      v / total >= 0.9999
+        ? `M ${C - R} ${C} A ${R} ${R} 0 1 1 ${C + R} ${C} A ${R} ${R} 0 1 1 ${C - R} ${C} M ${C - r} ${C} A ${r} ${r} 0 1 0 ${C + r} ${C} A ${r} ${r} 0 1 0 ${C - r} ${C} Z`
+        : `M ${p(R, a0)} A ${R} ${R} 0 ${big} 1 ${p(R, a1)} L ${p(r, a1)} A ${r} ${r} 0 ${big} 0 ${p(r, a0)} Z`;
+    return <path key={i} d={d} fill={PALETTE[i % PALETTE.length]} fillRule="evenodd" />;
+  });
+  return (
+    <div className="rb-pie">
+      <svg viewBox="0 0 140 140" className="rb-pie-svg" role="img" aria-label={b.title || "Pie chart"}>{arcs}</svg>
+      <div className="rb-pie-legend">
+        {b.labels.map((l, i) => (
+          <div key={i}>
+            <i style={{ background: PALETTE[i % PALETTE.length] }} /> <span>{l}</span>
+            <span className="rb-muted"> {fmtNum(vals[i])}{unit} · {Math.round((vals[i] / total) * 100)}%</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Diagram({ b }: { b: DiagramBlock }) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <div className="rb rb-diagram">
+      <Title text={b.title} icon="🧭" />
+      <div className="rb-flow">
+        {b.steps.map((s, i) => (
+          <div key={i} className="rb-flow-item">
+            <button className={`rb-step ${open === i ? "on" : ""}`} onClick={() => setOpen(open === i ? null : i)} disabled={!s.note}>
+              <span className="rb-step-n">{i + 1}</span>
+              <span>{s.label}</span>
+              {s.note && <span className="rb-muted rb-step-more">{open === i ? "▾" : "▸"}</span>}
+            </button>
+            {open === i && s.note && <div className="rb-step-note">{s.note}</div>}
+            {i < b.steps.length - 1 && <div className="rb-arrow" aria-hidden>↓</div>}
+          </div>
+        ))}
+        {b.cycle && <div className="rb-arrow rb-cycle" aria-hidden>↺ back to step 1</div>}
+      </div>
+    </div>
+  );
+}
+
+function useAdder(onAdded: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await fn();
+      onAdded();
+    } catch (e: any) {
+      setErr(e?.message || "Couldn't add it. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, err, run };
+}
+
+function AddButton({ added, busy, canPlan, label, onClick }: { added: boolean; busy: boolean; canPlan: boolean; label: string; onClick: () => void }) {
+  if (added) return <span className="rb-added">✓ Added</span>;
+  if (!canPlan) return <button className="rb-btn" disabled title="Create a free account to save tasks and events">Sign in to add</button>;
+  return <button className="rb-btn primary" onClick={onClick} disabled={busy}>{busy ? "Adding…" : label}</button>;
+}
+
+function TaskButton({ b, added, onAdded, canPlan }: { b: TaskBlock; added: boolean; onAdded: () => void; canPlan: boolean }) {
+  const { busy, err, run } = useAdder(onAdded);
+  const when = b.date ? `${fmtDay(parseYmd(b.date))}${b.time ? " · " + fmtTime(atTime(b.date, b.time)) : ""}` : "No deadline";
+  return (
+    <div className="rb rb-action">
+      <div className="rb-action-main">
+        <span className="rb-action-icon" aria-hidden>📌</span>
+        <div className="rb-action-text">
+          <div className="rb-label">{b.text}</div>
+          <div className="rb-muted">{when}{b.priority !== "none" ? ` · ${b.priority} priority` : ""}</div>
+        </div>
+        <AddButton added={added} busy={busy} canPlan={canPlan} label="＋ Add as task" onClick={() => run(() => addTask({ text: b.text, priority: b.priority, ...makeDeadline(b.date, b.time) }))} />
+      </div>
+      {err && <div className="rb-err">{err}</div>}
+    </div>
+  );
+}
+
+/** Event block → the planner's EventInput (local times are read in the browser's timezone). */
+export function eventInput(b: EventBlock) {
+  const base = { title: b.title, color: "purple" as const, location: b.location, notes: b.notes, repeat: "none" as const };
+  if (b.allDay) return { ...base, all_day: true, start_date: b.startDate, end_date: b.endDate, start: null, end: null };
+  const s = new Date(b.start);
+  let e = b.end ? new Date(b.end) : new Date(s.getTime() + 3600_000);
+  if (!(e.getTime() > s.getTime())) e = new Date(s.getTime() + 3600_000);
+  return { ...base, all_day: false, start: s.toISOString(), end: e.toISOString(), start_date: null, end_date: null };
+}
+
+function EventButton({ b, added, onAdded, canPlan }: { b: EventBlock; added: boolean; onAdded: () => void; canPlan: boolean }) {
+  const { busy, err, run } = useAdder(onAdded);
+  const ev = eventInput(b);
+  const when = ev.all_day
+    ? `${fmtDay(parseYmd(b.startDate))}${b.endDate !== b.startDate ? " – " + fmtDay(parseYmd(b.endDate)) : ""} · all day`
+    : `${fmtDay(new Date(ev.start!))} · ${fmtTime(new Date(ev.start!))} – ${fmtTime(new Date(ev.end!))}`;
+  return (
+    <div className="rb rb-action">
+      <div className="rb-action-main">
+        <span className="rb-action-icon" aria-hidden>📅</span>
+        <div className="rb-action-text">
+          <div className="rb-label">{b.title}</div>
+          <div className="rb-muted">{when}{b.location ? ` · ${b.location}` : ""}</div>
+        </div>
+        <AddButton added={added} busy={busy} canPlan={canPlan} label="＋ Add to calendar" onClick={() => run(() => addEvent(ev))} />
+      </div>
+      {err && <div className="rb-err">{err}</div>}
+    </div>
+  );
+}

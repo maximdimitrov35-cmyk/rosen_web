@@ -278,7 +278,7 @@ export async function plannerContext(db: Firestore, uid: string, tzRaw: unknown)
   p += taskLines.length ? `Open tasks:\n${taskLines.join("\n")}\n` : "Open tasks: none\n";
   p += eventLines.length ? `Next 7 days:\n${eventLines.join("\n")}\n` : "Next 7 days: no events\n";
   p +=
-    "Use this only when it's relevant. You can't add, change or tick off tasks or events from chat yet — " +
-    "if asked, tell the user to use the ✅ Tasks or 📅 Calendar page in the sidebar.";
+    "Use this only when it's relevant. You can't change or tick off existing tasks or events from chat — " +
+    "point the user to the ✅ Tasks or 📅 Calendar page. To suggest a NEW one, use a TASK or EVENT block (the user taps to add it).";
   return p.slice(0, 1400);
 }

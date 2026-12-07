@@ -63,3 +63,17 @@ export function isSearchRequest(message: string): boolean {
 export function isSearchQuestion(message: string, hasFiles = false): boolean {
   return !hasFiles && !looksLikeImageRequest(message) && !isWeatherRequest(message) && isSearchRequest(message);
 }
+
+// Same phrases as Streamlit's QUIZ_REQUEST_PATTERNS: "quiz me", "test me", "practice questions"…
+const QUIZ_PATTERN = new RegExp(
+  "\\b(?:quiz me|test me|test my (?:knowledge|understanding)|quiz my knowledge|examine me|assess my knowledge|" +
+    "evaluate my knowledge|assess me on|give me (?:a )?(?:quiz|test)|make me (?:a )?(?:quiz|test)|ask me questions|" +
+    "give me questions? (?:about|on)|question me on|challenge me on|drill me on|put me to the test|practice questions?|" +
+    "check what i know|see what i know)\\b",
+  "i",
+);
+
+/** The user asked to be quizzed (adds Rosen's "quiz mode" instruction for that one message). */
+export function isQuizRequest(message: string): boolean {
+  return QUIZ_PATTERN.test(message || "");
+}
