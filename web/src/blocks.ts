@@ -48,9 +48,9 @@ const TAGS: Record<string, Block["kind"]> = {
   CALENDAR_ACTION: "event",
 };
 
-const BLOCK_RE = /\[\[ROSEN_([A-Z_]{3,20})\]\]([\s\S]*?)\[\[\/ROSEN_\1\]\]/g;
+const BLOCK_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]([\s\S]*?)\[\[\/(?:ROSEN_)?\1\]\]/g;
 // A whole block wrapped in a ``` fence: unwrap it so it still renders.
-const FENCED_RE = /```[a-zA-Z]*[ \t]*\n?\s*(\[\[ROSEN_([A-Z_]{3,20})\]\][\s\S]*?\[\[\/ROSEN_\2\]\])\s*\n?```/g;
+const FENCED_RE = /```[a-zA-Z]*[ \t]*\n?\s*(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])\s*\n?```/g;
 
 const str = (v: unknown, max: number) => (typeof v === "string" || typeof v === "number" ? String(v).replace(/\s+/g, " ").trim().slice(0, max) : "");
 const num = (v: unknown): number | null => {
@@ -203,7 +203,7 @@ export function parseBlock(tag: string, inner: string): Block | null {
 /** Splits a reply into text and blocks. While streaming, an unfinished block becomes a "pending" placeholder. */
 export function parseReply(content: string, streaming = false): Segment[] {
   const text = String(content || "").replace(FENCED_RE, "$1");
-  if (!text.includes("[[ROSEN_") && !(streaming && /\[\[?[A-Z_]*$/.test(text))) return text ? [{ type: "text", text }] : [];
+  if (!/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]/.test(text) && !(streaming && /\[\[?[A-Z_]*$/.test(text))) return text ? [{ type: "text", text }] : [];
   const out: Segment[] = [];
   let last = 0;
   let index = 0;
@@ -224,7 +224,7 @@ export function parseReply(content: string, streaming = false): Segment[] {
   }
   let tail = text.slice(last);
   if (streaming) {
-    const open = tail.search(/\[\[ROSEN_[A-Z_]*/);
+    const open = tail.search(/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]/);
     if (open >= 0) {
       push(tail.slice(0, open).replace(/`{3}[a-zA-Z]*\s*$/, ""));
       out.push({ type: "pending" });

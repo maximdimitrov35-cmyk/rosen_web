@@ -56,7 +56,7 @@ export function interactivePrompt(opts: { canPlan: boolean; quiz?: boolean; tz?:
   let p =
     "INTERACTIVE BLOCKS: The app turns these exact blocks into interactive UI. Use one only when it clearly helps " +
     "(steps, plans, studying, comparisons, numbers); plain Markdown for normal chat, and never more than 3 per reply. " +
-    "Write each on its own lines as [[ROSEN_NAME]]{valid JSON}[[/ROSEN_NAME]] — no code fences, never invent data.\n" +
+    "Write each on its own lines with the ROSEN_ prefix, e.g. [[ROSEN_QUIZ]]{valid JSON}[[/ROSEN_QUIZ]] — no code fences, never invent data.\n" +
     '- CHECKLIST {"title":"…","items":["…"]} steps or to-dos the user can tick\n' +
     '- QUIZ {"title":"…","questions":[{"question":"…","options":["…","…","…","…"],"answer":"exact option text","explanation":"…"}]} only when they want to be quizzed or practise\n' +
     '- PROGRESS {"label":"…","value":3,"max":10}\n' +
