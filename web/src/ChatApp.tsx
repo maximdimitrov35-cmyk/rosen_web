@@ -24,6 +24,7 @@ import UpdateLogPage from "./UpdateLogPage";
 import AdminPage from "./AdminPage";
 import TasksPage from "./TasksPage";
 import CalendarPage from "./CalendarPage";
+import VaultPage from "./VaultPage";
 import RichReply from "./RichReply";
 import type { UiState, UiValue } from "./blocks";
 
@@ -145,7 +146,7 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates">("chat");
+  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault">("chat");
   const fileRef = useRef<HTMLInputElement>(null);
   const usage = guest?.usage;
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -560,6 +561,14 @@ export default function ChatApp({
             </button>
           </div>
         )}
+        {!isGuest && (
+          <button
+            className={`btn new-chat nav-btn updlog-btn vault-btn ${view === "vault" ? "on" : ""}`}
+            onClick={() => { setView("vault"); setSidebarOpen(false); setMenuFor(null); }}
+          >
+            💰 Finances &amp; Notes
+          </button>
+        )}
         <div className="quick-links">
           <button className="quick-toggle" onClick={() => setLinksOpen((o) => !o)} aria-expanded={linksOpen}>
             <span>🔗 Quick Links</span>
@@ -677,6 +686,8 @@ export default function ChatApp({
           <TasksPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "calendar" && !isGuest ? (
           <CalendarPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
+        ) : view === "vault" && !isGuest ? (
+          <VaultPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : (
         <>
         {dragging && <div className="drop-overlay">Drop files for Росен</div>}

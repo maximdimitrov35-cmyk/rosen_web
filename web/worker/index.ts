@@ -35,6 +35,14 @@ import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { LEAN_HISTORY_LIMIT, LOCATION_BLOCKED_TEXT, LOCATION_NEEDED_TEXT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
+  hashPassCreate,
+  hashPassRecoverFinish,
+  hashPassRecoverStart,
+  hashPassStatus,
+  hashPassUnlock,
+  requireUnlocked,
+} from "./hashpass";
+import {
   MAIN_MODEL,
   MAX_CHATS,
   RATE_LIMIT_MESSAGE,
@@ -109,6 +117,30 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // 3.5w Rosen Voice: speech-to-text for signed-in users (guests never reach this point).
   if (pathname === "/api/transcribe" && method === "POST") return transcribe(request, env);
+
+  // Hash Pass (3.9w on Streamlit): the separate passcode in front of 💰 Finances & Notes. Signed-in users only.
+  if (pathname === "/api/hashpass" || pathname.startsWith("/api/hashpass/")) {
+    if (pathname === "/api/hashpass" && method === "GET") {
+      const r = await hashPassStatus(db, user.uid, user.email);
+      return json(r.body, r.status);
+    }
+    if (method !== "POST") return fail("Not found", 404);
+    const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+    const passcode = typeof body.passcode === "string" ? body.passcode : "";
+    const confirm = typeof body.confirm === "string" ? body.confirm : "";
+    let r: { status: number; body: Record<string, any> } | null = null;
+    if (pathname === "/api/hashpass/create") r = await hashPassCreate(db, env, user.uid, passcode, confirm);
+    else if (pathname === "/api/hashpass/unlock") r = await hashPassUnlock(db, env, user.uid, passcode);
+    else if (pathname === "/api/hashpass/recover/start") r = await hashPassRecoverStart(db, env, user.email);
+    else if (pathname === "/api/hashpass/recover/finish")
+      r = await hashPassRecoverFinish(db, env, user.uid, user.email, String(body.code || "").replace(/\D/g, ""), passcode, confirm);
+    else if (pathname === "/api/hashpass/refresh") {
+      const fresh = await requireUnlocked(db, env, user.uid, String(body.token || ""));
+      return fresh ? json({ ok: true, ...fresh }) : fail("Hash Pass locked. Enter it again.", 401, { locked: true });
+    }
+    if (!r) return fail("Not found", 404);
+    return json(r.body, r.status);
+  }
 
   // Admin moderation (Phase 3). The admin check happens here on the server, for every call.
   if (pathname.startsWith("/api/admin/")) {

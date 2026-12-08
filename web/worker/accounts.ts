@@ -40,6 +40,14 @@ async function verificationPath(email: string, purpose: string) {
 const codeHash = (email: string, code: string) => sha256Hex(`${norm(email)}:${code}`);
 
 function emailText(purpose: string, code: string) {
+  if (purpose === "hash_pass")
+    return {
+      subject: `${code} is your Rosen Hash Pass recovery code`,
+      body:
+        `Your Rosen Hash Pass recovery code is: ${code}\n\n` +
+        "Enter this code in Rosen to set a new Hash Pass. It expires in 10 minutes and can only be used once.\n\n" +
+        "If you didn't ask to reset your Hash Pass, you can ignore this email — your current Hash Pass still works.\n\n— Rosen AI",
+    };
   if (purpose === "password_reset")
     return {
       subject: `${code} is your Rosen AI password code`,

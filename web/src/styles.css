@@ -649,3 +649,32 @@ textarea.field { min-height: 70px; resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
   .rb, .rb-bar-fill, .rb-hbar { animation: none; transition: none; }
 }
+
+/* ---------- Hash Pass: 💰 Finances & Notes ---------- */
+.vault-btn { margin-top: 0; }
+.vault { flex: 1; overflow-y: auto; padding: 28px clamp(14px, 4vw, 40px) 40px; display: flex; justify-content: center; align-items: flex-start; box-sizing: border-box; }
+.vault-card { width: 100%; max-width: 440px; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 26px; display: flex; flex-direction: column; gap: 12px; animation: rise .3s ease; box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
+.vault-card h2 { margin: 0; font-size: 20px; line-height: 1.3; }
+.vault-card p { margin: 0; }
+.vault-card form { display: flex; flex-direction: column; gap: 10px; }
+.vault-card input { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; outline: none; color: var(--text); font-size: 16px; width: 100%; box-sizing: border-box; min-width: 0; }
+.vault-card input:focus { border-color: var(--accent-2); }
+.vault-card .link { align-self: flex-start; text-align: left; }
+.vault-card .btn:focus-visible, .vault-card .link:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.vault-icon { font-size: 34px; line-height: 1; }
+.vault-menu { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.vault-tile { flex-direction: column; gap: 6px; padding: 18px 8px; font-weight: 600; min-width: 0; }
+.vault-tile-icon { font-size: 26px; line-height: 1; }
+.vault-soon { background: var(--panel-2); border: 1px dashed var(--border); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.vault-soon-tag { align-self: flex-start; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 3px 10px; }
+.vault-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.vault-actions .btn { flex: 1 1 140px; }
+@media (max-width: 768px) {
+  .vault { padding: 16px 12px 32px; }
+  .vault-card { padding: 20px 16px; border-radius: 16px; }
+}
+@media (max-width: 380px) {
+  .vault-menu { grid-template-columns: 1fr; }
+  .vault-tile { flex-direction: row; justify-content: flex-start; padding: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .vault-card { animation: none; } }
