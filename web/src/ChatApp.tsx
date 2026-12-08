@@ -290,9 +290,13 @@ export default function ChatApp({
     if (!isGuest) refreshChats();
   }, []);
 
+  // Scroll to the bottom only when a message is added or a reply is streaming in.
+  // Ticking a checklist / answering a quiz only changes `ui`, so it no longer jumps the page.
+  const last = messages[messages.length - 1];
+  const scrollKey = `${messages.length}:${last?.id ?? ""}:${last?.content.length ?? 0}:${last?.image ? 1 : 0}`;
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages]);
+  }, [scrollKey]);
 
   async function openChat(id: string) {
     setView("chat");
@@ -380,18 +384,51 @@ export default function ChatApp({
 
   // ---- Interactive chats: ticks, quiz answers and "Added" buttons ----
   // Signed in: saved on the message in Firestore (debounced). Guests: kept in page memory only.
-  const uiTimers = useRef<Record<string, number>>({});
+  // Each pending save remembers how to run itself, so it can be sent right away when the page closes.
+  const uiTimers = useRef<Record<string, { timer: number; fire: () => void }>>({});
+  // Taps on a reply whose saved id hasn't come back yet (the rest of it was still streaming): sent once it arrives.
+  const uiWaiting = useRef<Record<string, { chatId: string; values: Record<string, UiValue> }>>({});
+  function queueUiSave(chatId: string, savedId: string, key: string, value: UiValue) {
+    const timerKey = `${chatId}:${savedId}:${key}`;
+    const prev = uiTimers.current[timerKey];
+    if (prev) window.clearTimeout(prev.timer);
+    const fire = () => {
+      delete uiTimers.current[timerKey];
+      saveUiState(chatId, savedId, key, value).catch((e: any) => {
+        if (e?.status !== 404) setError("Couldn't save that tick. Check your connection."); // 404 = chat/message deleted meanwhile
+      });
+    };
+    uiTimers.current[timerKey] = { timer: window.setTimeout(fire, 400), fire };
+  }
+  function flushWaitingUi(replyId: string, savedId?: string) {
+    const w = uiWaiting.current[replyId];
+    delete uiWaiting.current[replyId];
+    if (!w || !savedId) return;
+    for (const [key, value] of Object.entries(w.values)) queueUiSave(w.chatId, savedId, key, value);
+  }
+  useEffect(
+    () => () => {
+      // Leaving the chat screen (sign out, other page): send pending saves now instead of dropping them.
+      for (const t of Object.values(uiTimers.current)) {
+        window.clearTimeout(t.timer);
+        t.fire();
+      }
+    },
+    [],
+  );
   function changeUi(msgId: string, key: string, value: UiValue) {
     setMessages((m) => m.map((msg) => (msg.id === msgId ? { ...msg, ui: { ...(msg.ui || {}), [key]: value } } : msg)));
     const msg = messagesRef.current.find((x) => x.id === msgId);
-    const chatId = activeId;
-    if (isGuest || !msg?.savedId || !chatId || chatId === "guest") return;
-    const timerKey = `${msg.savedId}:${key}`;
-    window.clearTimeout(uiTimers.current[timerKey]);
-    uiTimers.current[timerKey] = window.setTimeout(() => {
-      delete uiTimers.current[timerKey];
-      saveUiState(chatId, msg.savedId!, key, value).catch(() => setError("Couldn't save that tick. Check your connection."));
-    }, 400);
+    const chatId = activeId; // the chat this message belongs to, captured now (switching chats later can't redirect the save)
+    if (isGuest || !msg || !chatId || chatId === "guest") return;
+    if (!msg.savedId) {
+      if (msg.streaming) {
+        const w = (uiWaiting.current[msgId] ||= { chatId, values: {} });
+        w.values[key] = value;
+      }
+      return;
+    }
+    queueUiSave(chatId, msg.savedId, key, value);
   }
 
   async function send(text?: string) {
@@ -422,6 +459,7 @@ export default function ChatApp({
       setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
       const done = await sendMessage(chatId, content, files, replyHandlers(replyId), live);
       finishReply(replyId, done.caption, done.sources, done.messageId);
+      flushWaitingUi(replyId, done.messageId);
       const resumeChat = chatId;
       if (done.needLocation) setTimeout(() => afterReply(done, content, resumeChat), 0);
       // Pick up the generated title (made in the background on the first message).

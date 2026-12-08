@@ -29,7 +29,7 @@ import {
   updateEvent,
   updateTask,
 } from "./planner";
-import { isQuizRequest, isSearchQuestion, isWeatherQuestion } from "./detect";
+import { interactiveKinds, isSearchQuestion, isWeatherQuestion } from "./detect";
 import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { LEAN_HISTORY_LIMIT, LOCATION_BLOCKED_TEXT, LOCATION_NEEDED_TEXT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
@@ -486,7 +486,7 @@ async function sendMessage(
     memory,
     planner,
     live: weather ? await weatherContext(live.geo!, content) : undefined,
-    interactive: weather ? undefined : { canPlan: true, quiz: !files.length && isQuizRequest(content), tz },
+    interactive: weather ? undefined : { canPlan: true, kinds: interactiveKinds(content, true), tz },
   });
   return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra);
 }
@@ -762,7 +762,7 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
     live: weather ? await weatherContext(geo!, content) : undefined,
     interactive: weather
       ? undefined
-      : { canPlan: false, quiz: !uploads.files.length && isQuizRequest(content), tz: typeof body.tz === "string" ? body.tz : undefined },
+      : { canPlan: false, kinds: interactiveKinds(content, false), tz: typeof body.tz === "string" ? body.tz : undefined },
   });
   return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage });
 }

@@ -52,7 +52,11 @@ export const IMAGE_RULE_PROMPT =
  * 5.0w interactive chats: blocks the app turns into ticks, quizzes, bars, charts and buttons.
  * Kept short on purpose (it rides along on every normal chat message; weather/search skip it).
  */
-export function interactivePrompt(opts: { canPlan: boolean; quiz?: boolean; tz?: string }): string {
+const KIND_TAG: Record<string, string> = {
+  quiz: "QUIZ", checklist: "CHECKLIST", progress: "PROGRESS", table: "TABLE", chart: "CHART", diagram: "DIAGRAM", task: "TASK", event: "EVENT",
+};
+
+export function interactivePrompt(opts: { canPlan: boolean; quiz?: boolean; kinds?: string[]; tz?: string }): string {
   let p =
     "INTERACTIVE BLOCKS: The app turns these exact blocks into interactive UI. Use one only when it clearly helps " +
     "(steps, plans, studying, comparisons, numbers); plain Markdown for normal chat, and never more than 3 per reply. " +
@@ -79,11 +83,21 @@ export function interactivePrompt(opts: { canPlan: boolean; quiz?: boolean; tz?:
   } else {
     p += "This user is a guest, so don't offer task or calendar buttons.";
   }
-  if (opts.quiz)
+  const kinds = [...new Set([...(opts.kinds || []), ...(opts.quiz ? ["quiz"] : [])])].filter(
+    (k) => KIND_TAG[k] && (opts.canPlan || (k !== "task" && k !== "event")),
+  );
+  if (kinds.length) {
+    const tags = kinds.map((k) => KIND_TAG[k]);
     p +=
-      "\n\nQUIZ MODE (this message): The user asked to be quizzed. Reply with one short line, then ONE QUIZ block about " +
-      "the topic they named (if it's broad, use a matching open task when there is one): 5 questions unless they asked " +
-      "for another number, 4 options each, one correct answer, plausible distractors. Don't reveal answers outside the block.";
+      `\n\nFORCED INTERACTIVE MODE (this message): The user asked for ${tags.join(" + ")}. Reply with ONE short line, then the ` +
+      `matching block${tags.length > 1 ? "s" : ""} in the exact format ${tags.map((t) => `[[ROSEN_${t}]]{valid JSON}[[/ROSEN_${t}]]`).join(" ")}. ` +
+      "Never write a plain-text or Markdown version (no Markdown tables, bullet checklists or numbered quiz questions), " +
+      "no code fences, and nothing important after the block. Use the content of any attached file or the topic they named.";
+    if (kinds.includes("quiz"))
+      p +=
+        " QUIZ: 5 questions unless they asked for another number (max 10), 4 different options each, exactly one correct, " +
+        "\"answer\" copied exactly from one option, plausible distractors. Never reveal answers outside the block.";
+  }
   return p;
 }
 
@@ -119,7 +133,7 @@ export function systemPrompt(opts: {
   memory: string[];
   planner?: string;
   live?: string; // live weather data instead of LIVE_INFO_PROMPT
-  interactive?: { canPlan: boolean; quiz?: boolean; tz?: string }; // 5.0w interactive chat blocks
+  interactive?: { canPlan: boolean; quiz?: boolean; kinds?: string[]; tz?: string }; // 5.0w interactive chat blocks
 }): string {
   let p = ROSEN_PERSONALITY + "\n\n";
   if (opts.isAdmin) p += "CURRENT USER: This is Maxim, your creator.\n\n";

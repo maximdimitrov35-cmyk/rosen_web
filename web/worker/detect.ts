@@ -77,3 +77,52 @@ const QUIZ_PATTERN = new RegExp(
 export function isQuizRequest(message: string): boolean {
   return QUIZ_PATTERN.test(message || "");
 }
+
+// ---- 5.0w: "make me a checklist / table / chart…" → force the matching interactive block ----
+// A thing-word only counts when the message asks for it (a make/show/give verb nearby, or "as/in/into a …"),
+// so "my kitchen table" or "I saw a chart yesterday" stay normal chat. English + Bulgarian.
+export type InteractiveKind = "quiz" | "checklist" | "progress" | "table" | "chart" | "diagram" | "task" | "event";
+
+const ASK =
+  "make|create|build|give|show|draw|generate|put|turn|organi[sz]e|format|display|plot|write|prepare|do|set up|" +
+  "need|want|can (?:i|you)|could you|would you|please|lay (?:it|this|that|them) out|break (?:it|this|that) down|" +
+  "направи|създай|дай|покажи|нарисувай|начертай|изготви|подреди|сложи|напиши|искам|трябва ми|може ли|моля";
+const AS = "as|in|into|in the form of|като|във? (?:вид на|форма на)?|под формата на";
+const near = (thing: string) =>
+  new RegExp(
+    `(?<!${L})(?:(?:${ASK})(?!${L})[^.!?\\n]{0,40}?|(?:${AS})\\s+(?:an?\\s+|the\\s+|една?\\s+)?)(?<!${L})(?:${thing})(?!${L})`,
+    "iu",
+  );
+
+const KIND_PATTERNS: [InteractiveKind, RegExp][] = [
+  ["quiz", near("quiz(?:zes)?|(?:practice |mock )?tests? (?:on|about|for (?:my|the) (?:exam|final|test))|practice tests?|mock tests?|practice questions?|multiple[- ]choice(?: questions?)?|flashcards?|тест(?:ове|а)?|викторин[аи]|куиз|въпроси с отговори")],
+  ["quiz", words("изпитай ме|тествай ме|питай ме|провери (?:ме|знанията ми)|направи ми тест")],
+  ["checklist", near("check ?-?lists?|to-?do(?: lists?)?|todo(?: lists?)?|tick ?lists?|packing lists?|shopping lists?|steps? (?:i|I) can tick|чек-?лист[аи]?|списък(?:а|ът)? (?:със задачи|за пазаруване|за багаж|за отмятане)|списъци")],
+  ["checklist", words("checklist|to-?do list|чек-?лист")],
+  ["progress", near("progress bars?|progress meters?|прогрес(?: бар)?|лента за напредък")],
+  ["table", near("tables?|spreadsheet|comparison table|таблиц[аи]")],
+  ["chart", near("charts?|graphs?|bar charts?|pie charts?|line charts?|график[аи]?|диаграм[аи]|кръгова диаграма|стълбовидна диаграма")],
+  ["diagram", near("diagrams?|flow ?charts?|flow diagram|process map|mind ?map|timeline|step[- ]by[- ]step diagram|схем[аи]|блок-?схем[аи]")],
+  ["task", words("add (?:it|this|that|them)? ?(?:as an? |to my |into my )tasks?|(?:make|create|set) (?:it|this|that|them)? ?(?:an? |as an? )?(?:task|reminder)s?|remind me(?: to| about| on| at)?|добави (?:го |я |ги |това )?(?:като |в )?задач[аи]|напомни ми|направи (?:го |това )?задача")],
+  ["event", words("(?:add|put|schedule|book|save) (?:it|this|that|them)?.{0,30}(?:my |the )?calendar|calendar event|(?:add|create|make) (?:an? )?event|добави (?:го |това )?(?:в|към) календара|сложи (?:го |това )?в календара|събитие в календара|насрочи")],
+];
+
+const CODE_WORDS = words("html|css|sql|python|javascript|typescript|js|react|code|coding|latex|matplotlib|markdown|excel formula|c\\+\\+|java");
+
+/** Which interactive blocks the user explicitly asked for (empty = normal chat). Planner kinds only when canPlan. */
+export function interactiveKinds(message: string, canPlan = true): InteractiveKind[] {
+  const m = message || "";
+  if (!m.trim()) return [];
+  const found = new Set<InteractiveKind>();
+  if (isQuizRequest(m)) found.add("quiz");
+  for (const [kind, re] of KIND_PATTERNS) if (re.test(m)) found.add(kind);
+  // "chart" from "flow chart" belongs to diagram only.
+  if (found.has("chart") && found.has("diagram") && /flow ?charts?/i.test(m) && !/(?<![\p{L}])(?:bar|pie|line) (?:chart|graph)|graph/iu.test(m)) found.delete("chart");
+  // "make a table in HTML", "plot a chart in Python": they want code, not app UI.
+  if (CODE_WORDS.test(m)) for (const kind of [...found]) if (kind !== "quiz" && kind !== "task" && kind !== "event") found.delete(kind);
+  if (!canPlan) {
+    found.delete("task");
+    found.delete("event");
+  }
+  return [...found];
+}

@@ -1,7 +1,7 @@
 // Rosen 5.0w interactive chats: renders a reply's text + interactive blocks.
 // Block content is model output, so it is only ever rendered as React text (never raw HTML).
 // Text between blocks goes through the same marked + DOMPurify path as before.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   parseReply,
   type Block,
@@ -29,7 +29,14 @@ export interface RichReplyProps {
 }
 
 const PALETTE = ["#f472b6", "#a78bfa", "#60a5fa", "#34d399", "#fbbf24", "#fb923c", "#f87171", "#22d3ee"];
-const fmtNum = (n: number) => (Math.abs(n) >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 1 }) : String(Math.round(n * 100) / 100));
+export const fmtNum = (n: number) => {
+  if (!Number.isFinite(n)) return "–";
+  const a = Math.abs(n);
+  // Huge numbers get the short form (1.2M, 3.4B) so they never push a chart off a phone screen.
+  if (a >= 1e6) return n.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 1 });
+  if (a >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  return String(Math.round(n * 100) / 100);
+};
 
 export default function RichReply({ content, streaming, ui = {}, onUi, canPlan, markdown }: RichReplyProps) {
   const segments = parseReply(content, streaming);
@@ -102,7 +109,8 @@ function Table({ b }: { b: TableBlock }) {
   const rows = [...b.rows];
   if (sort) {
     const asNum = (v: string) => Number(v.replace(/[^0-9.\-]/g, ""));
-    const numeric = rows.every((r) => r[sort.col] === "" || Number.isFinite(asNum(r[sort.col])));
+    // Numeric only when every filled cell actually has a number in it ("abc" used to count as 0).
+    const numeric = rows.every((r) => r[sort.col] === "" || (/\d/.test(r[sort.col]) && Number.isFinite(asNum(r[sort.col]))));
     rows.sort((x, y) => {
       const a = x[sort.col] || "";
       const c = y[sort.col] || "";
@@ -196,10 +204,15 @@ function Quiz({ b, value, onChange }: { b: QuizBlock; value: number[]; onChange:
   const answered = answers.filter((a) => a >= 0).length;
   const score = answers.filter((a, i) => a === b.questions[i].answer).length;
   const finished = answered === b.questions.length;
+  // Latest answers, so two quick taps (before React re-renders) can't answer a question twice
+  // or wipe the answer to another question in the same quiz.
+  const latest = useRef(answers);
+  latest.current = answers;
   const pick = (q: number, o: number) => {
-    if (answers[q] >= 0) return; // one try per question, like a real quiz
-    const next = [...answers];
+    if (latest.current[q] >= 0) return; // one try per question, like a real quiz
+    const next = [...latest.current];
     next[q] = o;
+    latest.current = next;
     onChange(next);
   };
   return (
@@ -244,7 +257,7 @@ function Quiz({ b, value, onChange }: { b: QuizBlock; value: number[]; onChange:
             Score: {score}/{b.questions.length}
           </strong>{" "}
           {score === b.questions.length ? "🏆 Perfect!" : score / b.questions.length >= 0.7 ? "💪 Nice work!" : "📚 Worth another look."}
-          <button className="rb-btn" onClick={() => onChange(b.questions.map(() => -1))}>↺ Try again</button>
+          <button className="rb-btn" onClick={() => { latest.current = b.questions.map(() => -1); onChange(latest.current); }}>↺ Try again</button>
         </div>
       )}
     </div>
@@ -285,7 +298,12 @@ function Bars({ b, unit }: { b: ChartBlock; unit: string }) {
             <div className="rb-hbar-cells">
               {b.series.map((s, si) => (
                 <div key={si} className="rb-hbar-line">
-                  <div className="rb-hbar" style={{ width: `${(Math.abs(s.values[i]) / max) * 100}%`, background: PALETTE[si % PALETTE.length] }} />
+                  <div className="rb-hbar-track">
+                    <div
+                      className={`rb-hbar${s.values[i] < 0 ? " neg" : ""}`}
+                      style={{ width: `${(Math.abs(s.values[i]) / max) * 100}%`, background: PALETTE[si % PALETTE.length] }}
+                    />
+                  </div>
                   <span className="rb-hbar-val">{fmtNum(s.values[i])}{unit}</span>
                 </div>
               ))}
@@ -310,7 +328,21 @@ function Line({ b, unit }: { b: ChartBlock; unit: string }) {
   return (
     <>
       <Legend names={b.series.map((s) => s.name)} />
-      <svg className="rb-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={b.title || "Line chart"}>
+      <svg
+        className="rb-svg"
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={b.title || "Line chart"}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          // Arrow keys step through the points (keyboard version of tapping).
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+          e.preventDefault();
+          const step = e.key === "ArrowRight" ? 1 : -1;
+          setHover((h) => (h === null ? (step > 0 ? 0 : b.labels.length - 1) : Math.min(b.labels.length - 1, Math.max(0, h + step))));
+        }}
+        onBlur={() => setHover(null)}
+      >
         {[0, 0.5, 1].map((f) => (
           <g key={f}>
             <line x1={L} x2={W - R} y1={y(lo + f * (hi - lo))} y2={y(lo + f * (hi - lo))} className="rb-grid" />
@@ -331,7 +363,7 @@ function Line({ b, unit }: { b: ChartBlock; unit: string }) {
         ))}
       </svg>
       <div className="rb-muted rb-hover">
-        {hover !== null ? `${b.labels[hover]}: ${b.series.map((s) => `${s.name ? s.name + " " : ""}${fmtNum(s.values[hover])}${unit}`).join(" · ")}` : "Tap a point to see its value"}
+        {hover !== null && hover < b.labels.length ? `${b.labels[hover]}: ${b.series.map((s) => `${s.name ? s.name + " " : ""}${fmtNum(s.values[hover])}${unit}`).join(" · ")}` : "Tap a point to see its value"}
       </div>
     </>
   );
@@ -395,7 +427,10 @@ function Diagram({ b }: { b: DiagramBlock }) {
 function useAdder(onAdded: () => void) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const inFlight = useRef(false); // a double tap must not add the task/event twice
   const run = async (fn: () => Promise<unknown>) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setErr("");
     try {
@@ -404,6 +439,7 @@ function useAdder(onAdded: () => void) {
     } catch (e: any) {
       setErr(e?.message || "Couldn't add it. Try again.");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };

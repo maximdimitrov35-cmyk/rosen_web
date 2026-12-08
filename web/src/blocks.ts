@@ -48,6 +48,10 @@ const TAGS: Record<string, Block["kind"]> = {
   CALENDAR_ACTION: "event",
 };
 
+const TAG_NAMES = Object.keys(TAGS);
+// Every way a block can start ("[[ROSEN_QUIZ]]" or "[[QUIZ]]"), for holding back a half-streamed tag.
+const TAG_STARTS = TAG_NAMES.flatMap((t) => [`[[ROSEN_${t}]]`, `[[${t}]]`]);
+const OPEN_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]/;
 const BLOCK_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]([\s\S]*?)\[\[\/(?:ROSEN_)?\1\]\]/g;
 // A whole block wrapped in a ``` fence: unwrap it so it still renders.
 const FENCED_RE = /```[a-zA-Z]*[ \t]*\n?\s*(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])\s*\n?```/g;
@@ -90,7 +94,7 @@ function validate(kind: Block["kind"], d: any): Block | null {
       if (!rows.length || (!headers.length && !rows.length)) return null;
       const cols = Math.max(headers.length, ...rows.map((r) => r.length));
       if (!cols) return null;
-      return { kind, headers: headers.length ? headers : [], rows: rows.map((r) => [...r, ...Array(cols - r.length).fill("")]) };
+      return { kind, headers: headers.length ? [...headers, ...Array(Math.max(0, cols - headers.length)).fill("")] : [], rows: rows.map((r) => [...r, ...Array(cols - r.length).fill("")]) };
     }
     case "progress": {
       const value = num(d.value);
@@ -103,19 +107,29 @@ function validate(kind: Block["kind"], d: any): Block | null {
       for (const q of arr(d.questions).slice(0, 10)) {
         const qq = q as any;
         const question = str(qq?.question, 400);
-        const options = arr(qq?.options).slice(0, 6).map((o) => str(o, 200)).filter(Boolean);
-        if (!question || options.length < 2) return null;
+        // Duplicate options (same text) are merged, so there is never "two right answers".
+        const raw = arr(qq?.options).slice(0, 8).map((o) => str(o, 200));
+        const options: string[] = [];
+        for (const o of raw.filter(Boolean))
+          if (!options.some((x) => x.toLowerCase() === o.toLowerCase()) && options.length < 6) options.push(o);
+        if (!question || options.length < 2) continue; // skip a broken question, keep the rest
         let answer = -1;
-        if (typeof qq.answer === "number" && Number.isInteger(qq.answer)) answer = qq.answer;
+        if (typeof qq.answer === "number" && Number.isInteger(qq.answer)) {
+          const picked = raw[qq.answer]; // index into the options as Rosen wrote them (before merging duplicates)
+          answer = picked ? options.findIndex((o) => o.toLowerCase() === picked.toLowerCase()) : -1;
+        }
         else {
           const a = str(qq.answer, 200);
           answer = options.findIndex((o) => o === a);
           if (answer < 0) answer = options.findIndex((o) => o.toLowerCase() === a.toLowerCase());
           // "B" or "B) text" style answers
-          if (answer < 0 && /^[A-F]$/i.test(a)) answer = a.toUpperCase().charCodeAt(0) - 65;
+          if (answer < 0 && /^[A-H]$/i.test(a)) {
+            const picked = raw[a.toUpperCase().charCodeAt(0) - 65];
+            answer = picked ? options.findIndex((o) => o.toLowerCase() === picked.toLowerCase()) : -1;
+          }
           if (answer < 0) answer = options.findIndex((o) => a && (o.toLowerCase().startsWith(a.toLowerCase()) || a.toLowerCase().endsWith(o.toLowerCase())));
         }
-        if (answer < 0 || answer >= options.length) return null;
+        if (answer < 0 || answer >= options.length) continue; // can't grade it: leave it out (never show the answer as text)
         questions.push({ question, options, answer, explanation: str(qq.explanation, 500) });
       }
       return questions.length ? { kind, title: str(d.title, 120) || "Quiz", questions } : null;
@@ -135,13 +149,18 @@ function validate(kind: Block["kind"], d: any): Block | null {
         .map((s: any, i) => ({ name: str(s?.name, 40) || (i ? `Series ${i + 1}` : ""), values: arr(s?.values).map(num) as (number | null)[] }))
         .map((s) => ({ name: s.name, values: s.values.slice(0, labels.length).map((v) => (v === null ? NaN : v)) }));
       if (!series.length && Array.isArray(d.values)) series = [{ name: "", values: arr(d.values).slice(0, labels.length).map((v) => num(v) ?? NaN) }];
+      series = series.filter((s) => s.values.length > 0);
       if (labels.length < 1 || !series.length) return null;
-      if (series.some((s) => s.values.length !== labels.length || s.values.some((v) => !Number.isFinite(v)))) return null;
-      if (type === "pie") {
-        series = series.slice(0, 1);
-        if (series[0].values.some((v) => v < 0) || series[0].values.reduce((a, b) => a + b, 0) <= 0) return null;
-      }
-      return { kind, type, title: str(d.title, 120), labels, series, unit: str(d.unit, 12) };
+      if (series.some((s) => s.values.some((v) => !Number.isFinite(v)))) return null;
+      // A series shorter than the labels: chart only the labels every series has a value for.
+      const n = Math.min(labels.length, ...series.map((s) => s.values.length));
+      const lab = labels.slice(0, n);
+      series = series.map((s) => ({ ...s, values: s.values.slice(0, n) }));
+      let kindType = type;
+      // A pie can't show negatives or an all-zero total: draw bars instead of failing.
+      if (kindType === "pie" && (series[0].values.some((v) => v < 0) || series[0].values.reduce((a, b) => a + b, 0) <= 0)) kindType = "bar";
+      if (kindType === "pie") series = series.slice(0, 1);
+      return { kind, type: kindType, title: str(d.title, 120), labels: lab, series, unit: str(d.unit, 12) };
     }
     case "diagram": {
       const raw = arr(d.steps).length ? arr(d.steps) : arr(d.nodes);
@@ -223,6 +242,19 @@ export function parseReply(content: string, streaming = false): Segment[] {
     last = m.index + m[0].length;
   }
   let tail = text.slice(last);
+  if (!streaming) {
+    // The reply ended without the closing tag (e.g. cut off at the token limit): still render it if the JSON is whole.
+    const om = tail.match(OPEN_RE);
+    if (om && om.index !== undefined) {
+      const inner = tail.slice(om.index + om[0].length).trim();
+      const block = parseBlock(om[1], inner);
+      if (block) {
+        push(tail.slice(0, om.index));
+        out.push({ type: "block", block, index });
+        tail = "";
+      }
+    }
+  }
   if (streaming) {
     const open = tail.search(/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]/);
     if (open >= 0) {
@@ -232,7 +264,7 @@ export function parseReply(content: string, streaming = false): Segment[] {
     } else {
       // "[[ROS" at the very end might be the start of a block: hold it back for a moment.
       const partial = tail.match(/\[\[?[A-Z_]*$/);
-      if (partial && "[[ROSEN_".startsWith(partial[0].slice(0, 8))) tail = tail.slice(0, partial.index);
+      if (partial && TAG_STARTS.some((t) => t.startsWith(partial[0]))) tail = tail.slice(0, partial.index);
     }
   }
   push(tail);

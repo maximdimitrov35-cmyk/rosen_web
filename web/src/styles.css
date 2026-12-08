@@ -529,8 +529,9 @@ textarea.field { min-height: 70px; resize: vertical; }
 .md-part > :first-child { margin-top: 0; }
 .md-part > :last-child { margin-bottom: 0; }
 .md-part + .md-part, .md-part + .rb, .rb + .md-part, .rb + .rb { margin-top: 12px; }
-.rb { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; max-width: 100%; min-width: 0; animation: rise .2s ease; }
-.rb-title { font-weight: 650; display: flex; align-items: center; gap: 6px; }
+.rb { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; max-width: 100%; min-width: 0; animation: rise .2s ease; overflow-wrap: anywhere; }
+.rb button:focus-visible, .rb svg:focus-visible, .rb input:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.rb-title { font-weight: 650; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .rb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .rb-label { font-weight: 600; }
 .rb-muted { color: var(--muted); font-size: 13px; }
@@ -553,11 +554,12 @@ textarea.field { min-height: 70px; resize: vertical; }
 /* table */
 .rb-table-wrap { padding: 0; overflow-x: auto; }
 .rb-table { border-collapse: collapse; width: 100%; font-size: 14px; display: table; }
+.rb-table td { overflow-wrap: normal; word-break: break-word; min-width: 72px; }
 .rb-table th, .rb-table td { border-bottom: 1px solid var(--border); padding: 8px 12px; text-align: left; vertical-align: top; border-left: none; border-right: none; border-top: none; }
 .rb-table tbody tr:last-child td { border-bottom: none; }
 .rb-table th { background: var(--panel-2); padding: 0; }
 .rb-table tbody tr:hover td { background: rgba(167, 139, 250, .06); }
-.rb-sort { background: none; border: none; color: var(--text); font-weight: 600; padding: 8px 12px; width: 100%; text-align: left; white-space: nowrap; }
+.rb-sort { background: none; border: none; color: var(--text); font-weight: 600; padding: 8px 12px; width: 100%; text-align: left; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .rb-sort-mark { color: var(--accent); font-size: 11px; }
 
 /* checklist */
@@ -565,6 +567,7 @@ textarea.field { min-height: 70px; resize: vertical; }
 .rb-checklist label { display: flex; align-items: flex-start; gap: 10px; padding: 7px 6px; border-radius: 8px; cursor: pointer; }
 .rb-checklist label:hover { background: var(--panel-2); }
 .rb-checklist input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); flex-shrink: 0; cursor: pointer; }
+.rb-checklist label span { min-width: 0; }
 .rb-checklist label.done span { color: var(--muted); text-decoration: line-through; }
 
 /* quiz */
@@ -572,6 +575,7 @@ textarea.field { min-height: 70px; resize: vertical; }
 .rb-q { font-weight: 600; margin-bottom: 8px; }
 .rb-options { display: flex; flex-direction: column; gap: 6px; }
 .rb-option { display: flex; align-items: center; gap: 10px; text-align: left; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; color: var(--text); transition: border-color .15s, background .15s; }
+.rb-option > span:nth-child(2) { flex: 1; min-width: 0; }
 .rb-option:hover:not(:disabled) { border-color: var(--accent-2); }
 .rb-option:disabled { cursor: default; }
 .rb-option.right { border-color: #34d399; background: rgba(52, 211, 153, .12); }
@@ -595,19 +599,22 @@ textarea.field { min-height: 70px; resize: vertical; }
 .rb-hbar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .rb-hbar-cells { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .rb-hbar-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.rb-hbar { height: 14px; border-radius: 4px; min-width: 3px; transition: width .4s ease; max-width: calc(100% - 64px); }
-.rb-hbar-val { font-size: 12px; white-space: nowrap; }
+.rb-hbar-track { flex: 1; min-width: 0; }
+.rb-hbar { height: 14px; border-radius: 4px; min-width: 3px; max-width: 100%; transition: width .4s ease; }
+.rb-hbar.neg { opacity: .55; background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0, 0, 0, .35) 4px 7px) !important; }
+.rb-hbar-val { font-size: 12px; white-space: nowrap; flex-shrink: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
 .rb-svg { width: 100%; height: auto; display: block; margin-top: 6px; }
 .rb-grid { stroke: var(--border); stroke-width: 1; }
 .rb-axis { fill: var(--muted); font-size: 9px; }
 .rb-hover { margin-top: 4px; min-height: 18px; }
 .rb-pie { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
-.rb-pie-svg { width: 130px; height: 130px; flex-shrink: 0; }
+.rb-pie-svg { width: 130px; height: 130px; flex-shrink: 0; max-width: 100%; }
 .rb-pie-legend { display: flex; flex-direction: column; gap: 6px; font-size: 13px; min-width: 0; flex: 1; }
 
 /* diagram */
 .rb-flow { display: flex; flex-direction: column; align-items: stretch; margin-top: 10px; }
 .rb-flow-item { display: flex; flex-direction: column; align-items: center; }
+.rb-step > span:nth-child(2) { flex: 1; min-width: 0; }
 .rb-step { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; color: var(--text); }
 .rb-step:disabled { cursor: default; opacity: 1; }
 .rb-step.on, .rb-step:hover:not(:disabled) { border-color: var(--accent-2); }
@@ -629,4 +636,16 @@ textarea.field { min-height: 70px; resize: vertical; }
   .rb-action-main { flex-wrap: wrap; }
   .rb-action-main .rb-btn, .rb-action-main .rb-added { margin-left: 34px; }
   .rb-hbar-row { grid-template-columns: 1fr; gap: 3px; }
+}
+@media (max-width: 380px) {
+  .rb { padding: 10px; }
+  .rb-option { padding: 8px 10px; gap: 8px; }
+  .rb-questions { padding-left: 16px; }
+  .rb-step-note { padding-left: 12px; }
+  .rb-metrics { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
+  .rb-action-main .rb-btn, .rb-action-main .rb-added { margin-left: 0; }
+  .rb-score .rb-btn { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rb, .rb-bar-fill, .rb-hbar { animation: none; transition: none; }
 }
