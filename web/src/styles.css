@@ -71,7 +71,12 @@ a { color: var(--accent-2); }
 .new-chat { width: 100%; justify-content: flex-start; }
 .plus { color: var(--accent); font-weight: 700; }
 .section-label { font-size: 11px; letter-spacing: .14em; color: var(--muted); padding: 6px 8px 0; display: flex; justify-content: space-between; }
-.chat-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.chat-list { flex: 0 0 auto; display: flex; flex-direction: column; gap: 2px; }
+/* Whole sidebar scrolls on its own, separate from the chat (not closeable on desktop) */
+.sidebar { overflow-y: auto; overflow-x: hidden; min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.sidebar > * { flex-shrink: 0; }
+.sidebar::-webkit-scrollbar { width: 6px; }
+.sidebar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 6px; }
 .skeleton { height: 36px; border-radius: 10px; background: linear-gradient(90deg, var(--panel-2), #24242c, var(--panel-2)); background-size: 200% 100%; animation: shimmer 1.2s infinite; margin: 2px 0; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .chat-item { position: relative; display: flex; align-items: center; border-radius: 10px; transition: background .12s; }
