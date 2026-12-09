@@ -36,6 +36,11 @@ export const SIGNED_IN_STEPS: GuideStep[] = [
     body: "Ask for a quiz, checklist, table or chart and you get a real one to tap, tick and sort. Try \"quiz me on…\".",
   },
   {
+    icon: "⚡",
+    title: "FastAsk",
+    body: "The buttons above the message box ask me a saved question in one tap. Tap ✏️ to make, edit, delete and reorder your own.",
+  },
+  {
     icon: "📅",
     title: "Tasks & Calendar",
     body: "Your own tasks and calendar live in the sidebar, and I can see what's coming up. When I suggest something, tap Add as task or Add to calendar.",
@@ -43,7 +48,7 @@ export const SIGNED_IN_STEPS: GuideStep[] = [
   {
     icon: "💰",
     title: "Finances & Notes",
-    body: "Locked behind your own Hash Pass, separate from your password. The pages themselves arrive in 4.0w.",
+    body: "Track money and keep notes, locked behind your own Hash Pass. I never see your finances or Private notes, and I only read Normal notes when you allow it.",
   },
 ];
 
@@ -67,6 +72,11 @@ export const GUEST_STEPS: GuideStep[] = [
     icon: "✨",
     title: "Interactive replies",
     body: "Ask for a quiz, checklist, table or chart and you get a real one to tap, tick and sort. Try \"quiz me on…\".",
+  },
+  {
+    icon: "⚡",
+    title: "FastAsk",
+    body: "The buttons above the message box ask me a question in one tap. Create an account to make your own.",
   },
   {
     icon: "🔓",

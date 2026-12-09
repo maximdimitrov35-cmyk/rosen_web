@@ -32,6 +32,7 @@ import {
 import { interactiveKinds, isNotesRequest, isSearchQuestion, isWeatherQuestion } from "./detect";
 import { handleFinance } from "./finance";
 import { handleNotes, normalNotesForChat } from "./notes";
+import { handleFastAsk } from "./fastask";
 import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { LEAN_HISTORY_LIMIT, LOCATION_BLOCKED_TEXT, LOCATION_NEEDED_TEXT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
@@ -199,6 +200,23 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       return r.ok ? json({ user: r.user }) : fail(r.message, r.status);
     }
     return fail("Not found", 404);
+  }
+
+  // 4.1w FastAsk: the user's own quick-ask buttons (GET the list, PUT the whole new list). Signed-in only.
+  if (pathname === "/api/fastask") {
+    if (method !== "GET" && method !== "PUT") return fail("Not found", 404);
+    let body: Record<string, any> = {};
+    if (method === "PUT") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 16_000) return fail("That's too much for FastAsk buttons.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("Something went wrong saving your buttons.");
+      }
+    }
+    const r = await handleFastAsk(db, user.uid, method, body);
+    return json(r.body, r.status);
   }
 
   // Danger Zone: delete ALL of the signed-in user's calendar events (their own only).

@@ -834,3 +834,56 @@ textarea.field { min-height: 70px; resize: vertical; }
   .note-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .fin { animation: none; } .fin-bar > div { transition: none; } }
+
+/* 4.1w FastAsk: quick-ask chips above the message box + the manager */
+.fastask { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 8px; margin-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.fastask::-webkit-scrollbar { display: none; }
+.fa-chip { flex: 0 0 auto; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; cursor: pointer; transition: border-color .15s, background .15s, transform .08s; }
+.fa-chip:hover:not(:disabled) { border-color: var(--accent-2); background: rgba(167,139,250,.08); }
+.fa-chip:active:not(:disabled) { transform: scale(.96); }
+.fa-chip:disabled { opacity: .45; cursor: default; }
+.fa-chip:focus-visible, .fa-dialog button:focus-visible, .fa-dialog input:focus-visible, .fa-dialog textarea:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.fa-edit { color: var(--muted); border-style: dashed; }
+.fa-scrim { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; animation: fade .15s ease; }
+.fa-dialog { box-sizing: border-box; width: 100%; max-width: 460px; max-height: calc(100vh - 32px); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 10px; animation: rise .2s ease; box-shadow: 0 24px 60px rgba(0,0,0,.55); }
+.fa-dialog * { box-sizing: border-box; }
+.fa-head { display: flex; align-items: center; justify-content: space-between; }
+.fa-head h2 { margin: 0; font-size: 18px; }
+.fa-dialog p { margin: 0; }
+.fa-x { background: transparent; border: none; color: var(--muted); font-size: 16px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.fa-x:hover { color: var(--text); }
+.fa-guest { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+.fa-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fa-row { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; min-width: 0; }
+.fa-row.editing { display: block; }
+.fa-text { flex: 1; min-width: 0; }
+.fa-label { font-weight: 600; overflow-wrap: anywhere; }
+.fa-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fa-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.fa-actions button { min-width: 32px; height: 32px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.fa-actions button:disabled { opacity: .35; cursor: default; }
+.fa-actions button.danger:hover { border-color: var(--danger); }
+.fa-empty { padding: 4px 2px; }
+.fa-add { align-self: flex-start; }
+.fa-form { display: flex; flex-direction: column; gap: 10px; }
+.fa-form label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+.fa-form input, .fa-form textarea { width: 100%; font: inherit; font-size: 15px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; resize: vertical; }
+.fa-count { float: right; font-variant-numeric: tabular-nums; }
+.fa-count.over, .fa-error { color: var(--danger); }
+.fa-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.fa-undo { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; }
+.fa-undo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 768px) {
+  .fastask { margin-left: -2px; margin-right: -2px; }
+  .fa-chip { font-size: 13.5px; padding: 7px 12px; }
+  .fa-scrim { align-items: flex-end; padding: 0; }
+  .fa-dialog { max-width: none; border-radius: 18px 18px 0 0; max-height: 92vh; padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .fa-form input, .fa-form textarea { font-size: 16px; } /* stops iPhone zooming in on focus */
+}
+@media (max-width: 380px) {
+  .fa-dialog { padding: 12px 12px calc(14px + env(safe-area-inset-bottom)); }
+  .fa-chip { max-width: 12rem; font-size: 13px; }
+  .fa-row { flex-wrap: wrap; }
+  .fa-actions { width: 100%; justify-content: flex-end; }
+}
+@media (prefers-reduced-motion: reduce) { .fa-scrim, .fa-dialog { animation: none; } .fa-chip { transition: none; } }

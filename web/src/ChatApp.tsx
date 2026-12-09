@@ -30,6 +30,8 @@ import VaultPage from "./VaultPage";
 import RichReply from "./RichReply";
 import Guide, { guestGuideSeen, markGuestGuideSeen } from "./Guide";
 import type { UiState, UiValue } from "./blocks";
+import { FastAskBar, FastAskManager, type FastAskLoad } from "./FastAskBar";
+import { STARTER_BUTTONS, type FastAskButton } from "./fastask";
 
 interface Chat {
   id: string;
@@ -306,6 +308,48 @@ export default function ChatApp({
     if (!isGuest) refreshChats();
   }, []);
 
+  // ---- 4.1w FastAsk: quick-ask buttons. Signed in → saved to the account; guests → the starter buttons. ----
+  const [faButtons, setFaButtons] = useState<FastAskButton[]>(isGuest ? STARTER_BUTTONS : []);
+  const [faLoad, setFaLoad] = useState<FastAskLoad>(isGuest ? "ready" : "loading");
+  const [faOpen, setFaOpen] = useState(false);
+  const faGood = useRef<FastAskButton[]>(faButtons); // last list the server accepted
+  const faChain = useRef<Promise<unknown>>(Promise.resolve()); // saves go out one at a time, in order
+  async function loadFastAsk() {
+    setFaLoad("loading");
+    try {
+      const data = await api<{ buttons: FastAskButton[] }>("/api/fastask");
+      faGood.current = data.buttons;
+      setFaButtons(data.buttons);
+      setFaLoad("ready");
+    } catch {
+      setFaLoad("error");
+    }
+  }
+  useEffect(() => {
+    if (!isGuest) loadFastAsk();
+  }, []);
+  function saveFastAsk(next: FastAskButton[]): Promise<boolean> {
+    if (isGuest) return Promise.resolve(false);
+    setFaButtons(next); // show it straight away
+    const run = faChain.current.then(async () => {
+      try {
+        const data = await api<{ buttons: FastAskButton[] }>("/api/fastask", { method: "PUT", body: JSON.stringify({ buttons: next }) });
+        faGood.current = data.buttons;
+        return true;
+      } catch (e: any) {
+        setFaButtons(faGood.current);
+        setError(e.message || "Couldn't save your FastAsk buttons.");
+        return false;
+      }
+    });
+    faChain.current = run;
+    return run;
+  }
+  function askFast(b: FastAskButton) {
+    if (sending || preparing) return;
+    send(b.prompt, { fastAsk: true });
+  }
+
   // Scroll to the bottom only when a message is added or a reply is streaming in.
   // Ticking a checklist / answering a quiz only changes `ui`, so it no longer jumps the page.
   const last = messages[messages.length - 1];
@@ -447,7 +491,7 @@ export default function ChatApp({
     queueUiSave(chatId, msg.savedId, key, value);
   }
 
-  async function send(text?: string) {
+  async function send(text?: string, opts: { fastAsk?: boolean } = {}) {
     const files = text === undefined ? pending : [];
     let content = (text ?? input).trim();
     if ((!content && !files.length) || sending || preparing) return;
@@ -460,7 +504,7 @@ export default function ChatApp({
       setPending([]);
       if (inputRef.current) inputRef.current.style.height = "auto";
     }
-    if (guest) return sendAsGuest(content, files);
+    if (guest) return sendAsGuest(content, files, opts.fastAsk);
     let chatId = activeId;
     try {
       if (!chatId) {
@@ -484,7 +528,7 @@ export default function ChatApp({
     } catch (e: any) {
       setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
       setError(e.message);
-      if (!activeId && !chatId) {
+      if (!activeId && !chatId && !opts.fastAsk) {
         setInput(content);
         setPending(files);
       }
@@ -518,7 +562,7 @@ export default function ChatApp({
     }
   }
 
-  async function sendAsGuest(content: string, files: Upload[]) {
+  async function sendAsGuest(content: string, files: Upload[], fastAsk = false) {
     const history = messages.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
     const replyId = `a-${Date.now()}`;
     const live = await liveInfo(content, files);
@@ -538,8 +582,11 @@ export default function ChatApp({
       if (e.data?.usage) onGuestUpdate?.({ ...guest!, usage: e.data.usage });
       setError(e.message);
       setMessages((m) => (m.length && m[m.length - 1].role === "user" && m[m.length - 1].content === content ? m.slice(0, -1) : m));
-      setInput(content);
-      setPending(files);
+      if (!fastAsk) {
+        // A FastAsk tap never puts its prompt in the message box (Max, 9 Dec), not even after an error.
+        setInput(content);
+        setPending(files);
+      }
     } finally {
       setSending(false);
     }
@@ -657,7 +704,7 @@ export default function ChatApp({
           </div>
         ) : (
           <>
-        <div className="section-label">CHATS <span className="count">{chats.length}/{MAX_CHATS}</span></div>
+        <div className="section-label">CHATS <span className="count" translate="no" key={`count-${chats.length}`}>{`${chats.length}/${MAX_CHATS}`}</span></div>
           <div className="chat-list">
             {chatsLoading && [0, 1, 2].map((i) => <div key={i} className="skeleton" />)}
             {!chatsLoading && chats.length === 0 && <p className="muted small pad">No chats yet. Start one and it will live here.</p>}
@@ -825,6 +872,9 @@ export default function ChatApp({
 
         <div className="composer-wrap">
           {error && <div className="error-bar">{error}</div>}
+          {(faButtons.length > 0 || (!isGuest && faLoad !== "loading")) && (
+            <FastAskBar buttons={faButtons} disabled={sending || preparing > 0} onAsk={askFast} onManage={() => setFaOpen(true)} />
+          )}
           {(pending.length > 0 || preparing > 0) && (
             <div className="pending">
               {pending.map((f, i) => (
@@ -944,6 +994,17 @@ export default function ChatApp({
         </div>
       )}
       {guideOpen && <Guide guest={isGuest} onClose={closeGuide} />}
+      {faOpen && (
+        <FastAskManager
+          buttons={faButtons}
+          guest={isGuest}
+          load={faLoad}
+          onSave={saveFastAsk}
+          onRetry={loadFastAsk}
+          onClose={() => setFaOpen(false)}
+          onSignUp={isGuest ? onSignOut : undefined}
+        />
+      )}
     </div>
   );
 }
