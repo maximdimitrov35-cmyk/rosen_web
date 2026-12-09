@@ -26,6 +26,7 @@ import TasksPage from "./TasksPage";
 import CalendarPage from "./CalendarPage";
 import VaultPage from "./VaultPage";
 import RichReply from "./RichReply";
+import Guide, { guestGuideSeen, markGuestGuideSeen } from "./Guide";
 import type { UiState, UiValue } from "./blocks";
 
 interface Chat {
@@ -148,6 +149,18 @@ export default function ChatApp({
   const [zoom, setZoom] = useState<string | null>(null);
   const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault">("chat");
   const fileRef = useRef<HTMLInputElement>(null);
+  // First-time guide: signed in → once per account (server remembers), guests → once per browser.
+  const [guideOpen, setGuideOpen] = useState(() => (guest ? !guestGuideSeen() : me.guideSeen === false));
+  const guideSaved = useRef(false);
+  function closeGuide() {
+    setGuideOpen(false);
+    if (isGuest) return markGuestGuideSeen();
+    if (me.guideSeen !== false || guideSaved.current) return;
+    guideSaved.current = true;
+    api("/api/guide/seen", { method: "POST", body: "{}" }).catch(() => {
+      guideSaved.current = false; // try again next time it's closed
+    });
+  }
   const usage = guest?.usage;
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -588,6 +601,12 @@ export default function ChatApp({
         >
           📜 Update Log
         </button>
+        <button
+          className="btn new-chat nav-btn updlog-btn guide-btn"
+          onClick={() => { setGuideOpen(true); setSidebarOpen(false); setMenuFor(null); }}
+        >
+          ❓ Guide
+        </button>
         {me.isAdmin && !isGuest && (
           <button
             className={`btn new-chat admin-btn ${view === "admin" ? "on" : ""}`}
@@ -894,6 +913,7 @@ export default function ChatApp({
           <a className="btn" href={zoom} download="rosen-image.jpg" onClick={(e) => e.stopPropagation()}>Download</a>
         </div>
       )}
+      {guideOpen && <Guide guest={isGuest} onClose={closeGuide} />}
     </div>
   );
 }

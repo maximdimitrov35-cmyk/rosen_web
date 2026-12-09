@@ -53,6 +53,9 @@ import {
   type HistoryMessage,
 } from "./rosen";
 
+/** Bump to show the first-time guide again to everyone (e.g. after a big update). */
+const GUIDE_VERSION = 1;
+
 const json = (data: unknown, status = 200, cache = false) =>
   new Response(JSON.stringify(data), {
     status,
@@ -111,7 +114,24 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   // Moderation is enforced here, on the server, for every signed-in request.
   const moderation = await checkModeration(db, user);
   if (pathname === "/api/me" && method === "GET") {
-    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, moderation });
+    // First-time guide: only the guide_seen field is read (other fields on users/{uid} are never touched).
+    // If the read fails, say "seen" so a Firestore hiccup never pops the guide up again.
+    const guideSeen = await db
+      .get(`users/${user.uid}`, ["guide_seen"])
+      .then((p) => Number(p?.data?.guide_seen || 0) >= GUIDE_VERSION)
+      .catch(() => true);
+    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, moderation });
+  }
+  // POST /api/guide/seen — remember the first-time guide was closed. updateMask keeps every other field.
+  if (pathname === "/api/guide/seen" && method === "POST") {
+    await db.commit([
+      {
+        update: { name: db.docName(`users/${user.uid}`), fields: toFields({ guide_seen: GUIDE_VERSION }) },
+        updateMask: { fieldPaths: ["guide_seen"] },
+        updateTransforms: [serverTime("guide_seen_at")],
+      },
+    ]);
+    return json({ ok: true });
   }
   if (moderation.blocked) return fail(moderation.message, 403, { moderation });
 

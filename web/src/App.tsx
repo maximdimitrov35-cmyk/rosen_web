@@ -9,6 +9,8 @@ export interface Me {
   email: string;
   name: string;
   isAdmin: boolean;
+  /** false = first sign-in, show the guide. Missing (older server) = don't show. */
+  guideSeen?: boolean;
   moderation: { blocked: boolean; status: string; reason?: string; expires_at?: string | null; message: string; warnings: number; last_warning?: string | null };
 }
 
