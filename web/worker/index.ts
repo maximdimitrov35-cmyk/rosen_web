@@ -29,7 +29,9 @@ import {
   updateEvent,
   updateTask,
 } from "./planner";
-import { interactiveKinds, isSearchQuestion, isWeatherQuestion } from "./detect";
+import { interactiveKinds, isNotesRequest, isSearchQuestion, isWeatherQuestion } from "./detect";
+import { handleFinance } from "./finance";
+import { handleNotes, normalNotesForChat } from "./notes";
 import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { LEAN_HISTORY_LIMIT, LOCATION_BLOCKED_TEXT, LOCATION_NEEDED_TEXT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
@@ -51,6 +53,7 @@ import {
   systemPrompt,
   trimHistory,
   type HistoryMessage,
+  type NotesContext,
 } from "./rosen";
 
 /** Bump to show the first-time guide again to everyone (e.g. after a big update). */
@@ -162,6 +165,27 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return json(r.body, r.status);
   }
 
+  // 4.0w Finances & Notes pages: every call needs an unlocked Hash Pass (x-hash-pass header). Each call also
+  // hands back a fresh token (restarting the 15-minute idle timer). Rosen's AI never sees finance data.
+  const vault = pathname.match(/^\/api\/(finance|notes)(\/.*)?$/);
+  if (vault) {
+    const fresh = await requireUnlocked(db, env, user.uid, request.headers.get("x-hash-pass") || "");
+    if (!fresh) return fail("Hash Pass locked. Enter it again.", 401, { locked: true });
+    const body = method === "GET" || method === "DELETE" ? {} : ((await request.json().catch(() => ({}))) as Record<string, any>);
+    const r = vault[1] === "finance"
+      ? await handleFinance(db, user.uid, method, vault[2] || "", url, body)
+      : await handleNotes(db, user.uid, method, vault[2] || "", url, body);
+    return new Response(JSON.stringify(r.body), {
+      status: r.status,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-hash-pass-token": fresh.token,
+        "x-hash-pass-expires": String(fresh.expires_at),
+      },
+    });
+  }
+
   // Admin moderation (Phase 3). The admin check happens here on the server, for every call.
   if (pathname.startsWith("/api/admin/")) {
     if (!user.isAdmin) return fail("You do not have permission to access User Management.", 403);
@@ -251,6 +275,41 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       return fail("That message no longer exists.", 404);
     }
     return json({ ok: true });
+  }
+
+  // POST /api/chats/:id/notes-access — the answer to "Rosen wants to read your Normal notes".
+  // Checked here on the server: the card must be the chat's open request, and it can only be answered once.
+  const na = pathname.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/notes-access$/);
+  if (na && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { messageId?: unknown; choice?: unknown; tz?: string };
+    const choice = body.choice === "once" || body.choice === "chat" || body.choice === "deny" ? body.choice : null;
+    if (!choice) return fail("Pick Allow this once, Allow for the whole chat or Deny.");
+    const chatPath = `${chatsPath}/chats/${na[1]}`;
+    const chat = await db.get(chatPath);
+    if (!chat) return fail("That chat no longer exists.", 404);
+    const pending = chat.data.notes_pending;
+    if (!pending || typeof pending !== "object" || pending.message_id !== body.messageId || !pending.question) {
+      return fail("This request was already answered. Ask Rosen about your notes again.", 409, { answered: true });
+    }
+    try {
+      await db.commit([
+        {
+          update: { name: db.docName(`${chatPath}/messages/${pending.message_id}`), fields: toFields({ ui_state: { notes: choice } }) },
+          updateMask: { fieldPaths: ["ui_state.notes"] },
+          currentDocument: { exists: true },
+        },
+        {
+          update: { name: chat.name, fields: toFields(choice === "chat" ? { notes_pending: null, notes_access: "chat" } : { notes_pending: null }) },
+          updateMask: { fieldPaths: choice === "chat" ? ["notes_pending", "notes_access"] : ["notes_pending"] },
+          currentDocument: { updateTime: chat.updateTime },
+        },
+      ]);
+    } catch {
+      return fail("This request was already answered. Ask Rosen about your notes again.", 409, { answered: true });
+    }
+    const question = String(pending.question);
+    const notes: NotesContext = choice === "deny" ? { allowed: false } : { allowed: true, ...(await normalNotesForChat(db, user.uid, question)) };
+    return sendMessage(db, env, ctx, user, chatPath, question, [], body.tz, { geo: null, geoState: "", resume: false, notes, answeringPending: true });
   }
 
   const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send))?$/);
@@ -409,6 +468,7 @@ interface SaveExtra {
   image?: string; // base64 JPEG (generated image)
   files?: Upload[]; // user attachments
   sources?: Source[]; // web search pages, same {url, title} shape as Streamlit
+  type?: string; // 4.0w: "notes_permission" for the Allow / Deny card
 }
 
 function utf8ToB64(s: string) {
@@ -426,7 +486,7 @@ async function saveMessage(db: Firestore, chatPath: string, role: string, conten
     const sequence = Number(chat.data.next_sequence || 0);
     const msgId = db.newId();
     const files = extra.files || [];
-    const type = files.length ? "screenshots" : extra.image ? "image" : "text";
+    const type = extra.type || (files.length ? "screenshots" : extra.image ? "image" : "text");
     // Same shape as Streamlit: attachments subcollection with data/name/index.
     const attachmentWrites = files.map((f, index) => {
       const b64 = f.kind === "text" ? utf8ToB64(f.data) : f.data;
@@ -486,8 +546,10 @@ async function sendMessage(
 ) {
   // Weather questions get a lean prompt: live forecast, last 6 messages, no memory/tasks/calendar.
   // The 🔎 Search button wins over weather; searches are even leaner (last 2 messages, nothing else).
-  const weather = !live.search && isWeatherQuestion(content, files.length > 0);
-  const searching = !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
+  // 4.0w: an explicit "check my notes…" beats weather and search. Rosen doesn't get the notes until the user allows it.
+  const notesAsk = !live.notes && !live.resume && !files.length && isNotesRequest(content);
+  const weather = !notesAsk && !live.notes && !live.search && isWeatherQuestion(content, files.length > 0);
+  const searching = !notesAsk && !live.notes && !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
   const lean = weather || searching;
   if (live.resume && !(weather && live.geo)) return fail("Ask Росен about the weather again.");
   const [chat, history, memoryDoc, planner] = await Promise.all([
@@ -495,7 +557,7 @@ async function sendMessage(
     db.query(chatPath, "messages", {
       orderBy: [{ field: "sequence", direction: "DESCENDING" }],
       limit: 15,
-      select: ["role", "content", "sequence"],
+      select: ["role", "content", "sequence", "type"],
     }),
     lean ? Promise.resolve(null) : db.get(`users/${user.uid}/memory/profile`),
     lean ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
@@ -504,16 +566,39 @@ async function sendMessage(
 
   let past: HistoryMessage[] = history
     .reverse()
-    .filter((d) => d.data.role === "user" || d.data.role === "assistant")
+    .filter((d) => (d.data.role === "user" || d.data.role === "assistant") && d.data.type !== "notes_permission")
     .map((d) => ({ role: d.data.role, content: String(d.data.content || "") }));
   const memory = (Array.isArray(memoryDoc?.data.items) ? memoryDoc!.data.items : [])
     .filter((s: unknown) => typeof s === "string" && s.trim())
     .slice(0, 30);
 
   if (live.resume) past = dropLocationReply(past, content);
-  else await saveMessage(db, chatPath, "user", content, { files });
-  const isFirstMessage = past.length === 0;
-  const after = isFirstMessage && !live.resume ? () => generateTitle(db, env, chatPath, content) : undefined;
+  else if (live.answeringPending) {
+    // The question was saved when the card was shown; don't send it twice.
+    const last = past[past.length - 1];
+    if (last?.role === "user" && last.content.trim() === content.trim()) past = past.slice(0, -1);
+  } else await saveMessage(db, chatPath, "user", content, { files });
+  let notes = live.notes;
+  if (notesAsk) {
+    if (chat.data.notes_access === "chat") {
+      notes = { allowed: true, ...(await normalNotesForChat(db, user.uid, content)) };
+    } else {
+      // Ask first. No model call: the reply is the Allow / Deny card, and the question waits on the chat doc.
+      const text = NOTES_CARD_TEXT;
+      if (isFirstMessageOf(past) && !live.resume) ctx.waitUntil(generateTitle(db, env, chatPath, content));
+      const messageId = await saveMessage(db, chatPath, "assistant", text, { type: "notes_permission" });
+      await db.commit([
+        {
+          update: { name: db.docName(chatPath), fields: toFields({ notes_pending: { message_id: messageId, question: content.slice(0, 4000) } }) },
+          updateMask: { fieldPaths: ["notes_pending"] },
+          currentDocument: { exists: true },
+        },
+      ]);
+      return ndjson([{ t: text }, { done: true, seconds: 0, messageId, notesPermission: true }]);
+    }
+  }
+  const isFirstMessage = isFirstMessageOf(past);
+  const after = isFirstMessage && !live.resume && !live.answeringPending ? () => generateTitle(db, env, chatPath, content) : undefined;
   // The saved reply's id goes back in the final "done" line, so the browser can save ticks / quiz answers on it.
   const doneExtra: Record<string, unknown> = {};
   const save = async (full: string, seconds: number | null, image?: string, sources?: Source[]) => {
@@ -539,6 +624,7 @@ async function sendMessage(
     planner,
     live: weather ? await weatherContext(live.geo!, content) : undefined,
     interactive: weather ? undefined : { canPlan: true, kinds: interactiveKinds(content, true), tz },
+    notes,
   });
   return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra);
 }
@@ -548,7 +634,12 @@ interface LiveOpts {
   geoState: string;
   resume: boolean; // answering a waiting weather question now that the location arrived
   search?: boolean; // the 🔎 Search button was on
+  notes?: NotesContext; // 4.0w: the user just answered the notes card (Normal notes or "denied")
+  answeringPending?: boolean; // answering the question that was waiting behind the notes card
 }
+
+export const NOTES_CARD_TEXT = "🗒️ Rosen wants to read your Normal notes to answer this.";
+const isFirstMessageOf = (past: HistoryMessage[]) => past.length === 0;
 
 /** Drops the "allow location" reply (and the question before it) from the history when resuming. */
 function dropLocationReply(past: HistoryMessage[], question: string): HistoryMessage[] {

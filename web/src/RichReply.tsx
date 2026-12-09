@@ -275,7 +275,7 @@ function Legend({ names }: { names: string[] }) {
   );
 }
 
-function Chart({ b }: { b: ChartBlock }) {
+export function Chart({ b }: { b: ChartBlock }) {
   const unit = b.unit ? ` ${b.unit}` : "";
   return (
     <div className="rb rb-chart">

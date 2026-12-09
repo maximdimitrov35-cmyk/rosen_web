@@ -126,3 +126,25 @@ export function interactiveKinds(message: string, canPlan = true): InteractiveKi
   }
   return [...found];
 }
+
+// ---- 4.0w: "check my notes…" → Rosen must ask first (card: Allow this once / Allow for the whole chat / Deny) ----
+// Only an explicit ask about the user's own notes counts; "I lost my notes in class" stays normal chat.
+const NOTE_VERB =
+  "check|read|look(?: at| in| through| into)?|search|scan|go through|use|see|open|find|pull up|summari[sz]e|review|quiz me on|based on|according to|from|what(?:'s| is| does| do)";
+const NOTES_PATTERN = new RegExp(
+  `(?<!${L})(?:(?:${NOTE_VERB})(?!${L})[^.!?\\n]{0,30}?(?<!${L})(?:my|my own|the) notes?(?!${L})|my notes? (?:say|says|said|about|on|for)(?!${L})|` +
+    `what (?:did|have) i (?:write|written|wrote|note|noted|jot|jotted)(?: down)?(?!${L})|notes? (?:i|I) (?:wrote|made|took|saved)(?!${L}))`,
+  "iu",
+);
+const NOTES_PATTERN_BG = new RegExp(
+  `(?<!${L})(?:(?:провери|виж|прочети|погледни|потърси|използвай|отвори|намери|прегледай|обобщи|какво пише|според|от|в)(?!${L})[^.!?\\n]{0,30}?(?<!${L})(?:бележките ми|моите бележки|бележката ми|моята бележка|записките ми|моите записки|бележките)(?!${L})|` +
+    `какво (?:съм )?(?:написал|написала|записал|записала|писал|писала)(?!${L}))`,
+  "iu",
+);
+
+/** The user explicitly asked Rosen to look at their notes (signed-in chats only). */
+export function isNotesRequest(message: string): boolean {
+  const m = message || "";
+  if (!m.trim() || m.length > 2000) return false;
+  return NOTES_PATTERN.test(m) || NOTES_PATTERN_BG.test(m);
+}

@@ -4,6 +4,8 @@ import DOMPurify from "dompurify";
 import {
   ACCEPT,
   MAX_FILES,
+  answerNotesCard,
+  type NotesChoice,
   MAX_IMAGES,
   api,
   loadSavedAttachments,
@@ -473,6 +475,7 @@ export default function ChatApp({
       setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
       const done = await sendMessage(chatId, content, files, replyHandlers(replyId), live);
       finishReply(replyId, done.caption, done.sources, done.messageId);
+      if (done.notesPermission) setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, type: "notes_permission" } : msg)));
       flushWaitingUi(replyId, done.messageId);
       const resumeChat = chatId;
       if (done.needLocation) setTimeout(() => afterReply(done, content, resumeChat), 0);
@@ -485,6 +488,31 @@ export default function ChatApp({
         setInput(content);
         setPending(files);
       }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  // 4.0w: "Rosen wants to read your Normal notes" → Allow this once / Allow for the whole chat / Deny.
+  // The server decides what Rosen gets; this just sends the choice and streams the answer.
+  async function answerNotes(m: Message, choice: NotesChoice) {
+    const chatId = activeId;
+    const savedId = m.savedId;
+    if (!chatId || !savedId || sending || m.ui?.notes) return;
+    setError("");
+    setSending(true);
+    setMessages((all) => all.map((x) => (x.id === m.id ? { ...x, ui: { ...(x.ui || {}), notes: choice } } : x)));
+    const replyId = `a-${Date.now()}`;
+    setMessages((all) => [...all, { id: replyId, role: "assistant", content: "", streaming: true, reading: choice === "deny" ? "" : "Reading your Normal notes…" }]);
+    try {
+      const done = await answerNotesCard(chatId, savedId, choice, replyHandlers(replyId));
+      finishReply(replyId, done.caption, done.sources, done.messageId);
+      flushWaitingUi(replyId, done.messageId);
+    } catch (e: any) {
+      setMessages((all) => all.filter((x) => !(x.streaming && !x.content)).map((x) => ({ ...x, streaming: false })));
+      if (e.data?.answered) setMessages((all) => all.map((x) => (x.id === m.id ? { ...x, ui: { ...(x.ui || {}), notes: "expired" } } : x)));
+      else setMessages((all) => all.map((x) => (x.id === m.id ? { ...x, ui: { ...(x.ui || {}), notes: "" } } : x)));
+      setError(e.message);
     } finally {
       setSending(false);
     }
@@ -759,6 +787,8 @@ export default function ChatApp({
                 ) : null}
                 {(m.type === "image" || m.image) && m.role === "assistant" ? (
                   !m.image && !m.hasImage && <div className="typing"><span /><span /><span /></div>
+                ) : m.role === "assistant" && m.type === "notes_permission" ? (
+                  <NotesCard choice={typeof m.ui?.notes === "string" ? m.ui.notes : ""} busy={sending} ready={Boolean(m.savedId)} onChoose={(c) => answerNotes(m, c)} />
                 ) : m.role === "assistant" ? (
                   m.content ? (
                     <RichReply
@@ -978,5 +1008,30 @@ function GeneratedImage({ src, onZoom }: { src: string; onZoom: (src: string) =>
     <button className="gen-image" onClick={() => onZoom(src)} aria-label="Open image">
       <img src={src} alt="Image made by Росен" />
     </button>
+  );
+}
+
+/** 4.0w: the permission card. Nothing from the notes reaches Rosen unless one of the Allow buttons is tapped. */
+function NotesCard({ choice, busy, ready, onChoose }: { choice: string; busy: boolean; ready: boolean; onChoose: (c: NotesChoice) => void }) {
+  const done: Record<string, string> = {
+    once: "✅ Allowed this once",
+    chat: "✅ Allowed for the whole chat",
+    deny: "🚫 Denied: Rosen answered without your notes",
+    expired: "This request was already answered. Ask again if you need your notes.",
+  };
+  return (
+    <div className="rb notes-card" role="group" aria-label="Rosen wants to read your Normal notes">
+      <div className="notes-card-title">🗒️ Rosen wants to read your Normal notes</div>
+      <p className="small muted">Only Normal notes, never Private ones. Rosen won't see them unless you allow it.</p>
+      {choice && done[choice] ? (
+        <div className="notes-card-done" role="status">{done[choice]}</div>
+      ) : (
+        <div className="notes-card-btns">
+          <button className="btn primary" disabled={busy || !ready} onClick={() => onChoose("once")}>Allow this once</button>
+          <button className="btn" disabled={busy || !ready} onClick={() => onChoose("chat")}>Allow for the whole chat</button>
+          <button className="btn" disabled={busy || !ready} onClick={() => onChoose("deny")}>Deny</button>
+        </div>
+      )}
+    </div>
   );
 }

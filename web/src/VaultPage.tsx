@@ -1,9 +1,13 @@
 // 5.0w Hash Pass — "💰 Finances & Notes". Same flow as Streamlit 3.9w:
 // first visit → create a Hash Pass; after that → enter it, or reset it with an email code.
-// Unlocked → menu: 💰 Finances / 🗒️ Notes / 🔒 Lock (Finances and Notes are placeholders until 4.0w).
+// Unlocked → menu: 💰 Finances / 🗒️ Notes / 🔒 Lock (4.0w pages: FinancesPage / NotesPage).
 // The unlock token only lives in this page's memory: leaving the page, reloading or 15 minutes idle locks it.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, api } from "./api";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, api, vaultRequest, type VaultCall } from "./api";
+// Loaded only once the Hash Pass is open, so the chat page stays as small as before.
+const FinancesPage = lazy(() => import("./FinancesPage"));
+const NotesPage = lazy(() => import("./NotesPage"));
+const pageSpinner = <div className="center-inline"><div className="spinner" /></div>;
 
 export const HASH_PASS_MIN_LENGTH = 8;
 export const IDLE_MS = 15 * 60 * 1000;
@@ -56,6 +60,8 @@ export default function VaultPage({ onBack, onMenu }: { onBack: () => void; onMe
   const token = useRef<{ token: string; issued: number } | null>(null);
   const lastActive = useRef(Date.now());
   const busyRef = useRef(false);
+  // Deletes still waiting on their 5-second Undo are sent when a page closes; this keeps the token for that moment.
+  const flushToken = useRef<string | null>(null);
 
   const clearInputs = () => {
     setPass("");
@@ -64,6 +70,8 @@ export default function VaultPage({ onBack, onMenu }: { onBack: () => void; onMe
   };
 
   const lock = useCallback((message = "") => {
+    flushToken.current = token.current?.token || null;
+    window.setTimeout(() => (flushToken.current = null), 1500);
     token.current = null;
     setSection("menu");
     clearInputs();
@@ -90,6 +98,8 @@ export default function VaultPage({ onBack, onMenu }: { onBack: () => void; onMe
   useEffect(() => {
     loadStatus();
     return () => {
+      flushToken.current = token.current?.token || null;
+      window.setTimeout(() => (flushToken.current = null), 1500);
       token.current = null; // leaving the page locks it
     };
   }, [loadStatus]);
@@ -145,6 +155,27 @@ export default function VaultPage({ onBack, onMenu }: { onBack: () => void; onMe
       if (e instanceof ApiError && e.status === 401) lock("Hash Pass locked. Enter it again.");
     }
   }
+
+  // Finances/Notes calls: send the unlock token, keep the newest one the server hands back, lock on 401.
+  const call: VaultCall = useCallback(
+    async (path: string, init: RequestInit = {}) => {
+      const t = token.current?.token || (init.keepalive ? flushToken.current : null);
+      if (!t) {
+        lock("Hash Pass locked. Enter it again.");
+        throw new ApiError("Hash Pass locked. Enter it again.", 401, { locked: true });
+      }
+      lastActive.current = Date.now();
+      try {
+        const r = await vaultRequest(path, t, init);
+        if (r.token && token.current) token.current = { token: r.token, issued: Date.now() };
+        return r.data;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401 && e.data?.locked && !init.keepalive) lock("Hash Pass locked. Enter it again.");
+        throw e;
+      }
+    },
+    [lock],
+  ) as VaultCall;
 
   function go(next: Section) {
     lastActive.current = Date.now();
@@ -245,7 +276,7 @@ export default function VaultPage({ onBack, onMenu }: { onBack: () => void; onMe
   }
 
   const subtitle =
-    stage === "open" ? "Unlocked" : stage === "setup" ? "Create your Hash Pass" : stage === "recover" ? "Reset your Hash Pass" : "Locked";
+    stage === "open" ? (section === "finances" ? "💰 Finances · unlocked" : section === "notes" ? "🗒️ Notes · unlocked" : "Unlocked") : stage === "setup" ? "Create your Hash Pass" : stage === "recover" ? "Reset your Hash Pass" : "Locked";
 
   return (
     <>
@@ -257,6 +288,11 @@ export default function VaultPage({ onBack, onMenu }: { onBack: () => void; onMe
         </div>
         <button className="btn small-btn" onClick={onBack}>⬅ Back to chat</button>
       </header>
+      {stage === "open" && section === "finances" ? (
+        <Suspense fallback={pageSpinner}><FinancesPage call={call} onMenu={() => go("menu")} onLock={() => lock()} /></Suspense>
+      ) : stage === "open" && section === "notes" ? (
+        <Suspense fallback={pageSpinner}><NotesPage call={call} onMenu={() => go("menu")} onLock={() => lock()} /></Suspense>
+      ) : (
       <div className="vault">
         <div className="vault-card" aria-live="polite">
           {stage === "loading" && (
@@ -342,26 +378,11 @@ export default function VaultPage({ onBack, onMenu }: { onBack: () => void; onMe
             </>
           )}
 
-          {stage === "open" && section !== "menu" && (
-            <>
-              <h2>{section === "finances" ? "💰 Finances" : "🗒️ Notes"}</h2>
-              <div className="vault-soon">
-                <span className="vault-soon-tag">Coming in 4.0w</span>
-                <p className="small">
-                  Your {section === "finances" ? "Finances" : "Notes"} page is being built for 4.0w. It will live right here, behind your Hash Pass.
-                </p>
-              </div>
-              <div className="vault-actions">
-                <button className="btn" onClick={() => go("menu")}>⬅ Back to menu</button>
-                <button className="btn" onClick={() => lock()}>🔒 Lock</button>
-              </div>
-            </>
-          )}
-
           {notice && <p className="notice small">{notice}</p>}
           {error && stage !== "error" && !(stage === "locked" && lockLeft > 0) && <p className="error small">{error}</p>}
         </div>
       </div>
+      )}
     </>
   );
 }

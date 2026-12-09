@@ -129,11 +129,19 @@ export class Firestore {
   async query(
     parentPath: string,
     collectionId: string,
-    opts: { orderBy?: { field: string; direction: "ASCENDING" | "DESCENDING" }[]; limit?: number; select?: string[] } = {},
+    opts: {
+      orderBy?: { field: string; direction: "ASCENDING" | "DESCENDING" }[];
+      limit?: number;
+      select?: string[];
+      where?: { field: string; equals: Json }; // one equality filter
+      startAfter?: any[]; // raw Firestore values matching orderBy (cursor paging)
+    } = {},
   ): Promise<Doc[]> {
     const structuredQuery: any = { from: [{ collectionId }] };
     if (opts.select) structuredQuery.select = { fields: opts.select.map((fieldPath) => ({ fieldPath })) };
+    if (opts.where) structuredQuery.where = { fieldFilter: { field: { fieldPath: opts.where.field }, op: "EQUAL", value: toValue(opts.where.equals) } };
     if (opts.orderBy) structuredQuery.orderBy = opts.orderBy.map((o) => ({ field: { fieldPath: o.field }, direction: o.direction }));
+    if (opts.startAfter) structuredQuery.startAt = { values: opts.startAfter, before: false };
     if (opts.limit) structuredQuery.limit = opts.limit;
     const res = await this.call(`${this.base(parentPath)}:runQuery`, {
       method: "POST",

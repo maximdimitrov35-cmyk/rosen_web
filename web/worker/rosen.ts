@@ -127,6 +127,25 @@ export function trimHistory(messages: HistoryMessage[], limit = HISTORY_LIMIT): 
   return kept.reverse();
 }
 
+/** 4.0w: what Rosen is told about the user's notes for this one answer. */
+export type NotesContext = { allowed: true; text: string; used: number; total: number } | { allowed: false };
+
+export function notesPrompt(n: NotesContext): string {
+  if (!n.allowed)
+    return (
+      "NOTES: The user was asked and chose NOT to share their notes for this question. Answer as well as you can without them, " +
+      "and never pretend to know what their notes say. You may mention they can tap Allow next time if notes would help."
+    );
+  if (!n.total) return "NOTES: The user allowed you to read their Normal notes, but they don't have any Normal notes yet. Say so briefly.";
+  return (
+    `THE USER'S NORMAL NOTES (they allowed you to read these for this answer; ${n.used} of ${n.total} notes, most relevant first, may be cut short). ` +
+    "Use them to answer. Quote or summarise only what's relevant. They may also have Private notes, which you can never see; " +
+    "if something isn't here, say you can't find it in their Normal notes.\n---\n" +
+    n.text +
+    "\n---"
+  );
+}
+
 export function systemPrompt(opts: {
   isAdmin: boolean;
   alreadyChatting: boolean;
@@ -134,6 +153,7 @@ export function systemPrompt(opts: {
   planner?: string;
   live?: string; // live weather data instead of LIVE_INFO_PROMPT
   interactive?: { canPlan: boolean; quiz?: boolean; kinds?: string[]; tz?: string }; // 5.0w interactive chat blocks
+  notes?: NotesContext; // 4.0w: Normal notes, only after the user tapped Allow (or a "denied" note)
 }): string {
   let p = ROSEN_PERSONALITY + "\n\n";
   if (opts.isAdmin) p += "CURRENT USER: This is Maxim, your creator.\n\n";
@@ -150,6 +170,7 @@ export function systemPrompt(opts: {
     p += "PERSONAL MEMORY FOR THE CURRENT SIGNED-IN USER:\n" + opts.memory.map((m) => `- ${m}`).join("\n") + "\n\n";
   }
   if (opts.planner) p += opts.planner + "\n\n";
+  if (opts.notes) p += notesPrompt(opts.notes) + "\n\n";
   p += (opts.live || LIVE_INFO_PROMPT) + "\n\n" + IMAGE_RULE_PROMPT;
   if (opts.interactive) p += "\n\n" + interactivePrompt(opts.interactive);
   return p;

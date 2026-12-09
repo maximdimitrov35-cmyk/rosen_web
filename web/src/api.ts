@@ -113,6 +113,7 @@ export interface ReplyDone {
   sources?: { url: string; title: string }[]; // pages a web search used
   searchFailed?: boolean;
   messageId?: string; // id of the saved reply (signed-in chats), for saving interactive state
+  notesPermission?: boolean; // 4.0w: the reply is the "Rosen wants to read your Normal notes" card
 }
 
 /** Sends a message (with optional files) and streams Rosen's reply. */
@@ -120,6 +121,28 @@ export async function sendMessage(chatId: string, content: string, files: Upload
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return streamPost(`/api/chats/${chatId}/send`, { content, files, tz, ...live }, await headers(), h);
 }
+
+/** 4.0w: answers the notes card (Allow this once / Allow for the whole chat / Deny) and streams Rosen's answer. */
+export type NotesChoice = "once" | "chat" | "deny";
+export async function answerNotesCard(chatId: string, messageId: string, choice: NotesChoice, h: StreamHandlers): Promise<ReplyDone> {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return streamPost(`/api/chats/${chatId}/notes-access`, { messageId, choice, tz }, await headers(), h);
+}
+
+/**
+ * 4.0w Finances & Notes calls: signed in + the Hash Pass unlock token (x-hash-pass).
+ * Returns the data and the refreshed token the server sends back on every call.
+ */
+export async function vaultRequest<T = any>(path: string, hashPass: string, init: RequestInit = {}): Promise<{ data: T; token: string | null }> {
+  const res = await fetch(path, { ...init, headers: { ...(await headers()), "x-hash-pass": hashPass, ...(init.headers || {}) } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error || "Something went wrong.", res.status, data);
+  const token = typeof res.headers?.get === "function" ? res.headers.get("x-hash-pass-token") : null;
+  return { data: data as T, token };
+}
+
+/** A Finances/Notes call made through the Hash Pass page (it adds and refreshes the unlock token). */
+export type VaultCall = <T = any>(path: string, init?: RequestInit) => Promise<T>;
 
 /** Interactive chats: saves one block's state (ticks, quiz answers, "added") on a saved reply. */
 export function saveUiState(chatId: string, messageId: string, key: string, value: number[] | string): Promise<unknown> {
