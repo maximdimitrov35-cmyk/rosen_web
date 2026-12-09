@@ -707,3 +707,7 @@ textarea.field { min-height: 70px; resize: vertical; }
   .guide-body { font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .guide-wrap, .guide, .guide-dot { animation: none; transition: none; } }
+
+/* Moderation: same size, alignment and spacing as Update Log & Guide */
+.updlog-btn.admin-btn { margin-top: 4px; }
+.updlog-btn.admin-btn.on { border-color: var(--accent-2); background: rgba(167,139,250,.12); }

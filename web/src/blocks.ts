@@ -213,10 +213,57 @@ export function parseBlock(tag: string, inner: string): Block | null {
   const kind = TAGS[tag];
   if (!kind) return null;
   try {
-    return validate(kind, JSON.parse(stripJsonFence(inner)));
+    const raw = stripJsonFence(inner);
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      data = JSON.parse(repairJsonBackslashes(raw)); // e.g. LaTeX like \frac or \lim inside a quiz
+    }
+    return validate(kind, data);
   } catch {
     return null;
   }
+}
+
+const LATEX_AFTER_N = /^(?:eq|abla|u\b|ot|eg|less|gtr|i\b|leq|geq)/;
+
+/**
+ * Models often write LaTeX (\\frac, \\lim, \\int, \\to…) inside JSON strings with single backslashes,
+ * which is invalid JSON. Inside strings, keep real escapes and double the backslash of anything that looks like LaTeX.
+ */
+export function repairJsonBackslashes(src: string): string {
+  let out = "";
+  let inStr = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (!inStr) {
+      if (c === '"') inStr = true;
+      out += c;
+      continue;
+    }
+    if (c === '"') {
+      inStr = false;
+      out += c;
+      continue;
+    }
+    if (c !== "\\") {
+      out += c;
+      continue;
+    }
+    const n = src[i + 1] ?? "";
+    const rest = src.slice(i + 2);
+    let keep = false;
+    if (n === '"' || n === "\\" || n === "/") keep = true;
+    else if (n === "u") keep = /^[0-9a-fA-F]{4}/.test(rest);
+    else if (n === "n") keep = !LATEX_AFTER_N.test(rest);
+    else if (n === "b" || n === "f" || n === "r" || n === "t") keep = !/^[a-zA-Z]/.test(rest);
+    if (keep) {
+      out += c + n;
+      i++;
+    } else out += "\\\\";
+  }
+  return out;
 }
 
 /** Splits a reply into text and blocks. While streaming, an unfinished block becomes a "pending" placeholder. */

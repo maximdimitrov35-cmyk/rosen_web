@@ -609,7 +609,7 @@ export default function ChatApp({
         </button>
         {me.isAdmin && !isGuest && (
           <button
-            className={`btn new-chat admin-btn ${view === "admin" ? "on" : ""}`}
+            className={`btn new-chat nav-btn updlog-btn admin-btn ${view === "admin" ? "on" : ""}`}
             onClick={() => { setView("admin"); setSidebarOpen(false); setMenuFor(null); }}
           >
             🛡️ Moderation
