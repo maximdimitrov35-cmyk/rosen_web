@@ -6260,16 +6260,6 @@ The biggest update yet: Rosen leaves Streamlit and becomes a real web app, hoste
 
 ---
 
-## **Version 3.6w — Custom Personalities**
-**Expected Release:** After 4.0w
-
-- Allow users to **choose Rosen's conversational personality**.
-- Introduce customizable interaction styles.
-- Allow users to select their preferred way of interacting with Rosen.
-- This update may be canceled.
-
----
-
 """)
     st.button("← Back to Chat", use_container_width=True, on_click=_go_to_page, args=("chat",))
     st.stop()
