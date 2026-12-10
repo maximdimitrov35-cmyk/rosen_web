@@ -1,0 +1,41 @@
+import type { Shape } from "../types";
+import type en from "../en/fastask";
+
+const fastask: Shape<typeof en> = {
+  toolbar: "FastAsk бутони",
+  edit: "Редактирай FastAsk бутоните",
+  editTitle: "Направи си свои FastAsk бутони",
+  addButtons: "Добави FastAsk бутони",
+  title: "⚡ FastAsk",
+  intro: "Натисни бутон над полето за съобщение и Росен отговаря веднага.",
+  guestHint: "Влез, за да си направиш свои бутони. Пазят се в профила ти и те следват на всяко устройство.",
+  loading: "Зареждам бутоните ти…",
+  loadFailed: "Не успях да заредя бутоните ти.",
+  moveUp: "Премести {label} нагоре",
+  moveDown: "Премести {label} надолу",
+  editOne: "Редактирай {label}",
+  deleteOne: "Изтрий {label}",
+  empty: "Още нямаш бутони. Добави един отдолу.",
+  full: { one: "Имаш {n} — това е максимумът", other: "Имаш {n} — това е максимумът" },
+  add: "＋ Добави бутон",
+  saveFailed: "Не успях да запазя промяната. Провери връзката и опитай пак.",
+  deleted: "Изтрит „{label}“",
+  nameLabel: "Име на бутона",
+  namePlaceholder: "напр. ☀️ Времето днес",
+  promptLabel: "Какво пита Росен",
+  promptPlaceholder: "напр. Какво е времето днес?",
+  errSave: "Нещо се обърка при запазването на бутоните ти.",
+  errMax: { one: "Можеш да имаш до {n} FastAsk бутон.", other: "Можеш да имаш до {n} FastAsk бутона." },
+  errNoName: "Всеки бутон трябва да има име.",
+  errNoPrompt: "„{label}“ трябва да пита Росен нещо.",
+  errNameLong: { one: "Името на бутона може да е до {n} знак.", other: "Името на бутона може да е до {n} знака." },
+  errPromptLong: { one: "Въпросът на бутона може да е до {n} знак.", other: "Въпросът на бутона може да е до {n} знака." },
+  starterWeatherLabel: "🌦️ Времето днес",
+  starterWeatherPrompt: "Какво е времето днес?",
+  starterDayLabel: "📅 Как изглежда денят ми?",
+  starterDayPrompt: "Как изглежда денят ми? Мини през задачите и календара ми за днес.",
+  starterQuizLabel: "🧠 Изпитай ме за нещо",
+  starterQuizPrompt: "Изпитай ме за нещо интересно с кратък интерактивен тест.",
+};
+
+export default fastask;

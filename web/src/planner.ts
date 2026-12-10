@@ -2,6 +2,7 @@
 // Everything is shown in the browser's own timezone.
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { dateLocale, t as tr, tp, type TKey } from "./i18n";
 
 export type Priority = "none" | "low" | "medium" | "high";
 export interface Task {
@@ -42,8 +43,25 @@ export const COLOR_HEX: Record<Color, string> = {
 };
 export const COLORS = Object.keys(COLOR_HEX) as Color[];
 export const PRIORITY_HEX: Record<Priority, string> = { none: "#4b4b57", low: "#60a5fa", medium: "#fb923c", high: "#f87171" };
-export const PRIORITY_LABEL: Record<Priority, string> = { none: "No priority", low: "Low", medium: "Medium", high: "High" };
-export const REPEAT_LABEL: Record<Repeat, string> = { none: "Doesn't repeat", daily: "Every day", weekly: "Every week", monthly: "Every month", yearly: "Every year" };
+/** Label maps whose values are translated each time they are read (so they follow the chosen language). */
+function liveLabels<K extends string>(keys: Record<K, TKey>): Record<K, string> {
+  const out = {} as Record<K, string>;
+  for (const k of Object.keys(keys) as K[]) Object.defineProperty(out, k, { get: () => tr(keys[k]), enumerable: true });
+  return out;
+}
+export const PRIORITY_LABEL: Record<Priority, string> = liveLabels<Priority>({
+  none: "planner.prioNone",
+  low: "planner.prioLow",
+  medium: "planner.prioMedium",
+  high: "planner.prioHigh",
+});
+export const REPEAT_LABEL: Record<Repeat, string> = liveLabels<Repeat>({
+  none: "planner.repeatNone",
+  daily: "planner.repeatDaily",
+  weekly: "planner.repeatWeekly",
+  monthly: "planner.repeatMonthly",
+  yearly: "planner.repeatYearly",
+});
 
 // ---------- API ----------
 export const loadTasks = () => api<{ tasks: Task[] }>("/api/tasks").then((d) => d.tasks);
@@ -84,9 +102,9 @@ export function startOfDay(d: Date) {
 }
 export const startOfWeek = (d: Date) => addDays(startOfDay(d), -d.getDay()); // Sunday start
 export const sameDay = (a: Date, b: Date) => ymd(a) === ymd(b);
-export const fmtTime = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+export const fmtTime = (d: Date) => d.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
 export const fmtDay = (d: Date, opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }) =>
-  d.toLocaleDateString(undefined, opts);
+  d.toLocaleDateString(dateLocale(), opts);
 export const tzName = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** "Today 3:00 PM", "Tomorrow", "Mon, Dec 7", "2 days overdue"… */
@@ -96,12 +114,12 @@ export function dueLabel(t: Task, now = new Date()): { text: string; tone: "over
   const days = Math.round((startOfDay(d).getTime() - startOfDay(now).getTime()) / 86400000);
   const time = t.has_time ? " " + fmtTime(d) : "";
   if (!t.done && d.getTime() < now.getTime()) {
-    if (days === 0) return { text: `Today${time} · overdue`, tone: "overdue" };
+    if (days === 0) return { text: tr("planner.dueTodayOverdue", { time }), tone: "overdue" };
     const n = Math.max(1, -days);
-    return { text: `${n} day${n === 1 ? "" : "s"} overdue`, tone: "overdue" };
+    return { text: tp("planner.daysOverdue", n), tone: "overdue" };
   }
-  if (days === 0) return { text: `Today${time}`, tone: "today" };
-  if (days === 1) return { text: `Tomorrow${time}`, tone: "soon" };
+  if (days === 0) return { text: tr("planner.dueToday", { time }), tone: "today" };
+  if (days === 1) return { text: tr("planner.dueTomorrow", { time }), tone: "soon" };
   if (days > 1 && days < 7) return { text: `${fmtDay(d, { weekday: "long" })}${time}`, tone: "soon" };
   return { text: `${fmtDay(d, { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) })}${time}`, tone: "later" };
 }
@@ -223,7 +241,7 @@ export function useUndoDelete(commit: (id: string, keepalive: boolean) => Promis
         n.delete(id);
         return n;
       });
-      onError(e?.message || "Couldn't delete that.");
+      onError(e?.message || tr("planner.deleteFailed"));
     });
   }
   function schedule(id: string, label: string) {

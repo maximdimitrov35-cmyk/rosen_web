@@ -60,6 +60,16 @@ import {
 /** Bump to show the first-time guide again to everyone (e.g. after a big update). */
 const GUIDE_VERSION = 1;
 
+// 4.4w: allowed values for the app language and theme (anything else is rejected or ignored).
+const UI_LANGS = ["en", "bg", "fr", "ru"];
+const UI_THEMES = ["light", "dark", "device"];
+function cleanSettings(v: { language?: unknown; theme?: unknown }) {
+  const out: { language?: string; theme?: string } = {};
+  if (typeof v.language === "string" && UI_LANGS.includes(v.language)) out.language = v.language;
+  if (typeof v.theme === "string" && UI_THEMES.includes(v.theme)) out.theme = v.theme;
+  return out;
+}
+
 const json = (data: unknown, status = 200, cache = false) =>
   new Response(JSON.stringify(data), {
     status,
@@ -120,11 +130,12 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   if (pathname === "/api/me" && method === "GET") {
     // First-time guide: only the guide_seen field is read (other fields on users/{uid} are never touched).
     // If the read fails, say "seen" so a Firestore hiccup never pops the guide up again.
-    const guideSeen = await db
-      .get(`users/${user.uid}`, ["guide_seen"])
-      .then((p) => Number(p?.data?.guide_seen || 0) >= GUIDE_VERSION)
-      .catch(() => true);
-    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, moderation });
+    // 4.4w: the saved app language and theme are read in the same call (ui_language, ui_theme).
+    let readFailed = false;
+    const prof = await db.get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme"]).catch(() => ((readFailed = true), null));
+    const guideSeen = readFailed ? true : Number(prof?.data?.guide_seen || 0) >= GUIDE_VERSION;
+    const settings = cleanSettings({ language: prof?.data?.ui_language, theme: prof?.data?.ui_theme });
+    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, settings, moderation });
   }
   // POST /api/guide/seen — remember the first-time guide was closed. updateMask keeps every other field.
   if (pathname === "/api/guide/seen" && method === "POST") {
@@ -138,6 +149,35 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return json({ ok: true });
   }
   if (moderation.blocked) return fail(moderation.message, 403, { moderation });
+
+  // 4.4w Languages and Light Mode: PUT /api/settings {language?, theme?} — saved on users/{uid}
+  // as ui_language / ui_theme. updateMask touches only the fields sent; every other field is kept.
+  if (pathname === "/api/settings" && method === "PUT") {
+    const text = await request.text();
+    if (text.length > 1000) return fail("That's too much.", 413);
+    let body: any;
+    try {
+      body = JSON.parse(text || "{}");
+    } catch {
+      return fail("Couldn't read those settings.", 400);
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return fail("Couldn't read those settings.", 400);
+    const fields: Record<string, string> = {};
+    if ("language" in body) {
+      if (!UI_LANGS.includes(body.language)) return fail("Unknown language.", 400);
+      fields.ui_language = body.language;
+    }
+    if ("theme" in body) {
+      if (!UI_THEMES.includes(body.theme)) return fail("Unknown theme.", 400);
+      fields.ui_theme = body.theme;
+    }
+    const paths = Object.keys(fields);
+    if (!paths.length) return fail("Nothing to save.", 400);
+    await db.commit([
+      { update: { name: db.docName(`users/${user.uid}`), fields: toFields(fields) }, updateMask: { fieldPaths: paths } },
+    ]);
+    return json({ ok: true, settings: cleanSettings({ language: fields.ui_language, theme: fields.ui_theme }) });
+  }
 
   // 3.5w Rosen Voice: speech-to-text for signed-in users (guests never reach this point).
   if (pathname === "/api/transcribe" && method === "POST") return transcribe(request, env);

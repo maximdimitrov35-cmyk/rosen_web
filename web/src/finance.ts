@@ -118,13 +118,13 @@ export const monthOf = (date: string) => date.slice(0, 7);
 export function shiftMonth(month: string, n: number) {
   return addMonths(month + "-01", n).slice(0, 7);
 }
-export function monthLabel(month: string, long = false) {
+export function monthLabel(month: string, long = false, locale = "en-GB") {
   const [y, m] = month.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-GB", { month: long ? "long" : "short", year: long ? "numeric" : "2-digit", timeZone: "UTC" });
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString(locale, { month: long ? "long" : "short", year: long ? "numeric" : "2-digit", timeZone: "UTC" });
 }
-export function niceDate(date: string) {
+export function niceDate(date: string, locale = "en-GB") {
   if (!isDate(date)) return date;
-  return new Date(date + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return new Date(date + "T00:00:00Z").toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 export function daysBetween(a: string, b: string) {
   return Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000);
@@ -242,15 +242,16 @@ export function convertToday(amount: number, from: string, to: string, latest: R
 }
 
 const fmtCache = new Map<string, Intl.NumberFormat>();
-export function money(n: number, currency: string) {
-  let f = fmtCache.get(currency);
+export function money(n: number, currency: string, locale = "en-US") {
+  const key = locale + "|" + currency;
+  let f = fmtCache.get(key);
   if (!f) {
     try {
-      f = new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 2 });
+      f = new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: 2 });
     } catch {
-      f = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+      f = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
     }
-    fmtCache.set(currency, f);
+    fmtCache.set(key, f);
   }
   return f.format(n);
 }
@@ -357,7 +358,7 @@ export function pieData(v: View, month: string) {
   const rows = Object.entries(t.byCategory).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
   return { labels: rows.map(([c]) => c), values: rows.map(([, n]) => round2(n)) };
 }
-export function trendData(v: View, months = 12) {
+export function trendData(v: View, months = 12, locale = "en-GB") {
   const end = monthOf(v.today);
   const keys = Array.from({ length: months }, (_, i) => shiftMonth(end, i - months + 1));
   const spent = keys.map(() => 0);
@@ -371,7 +372,7 @@ export function trendData(v: View, months = 12) {
     if (e.type === "out") spent[i] += n;
     else earned[i] += n;
   }
-  return { labels: keys.map((k) => monthLabel(k)), spent: spent.map(round2), earned: earned.map(round2) };
+  return { labels: keys.map((k) => monthLabel(k, false, locale)), spent: spent.map(round2), earned: earned.map(round2) };
 }
 
 // ---------------------------------------------------------------- CSV export

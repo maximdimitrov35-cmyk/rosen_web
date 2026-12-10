@@ -1,0 +1,41 @@
+import type { Shape } from "../types";
+import type en from "../en/fastask";
+
+const fastask: Shape<typeof en> = {
+  toolbar: "Boutons FastAsk",
+  edit: "Modifier les boutons FastAsk",
+  editTitle: "Crée tes propres boutons FastAsk",
+  addButtons: "Ajouter des boutons FastAsk",
+  title: "⚡ FastAsk",
+  intro: "Touche un bouton au-dessus de la zone de message et Росен répond tout de suite.",
+  guestHint: "Connecte-toi pour créer tes boutons. Ils sont enregistrés dans ton compte et te suivent sur tous tes appareils.",
+  loading: "Chargement de tes boutons…",
+  loadFailed: "Impossible de charger tes boutons.",
+  moveUp: "Monter {label}",
+  moveDown: "Descendre {label}",
+  editOne: "Modifier {label}",
+  deleteOne: "Supprimer {label}",
+  empty: "Pas encore de boutons. Ajoutes-en un ci-dessous.",
+  full: { one: "Tu en as {n}, c’est le maximum", other: "Tu en as {n}, c’est le maximum" },
+  add: "＋ Ajouter un bouton",
+  saveFailed: "Impossible d’enregistrer ce changement. Vérifie ta connexion et réessaie.",
+  deleted: "« {label} » supprimé",
+  nameLabel: "Nom du bouton",
+  namePlaceholder: "ex. ☀️ Météo du jour",
+  promptLabel: "Ce qu’il demande à Росен",
+  promptPlaceholder: "ex. Quel temps fait-il aujourd’hui ?",
+  errSave: "Un problème est survenu en enregistrant tes boutons.",
+  errMax: { one: "Tu peux avoir jusqu’à {n} bouton FastAsk.", other: "Tu peux avoir jusqu’à {n} boutons FastAsk." },
+  errNoName: "Chaque bouton a besoin d’un nom.",
+  errNoPrompt: "« {label} » doit demander quelque chose à Росен.",
+  errNameLong: { one: "Le nom d’un bouton peut faire jusqu’à {n} caractère.", other: "Le nom d’un bouton peut faire jusqu’à {n} caractères." },
+  errPromptLong: { one: "La question d’un bouton peut faire jusqu’à {n} caractère.", other: "La question d’un bouton peut faire jusqu’à {n} caractères." },
+  starterWeatherLabel: "🌦️ Météo du jour",
+  starterWeatherPrompt: "Quel temps fait-il aujourd’hui ?",
+  starterDayLabel: "📅 Comment est ma journée ?",
+  starterDayPrompt: "Comment se présente ma journée ? Passe en revue mes tâches et mon calendrier d’aujourd’hui.",
+  starterQuizLabel: "🧠 Fais-moi un quiz",
+  starterQuizPrompt: "Fais-moi un petit quiz interactif sur un sujet intéressant.",
+};
+
+export default fastask;

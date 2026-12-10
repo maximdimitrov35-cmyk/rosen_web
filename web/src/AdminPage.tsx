@@ -1,6 +1,8 @@
 // Rosen 5.0w Phase 3 — "🛡️ Moderation" page (admins only; the Worker enforces it too).
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
+import { SettingsButton } from "./Settings";
+import { dateLocale, t, tp, useT, type TKey } from "./i18n";
 
 type Status = "active" | "suspended" | "banned";
 interface AdminUser {
@@ -29,34 +31,54 @@ interface LogEntry {
 }
 type Action = "warning" | "temporary suspension" | "permanent ban" | "unban";
 
-const ACTION_LABEL: Record<Action, string> = {
-  warning: "⚠️ Warn",
-  "temporary suspension": "⏸️ Suspend",
-  "permanent ban": "🚫 Ban",
-  unban: "✅ Unban / lift",
+const ACTION_LABEL: Record<Action, TKey> = {
+  warning: "admin.actWarn",
+  "temporary suspension": "admin.actSuspend",
+  "permanent ban": "admin.actBan",
+  unban: "admin.actUnban",
 };
-const DAY_CHIPS = [1, 3, 7, 14, 30, 90, 180, 365];
+const ACTION_APPLIED: Record<Action, TKey> = {
+  warning: "admin.appliedWarn",
+  "temporary suspension": "admin.appliedSuspend",
+  "permanent ban": "admin.appliedBan",
+  unban: "admin.appliedUnban",
+};
+const FILTER_LABEL: Record<(typeof FILTERS)[number], TKey> = {
+  all: "admin.filterAll",
+  warned: "admin.filterWarned",
+  suspended: "admin.filterSuspended",
+  banned: "admin.filterBanned",
+};
+const LOG_LABEL: Record<string, TKey> = {
+  warning: "admin.logWarning",
+  "temporary suspension": "admin.logSuspension",
+  "permanent ban": "admin.logBan",
+  unban: "admin.logUnban",
+};
 const FILTERS = ["all", "warned", "suspended", "banned"] as const;
+const DAY_CHIPS = [1, 3, 7, 14, 30, 90, 180, 365];
 
 const fmt = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
+  iso ? new Date(iso).toLocaleString(dateLocale(), { dateStyle: "medium", timeStyle: "short" }) : "—";
 const ago = (iso: string | null) => {
-  if (!iso) return "never";
+  if (!iso) return t("admin.never");
   const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  if (s < 86400 * 60) return `${Math.round(s / 86400)} days ago`;
+  if (s < 3600) return tp("admin.minAgo", Math.max(1, Math.round(s / 60)));
+  if (s < 86400) return tp("admin.hAgo", Math.round(s / 3600));
+  if (s < 86400 * 60) return tp("admin.daysAgo", Math.round(s / 86400));
   return fmt(iso);
 };
 
 function Badge({ u }: { u: AdminUser }) {
-  if (u.status === "banned") return <span className="badge banned">Banned</span>;
-  if (u.status === "suspended") return <span className="badge suspended">Suspended until {fmt(u.expires_at)}</span>;
-  if (u.warnings > 0) return <span className="badge warned">{u.warnings} warning{u.warnings === 1 ? "" : "s"}</span>;
-  return <span className="badge active">Active</span>;
+  useT();
+  if (u.status === "banned") return <span className="badge banned">{t("admin.badgeBanned")}</span>;
+  if (u.status === "suspended") return <span className="badge suspended">{t("admin.badgeSuspended", { date: fmt(u.expires_at) })}</span>;
+  if (u.warnings > 0) return <span className="badge warned">{tp("admin.badgeWarnings", u.warnings)}</span>;
+  return <span className="badge active">{t("admin.badgeActive")}</span>;
 }
 
 export default function AdminPage({ onBack, onMenu }: { onBack: () => void; onMenu: () => void }) {
+  useT();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -127,18 +149,19 @@ export default function AdminPage({ onBack, onMenu }: { onBack: () => void; onMe
   return (
     <>
       <header className="topbar">
-        <button className="menu-btn" aria-label="Open menu" onClick={onMenu}>☰</button>
+        <button className="menu-btn" aria-label={t("common.openMenu")} onClick={onMenu}>☰</button>
         <div className="topbar-title">
-          <div className="title">🛡️ Moderation</div>
-          <div className="subtitle">Warnings, suspensions, bans and restoring access</div>
+          <div className="title">{t("admin.title")}</div>
+          <div className="subtitle">{t("admin.subtitle")}</div>
         </div>
-        <button className="btn small-btn" onClick={onBack}>⬅ Back to chat</button>
+        <SettingsButton />
+        <button className="btn small-btn" onClick={onBack}>{t("common.backToChat")}</button>
       </header>
 
       <div className="admin">
         <div className="admin-tabs">
-          <button className={tab === "users" ? "on" : ""} onClick={() => setTab("users")}>Users</button>
-          <button className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>Moderation log</button>
+          <button className={tab === "users" ? "on" : ""} onClick={() => setTab("users")}>{t("admin.tabUsers")}</button>
+          <button className={tab === "log" ? "on" : ""} onClick={() => setTab("log")}>{t("admin.tabLog")}</button>
         </div>
 
         {error && <p className="error">{error}</p>}
@@ -147,20 +170,20 @@ export default function AdminPage({ onBack, onMenu }: { onBack: () => void; onMe
         {tab === "users" && (
           <>
             <div className="admin-tools">
-              <input className="admin-search" placeholder="Search by email, name or UID…" value={q} onChange={(e) => setQ(e.target.value)} />
-              <button className="btn small-btn" onClick={load} disabled={loading}>↻ Refresh</button>
+              <input className="admin-search" placeholder={t("admin.searchPlaceholder")} value={q} onChange={(e) => setQ(e.target.value)} />
+              <button className="btn small-btn" onClick={load} disabled={loading}>{t("admin.refresh")}</button>
             </div>
             <div className="admin-filters">
               {FILTERS.map((f) => (
                 <button key={f} className={`pill ${filter === f ? "on" : ""}`} onClick={() => setFilter(f)}>
-                  {f[0].toUpperCase() + f.slice(1)} <span className="muted">{counts[f]}</span>
+                  {t(FILTER_LABEL[f])} <span className="muted">{counts[f]}</span>
                 </button>
               ))}
             </div>
 
             {loading && [0, 1, 2, 3].map((i) => <div key={i} className="skeleton tall" />)}
-            {!loading && !shown.length && <p className="muted small">No matching accounts.</p>}
-            {!loading && <p className="muted small">{shown.length} account{shown.length === 1 ? "" : "s"}</p>}
+            {!loading && !shown.length && <p className="muted small">{t("admin.noMatches")}</p>}
+            {!loading && <p className="muted small">{tp("admin.accounts", shown.length)}</p>}
 
             <div className="user-list">
               {!loading &&
@@ -174,11 +197,11 @@ export default function AdminPage({ onBack, onMenu }: { onBack: () => void; onMe
         {tab === "log" && (
           <div className="log">
             <div className="admin-tools">
-              <span className="muted small">Latest 40 actions</span>
-              <button className="btn small-btn" onClick={loadLog}>↻ Refresh</button>
+              <span className="muted small">{t("admin.latest40")}</span>
+              <button className="btn small-btn" onClick={loadLog}>{t("admin.refresh")}</button>
             </div>
             {log === null && [0, 1, 2].map((i) => <div key={i} className="skeleton tall" />)}
-            {log && !log.length && <p className="muted small">No moderation actions yet.</p>}
+            {log && !log.length && <p className="muted small">{t("admin.noActions")}</p>}
             {log?.map((e) => <LogRow key={e.id} e={e} showTarget />)}
           </div>
         )}
@@ -188,14 +211,15 @@ export default function AdminPage({ onBack, onMenu }: { onBack: () => void; onMe
 }
 
 function LogRow({ e, showTarget }: { e: LogEntry; showTarget?: boolean }) {
-  const label = e.action.replace(/\b\w/g, (c) => c.toUpperCase());
+  useT();
+  const label = LOG_LABEL[e.action] ? t(LOG_LABEL[e.action]) : e.action.replace(/\b\w/g, (c) => c.toUpperCase());
   return (
     <div className="log-row">
       <div className="log-head">
-        <strong>{label}{e.duration_days ? ` · ${e.duration_days} day${e.duration_days === 1 ? "" : "s"}` : ""}</strong>
+        <strong>{label}{e.duration_days ? ` · ${tp("admin.logDays", e.duration_days)}` : ""}</strong>
         {showTarget && <span> · {e.target_email || e.target_uid}</span>}
       </div>
-      <div className="muted small">{fmt(e.created_at)} · by {e.admin_email || "administrator"}</div>
+      <div className="muted small">{fmt(e.created_at)} · {t("admin.by", { who: e.admin_email || t("admin.administrator") })}</div>
       {e.reason && <div className="small">{e.reason}</div>}
     </div>
   );
@@ -212,6 +236,7 @@ function UserRow({
   onToggle: () => void;
   onUpdated: (u: AdminUser, msg: string) => void;
 }) {
+  useT();
   const [action, setAction] = useState<Action | null>(null);
   const [reason, setReason] = useState("");
   const [days, setDays] = useState(7);
@@ -247,7 +272,7 @@ function UserRow({
         method: "POST",
         body: JSON.stringify({ action, reason, days }),
       });
-      onUpdated(data.user, `${ACTION_LABEL[action].replace(/^\S+\s/, "")} applied to ${u.email || u.uid}.`);
+      onUpdated(data.user, t(ACTION_APPLIED[action], { who: u.email || u.uid }));
       setAction(null);
       setReason("");
       setConfirming(false);
@@ -264,12 +289,12 @@ function UserRow({
   const locked = u.isAdmin;
   const summary =
     action === "temporary suspension"
-      ? `Suspend ${u.email} for ${days} day${days === 1 ? "" : "s"}?`
+      ? tp("admin.confirmSuspend", days, { email: u.email })
       : action === "permanent ban"
-        ? `Permanently ban ${u.email}?`
+        ? t("admin.confirmBan", { email: u.email })
         : action === "warning"
-          ? `Send ${u.email} a warning?`
-          : `Restore access for ${u.email}?`;
+          ? t("admin.confirmWarn", { email: u.email })
+          : t("admin.confirmUnban", { email: u.email });
 
   return (
     <div className={`user-row ${open ? "open" : ""}`}>
@@ -277,10 +302,10 @@ function UserRow({
         <div className="user-avatar">{(u.name || u.email || "?").slice(0, 1).toUpperCase()}</div>
         <div className="user-text">
           <div className="user-email">
-            {u.email || "(no email)"} {u.isAdmin && <span className="badge admin">Admin</span>}
+            {u.email || t("admin.noEmail")} {u.isAdmin && <span className="badge admin">{t("admin.badgeAdmin")}</span>}
           </div>
           <div className="muted small">
-            {u.name ? `${u.name} · ` : ""}last sign-in {ago(u.lastLogin)}
+            {u.name ? `${u.name} · ` : ""}{t("admin.lastSignIn", { when: ago(u.lastLogin) })}
           </div>
         </div>
         <Badge u={u} />
@@ -289,18 +314,18 @@ function UserRow({
       {open && (
         <div className="user-body">
           <div className="muted small mono">UID: {u.uid}</div>
-          <div className="muted small">Joined {fmt(u.created)} · last sign-in {fmt(u.lastLogin)}</div>
-          {u.reason && <div className="small"><strong>Current reason:</strong> {u.reason}</div>}
-          {u.last_warning && <div className="small"><strong>Latest warning:</strong> {u.last_warning}</div>}
+          <div className="muted small">{t("admin.joined", { date: fmt(u.created), last: fmt(u.lastLogin) })}</div>
+          {u.reason && <div className="small"><strong>{t("admin.currentReason")}</strong> {u.reason}</div>}
+          {u.last_warning && <div className="small"><strong>{t("admin.latestWarning")}</strong> {u.last_warning}</div>}
 
           {locked ? (
-            <p className="muted small">Admins can't be moderated from here.</p>
+            <p className="muted small">{t("admin.adminsLocked")}</p>
           ) : (
             <>
               <div className="action-row">
                 {(Object.keys(ACTION_LABEL) as Action[]).map((a) => (
                   <button key={a} className={`pill ${action === a ? "on" : ""} ${a === "permanent ban" ? "danger" : ""}`} onClick={() => pick(a)}>
-                    {ACTION_LABEL[a]}
+                    {t(ACTION_LABEL[a])}
                   </button>
                 ))}
               </div>
@@ -309,7 +334,7 @@ function UserRow({
                 <div className="action-form">
                   {action === "temporary suspension" && (
                     <div className="days">
-                      <label className="small muted">Days (1–365)</label>
+                      <label className="small muted">{t("admin.daysLabel")}</label>
                       <div className="day-chips">
                         {DAY_CHIPS.map((d) => (
                           <button key={d} className={`pill ${days === d ? "on" : ""}`} onClick={() => { setDays(d); setConfirming(false); }}>{d}</button>
@@ -325,21 +350,21 @@ function UserRow({
                     </div>
                   )}
                   <textarea
-                    placeholder={needsReason ? "Reason (required — the user will see it)" : "Note (optional)"}
+                    placeholder={needsReason ? t("admin.reasonRequired") : t("admin.noteOptional")}
                     maxLength={500}
                     value={reason}
                     onChange={(e) => { setReason(e.target.value); setConfirming(false); }}
                   />
                   {err && <p className="error small">{err}</p>}
                   {!confirming ? (
-                    <button className="btn" disabled={!ready} onClick={() => setConfirming(true)}>Continue</button>
+                    <button className="btn" disabled={!ready} onClick={() => setConfirming(true)}>{t("admin.continue")}</button>
                   ) : (
                     <div className="confirm">
                       <span className="small">{summary}</span>
                       <button className={`btn ${action === "unban" ? "primary" : "danger-btn"}`} disabled={busy} onClick={apply}>
-                        {busy ? "Saving…" : "Yes, apply"}
+                        {busy ? t("common.saving") : t("admin.yesApply")}
                       </button>
-                      <button className="link small" onClick={() => setConfirming(false)}>Cancel</button>
+                      <button className="link small" onClick={() => setConfirming(false)}>{t("common.cancel")}</button>
                     </div>
                   )}
                 </div>
@@ -348,9 +373,9 @@ function UserRow({
           )}
 
           <div className="history">
-            <div className="section-label">HISTORY</div>
+            <div className="section-label">{t("admin.history")}</div>
             {history === null && <div className="skeleton" />}
-            {history && !history.length && <p className="muted small">No moderation history.</p>}
+            {history && !history.length && <p className="muted small">{t("admin.noHistory")}</p>}
             {history?.map((e) => <LogRow key={e.id} e={e} />)}
           </div>
         </div>

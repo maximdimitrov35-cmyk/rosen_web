@@ -1,0 +1,41 @@
+import { p } from "../types";
+void p;
+
+const login = {
+  errIncorrect: "Incorrect email or password.",
+  errTooMany: "Too many tries. Wait a few minutes and try again.",
+  errNetwork: "Network problem. Check your connection.",
+  errDomain: "This address isn't allowed to sign in yet (add it in Firebase → Authentication → Settings → Authorized domains).",
+  errGeneric: "Couldn't sign in. Please try again.",
+  passwordsMismatch: "Passwords don't match.",
+  guestFailed: "Couldn't start guest mode.",
+  codePlaceholder: "6-digit code",
+  createTitle: "Create your account",
+  forgotTitle: "Forgot password",
+  createHint: "We'll email you a code to confirm it's really you.",
+  forgotHint: "We'll email you a code, then you pick a new password. Signed up with Google? This adds a password too.",
+  emailPlaceholder: "Email",
+  passwordNewPlaceholder: "Password (6+ characters)",
+  confirmPassword: "Confirm password",
+  sending: "Sending…",
+  emailMeCode: "Email me a code",
+  newPasswordPlaceholder: "New password (6+ characters)",
+  confirmNewPassword: "Confirm new password",
+  checking: "Checking…",
+  createAccount: "Create account",
+  savePasswordSignIn: "Save password & sign in",
+  sendNewCode: "Send a new code",
+  backToSignIn: "← Back to sign in",
+  welcomeBack: "Welcome back",
+  signInHint: "Sign in with your Rosen account. Your chats come with you.",
+  continueGoogle: "Continue with Google",
+  or: "or",
+  passwordPlaceholder: "Password",
+  signingIn: "Signing in…",
+  signIn: "Sign in",
+  forgotPassword: "Forgot password?",
+  continueGuest: "Continue as guest",
+  guestHint: "Guests get 20 messages per session. Nothing is saved.",
+} as const;
+
+export default login;

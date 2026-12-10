@@ -1,0 +1,41 @@
+import type { Shape } from "../types";
+import type en from "../en/login";
+
+const login: Shape<typeof en> = {
+  errIncorrect: "Грешен имейл или парола.",
+  errTooMany: "Твърде много опити. Изчакай няколко минути и опитай пак.",
+  errNetwork: "Проблем с мрежата. Провери връзката си.",
+  errDomain: "От този адрес още не може да се влиза (добави го във Firebase → Authentication → Settings → Authorized domains).",
+  errGeneric: "Не успя да влезеш. Опитай пак.",
+  passwordsMismatch: "Паролите не съвпадат.",
+  guestFailed: "Не успях да пусна режим гост.",
+  codePlaceholder: "6-цифрен код",
+  createTitle: "Създай профил",
+  forgotTitle: "Забравена парола",
+  createHint: "Ще ти пратим код по имейл, за да потвърдим, че си ти.",
+  forgotHint: "Ще ти пратим код по имейл, после избираш нова парола. Влизал си с Google? Така добавяш и парола.",
+  emailPlaceholder: "Имейл",
+  passwordNewPlaceholder: "Парола (6+ знака)",
+  confirmPassword: "Повтори паролата",
+  sending: "Изпращане…",
+  emailMeCode: "Прати ми код",
+  newPasswordPlaceholder: "Нова парола (6+ знака)",
+  confirmNewPassword: "Повтори новата парола",
+  checking: "Проверка…",
+  createAccount: "Създай профил",
+  savePasswordSignIn: "Запази паролата и влез",
+  sendNewCode: "Прати нов код",
+  backToSignIn: "← Обратно към вход",
+  welcomeBack: "Добре дошъл отново",
+  signInHint: "Влез с профила си в Rosen. Чатовете ти идват с теб.",
+  continueGoogle: "Продължи с Google",
+  or: "или",
+  passwordPlaceholder: "Парола",
+  signingIn: "Влизане…",
+  signIn: "Влез",
+  forgotPassword: "Забрави паролата?",
+  continueGuest: "Продължи като гост",
+  guestHint: "Гостите имат 20 съобщения на сесия. Нищо не се запазва.",
+};
+
+export default login;

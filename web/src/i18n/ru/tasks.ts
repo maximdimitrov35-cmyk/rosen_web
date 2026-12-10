@@ -1,0 +1,42 @@
+import type { Shape } from "../types";
+import type en from "../en/tasks";
+
+const tasks: Shape<typeof en> = {
+  title: "✅ Задачи",
+  openCount: { one: "{n} открыта", few: "{n} открыты", many: "{n} открыто", other: "{n} открыто" },
+  doneCount: { one: "{n} готова", few: "{n} готовы", many: "{n} готово", other: "{n} готово" },
+  priority: "Приоритет",
+  prioLowShort: "Н",
+  prioMediumShort: "С",
+  prioHighShort: "В",
+  filterAll: "Все",
+  filterHigh: "Высокий",
+  filterMedium: "Средний",
+  filterLow: "Низкий",
+  filterDated: "Со сроком",
+  addPlaceholder: "Добавь задачу… (Enter — сохранить)",
+  today: "Сегодня",
+  tomorrow: "Завтра",
+  nextWeek: "Через неделю",
+  dueDate: "Срок",
+  dueTime: "Время срока",
+  clear: "очистить",
+  tzHint: "Время в твоём часовом поясе: {tz}. Без времени = до конца дня.",
+  searchPlaceholder: "Искать задачи…",
+  noMatch: "Таких задач нет.",
+  emptyAll: "Дел нет. Добавь первую задачу выше.",
+  sectionOverdue: "Просрочено",
+  sectionToday: "Сегодня",
+  sectionUpcoming: "Скоро",
+  sectionNoDate: "Без срока",
+  sectionCompleted: "Выполнено",
+  noDeadline: "без срока",
+  markDone: "Отметить как выполненную",
+  markNotDone: "Отметить как невыполненную",
+  clickToEdit: "Нажми, чтобы изменить",
+  deleteTask: "Удалить задачу",
+  toastDeleted: "Удалено ({noun}):",
+  taskDeleted: "Задача удалена:",
+};
+
+export default tasks;

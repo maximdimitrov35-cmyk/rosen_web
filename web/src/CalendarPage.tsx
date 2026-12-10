@@ -35,11 +35,24 @@ import {
   type Repeat,
   type Task,
 } from "./planner";
+import { SettingsButton } from "./Settings";
+import { t as tr, useT, type TKey } from "./i18n";
 
 type View = "month" | "week" | "day";
 const HOUR = 48; // px per hour in week/day view
 const SNAP = 15; // minutes
 const VIEW_KEY = "rosen_calendar_view";
+const VIEW_LABEL: Record<View, TKey> = { month: "calendar.viewMonth", week: "calendar.viewWeek", day: "calendar.viewDay" };
+const COLOR_LABEL: Record<Color, TKey> = {
+  pink: "calendar.colorPink",
+  purple: "calendar.colorPurple",
+  blue: "calendar.colorBlue",
+  green: "calendar.colorGreen",
+  yellow: "calendar.colorYellow",
+  orange: "calendar.colorOrange",
+  red: "calendar.colorRed",
+  gray: "calendar.colorGray",
+};
 
 interface Draft {
   id?: string;
@@ -77,29 +90,46 @@ function newDraft(start: Date, allDay: boolean): Draft {
 }
 function draftToInput(d: Draft): EventInput | string {
   const base = { title: d.title.trim(), color: d.color, location: d.location.trim(), notes: d.notes.trim(), repeat: d.repeat };
-  if (!base.title) return "Give the event a title.";
+  if (!base.title) return tr("calendar.needTitle");
   if (d.all_day) {
-    if (!d.date) return "Pick a date.";
+    if (!d.date) return tr("calendar.needDate");
     const end = d.endDate && d.endDate >= d.date ? d.endDate : d.date;
     return { ...base, all_day: true, start_date: d.date, end_date: end, start: null, end: null };
   }
-  if (!d.date || !d.startTime || !d.endTime) return "Pick a start and end time.";
+  if (!d.date || !d.startTime || !d.endTime) return tr("calendar.needTimes");
   const s = atTime(d.date, d.startTime);
   const e = atTime(d.endDate || d.date, d.endTime);
-  if (e <= s) return "The event has to end after it starts.";
+  if (e <= s) return tr("calendar.endAfterStart");
   return { ...base, all_day: false, start: s.toISOString(), end: e.toISOString(), start_date: null, end_date: null };
 }
 
 function whenText(o: Occurrence) {
   if (o.allDay) {
     const last = addDays(o.end, -1);
-    return sameDay(o.start, last) ? `${fmtDay(o.start, { weekday: "long", month: "long", day: "numeric" })} · All day` : `${fmtDay(o.start)} – ${fmtDay(last)} · All day`;
+    return tr("calendar.whenAllDay", {
+      when: sameDay(o.start, last) ? fmtDay(o.start, { weekday: "long", month: "long", day: "numeric" }) : `${fmtDay(o.start)} – ${fmtDay(last)}`,
+    });
   }
   if (sameDay(o.start, o.end)) return `${fmtDay(o.start, { weekday: "long", month: "long", day: "numeric" })} · ${fmtTime(o.start)} – ${fmtTime(o.end)}`;
   return `${fmtDay(o.start)} ${fmtTime(o.start)} – ${fmtDay(o.end)} ${fmtTime(o.end)}`;
 }
 
+/** "December 7 – 13, 2026" in English (unchanged); other languages use Intl's own range format. */
+function weekLabel(s: Date, e: Date, locale: string | undefined): string {
+  if (locale) {
+    try {
+      return new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", year: "numeric" }).formatRange(s, e);
+    } catch {
+      /* falls through to the English-style label */
+    }
+  }
+  return s.getMonth() === e.getMonth()
+    ? `${s.toLocaleDateString(locale, { month: "long" })} ${s.getDate()} – ${e.getDate()}, ${e.getFullYear()}`
+    : `${fmtDay(s, { month: "short", day: "numeric" })} – ${fmtDay(e, { month: "short", day: "numeric", year: "numeric" })}`;
+}
+
 export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; onMenu: () => void }) {
+  const { t: tr, tp, locale } = useT();
   const mobile = useIsMobile();
   const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) as View) || "month");
   const [cursor, setCursor] = useState(() => startOfDay(new Date()));
@@ -123,11 +153,11 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
     try {
       const n = await removeAllEvents();
       setEvents([]);
-      flash(n === 1 ? "Deleted 1 event." : `Deleted ${n} events.`);
+      flash(tp("calendar.deletedEvents", n));
       setDanger(null);
       setDangerText("");
     } catch (e: any) {
-      flash(e.message || "Couldn't delete your events. Try again.");
+      flash(e.message || tr("calendar.wipeFailed"));
       setDanger("ask");
     }
   }
@@ -262,56 +292,59 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
 
   const label =
     view === "month"
-      ? cursor.toLocaleDateString(undefined, { month: "long", year: "numeric" })
+      ? cursor.toLocaleDateString(locale, { month: "long", year: "numeric" })
       : view === "week"
         ? (() => {
             const s = startOfWeek(cursor);
-            const e = addDays(s, 6);
-            return s.getMonth() === e.getMonth()
-              ? `${s.toLocaleDateString(undefined, { month: "long" })} ${s.getDate()} – ${e.getDate()}, ${e.getFullYear()}`
-              : `${fmtDay(s, { month: "short", day: "numeric" })} – ${fmtDay(e, { month: "short", day: "numeric", year: "numeric" })}`;
+            return weekLabel(s, addDays(s, 6), locale);
           })()
         : fmtDay(cursor, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
   return (
     <>
       <header className="topbar">
-        <button className="menu-btn" aria-label="Open menu" onClick={onMenu}>☰</button>
+        <button className="menu-btn" aria-label={tr("common.openMenu")} onClick={onMenu}>☰</button>
         <div className="topbar-title">
-          <div className="title">📅 Calendar</div>
-          <div className="subtitle">Your own calendar · {tzName()}</div>
+          <div className="title">{tr("calendar.title")}</div>
+          <div className="subtitle">{tr("calendar.subtitle", { tz: tzName() })}</div>
         </div>
-        <button className="btn small-btn" onClick={onBack}>⬅ Back to chat</button>
+        <SettingsButton />
+        <button className="btn small-btn" onClick={onBack}>{tr("common.backToChat")}</button>
       </header>
 
       <div className="cal">
         <div className="cal-toolbar">
           <div className="cal-nav">
-            <button className="btn small-btn" onClick={goToday}>Today</button>
-            <button className="icon-btn" aria-label="Previous" onClick={() => move(-1)}>‹</button>
-            <button className="icon-btn" aria-label="Next" onClick={() => move(1)}>›</button>
+            <button className="btn small-btn" onClick={goToday}>{tr("calendar.today")}</button>
+            <button className="icon-btn" aria-label={tr("calendar.previous")} onClick={() => move(-1)}>‹</button>
+            <button className="icon-btn" aria-label={tr("calendar.next")} onClick={() => move(1)}>›</button>
             <div className="cal-label">{label}</div>
           </div>
           <div className="cal-actions">
             <div className="seg">
               {(["month", "week", "day"] as View[]).map((v) => (
-                <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{v[0].toUpperCase() + v.slice(1)}</button>
+                <button key={v} className={view === v ? "on" : ""} onClick={() => setView(v)}>{tr(VIEW_LABEL[v])}</button>
               ))}
             </div>
-            <button className="btn small-btn danger-btn" title="Delete all your calendar events" onClick={() => { setDangerText(""); setDanger("ask"); }}>⚠️ Danger Zone</button>
-            <button className="btn primary small-btn" onClick={() => create(atTime(ymd(view === "month" && mobile ? selected : cursor), "09:00"), false)}>＋ Event</button>
+            <button className="btn small-btn danger-btn" title={tr("calendar.dangerTitle")} onClick={() => { setDangerText(""); setDanger("ask"); }}>{tr("calendar.dangerZone")}</button>
+            <button className="btn primary small-btn" onClick={() => create(atTime(ymd(view === "month" && mobile ? selected : cursor), "09:00"), false)}>{tr("calendar.newEventBtn")}</button>
           </div>
         </div>
         {error && <p className="error cal-error">{error}</p>}
         {danger && (
           <div className="danger-scrim" onClick={() => danger !== "working" && setDanger(null)}>
             <div className="danger-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-              <div className="danger-title">⚠️ Danger Zone</div>
+              <div className="danger-title">{tr("calendar.dangerZone")}</div>
               <p>
-                This deletes <b>all {events?.length ?? 0} of your calendar events</b> at once, including repeating ones.
-                Your tasks stay. <b>This can't be undone.</b>
+                {tr("calendar.dangerLead")} <b>{tp("calendar.dangerAll", events?.length ?? 0)}</b> {tr("calendar.dangerRest")}{" "}
+                <b>{tr("calendar.dangerNoUndo")}</b>
               </p>
-              <p className="danger-hint">Type <b>DELETE</b> to confirm.</p>
+              <p className="danger-hint">
+                {(() => {
+                  const [before, after = ""] = tr("calendar.typeToConfirm").split("{word}");
+                  return <>{before}<b>DELETE</b>{after}</>;
+                })()}
+              </p>
               <input
                 className="danger-input"
                 value={dangerText}
@@ -321,9 +354,9 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
                 placeholder="DELETE"
               />
               <div className="danger-actions">
-                <button className="btn small-btn" disabled={danger === "working"} onClick={() => setDanger(null)}>Cancel</button>
+                <button className="btn small-btn" disabled={danger === "working"} onClick={() => setDanger(null)}>{tr("common.cancel")}</button>
                 <button className="btn small-btn danger-solid" disabled={dangerText !== "DELETE" || danger === "working"} onClick={wipeAll}>
-                  {danger === "working" ? "Deleting…" : "Delete everything"}
+                  {danger === "working" ? tr("calendar.deleting") : tr("calendar.deleteEverything")}
                 </button>
               </div>
             </div>
@@ -380,18 +413,19 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
           onDelete={draft.id ? () => { const ev = (events || []).find((e) => e.id === draft.id); if (ev) deleteEvent(ev); } : undefined}
         />
       )}
-      <Toasts toasts={del.toasts} onUndo={del.undo} noun="Event" />
+      <Toasts toasts={del.toasts} onUndo={del.undo} noun="Event" text={tr("calendar.eventDeleted")} />
     </>
   );
 }
 
 // ---------------------------------------------------------------- Month
 function TaskChip({ t, onToggle, compact }: { t: Task; onToggle: (t: Task) => void; compact?: boolean }) {
+  useT();
   const time = t.has_time ? fmtTime(new Date(t.deadline!)) + " " : "";
   return (
     <button
       className={`task-chip ${t.done ? "done" : ""} ${compact ? "compact" : ""}`}
-      title={(t.done ? "Done: " : "Task: ") + t.text}
+      title={tr(t.done ? "calendar.taskDone" : "calendar.taskTitle", { text: t.text })}
       onClick={(e) => { e.stopPropagation(); onToggle(t); }}
     >
       <span className={`mini-check ${t.done ? "on" : ""}`} aria-hidden="true">{t.done ? "✓" : ""}</span>
@@ -431,8 +465,19 @@ export function MonthView({
   onPreview: (o: Occurrence, el: HTMLElement) => void;
   onToggleTask: (t: Task) => void;
 }) {
+  const { t: tr, tp, locale } = useT();
   const days = Array.from({ length: 42 }, (_, i) => addDays(from, i));
   const today = new Date();
+  // weekday headers from Intl (Sunday first); English keeps "Sun"/"S" as before
+  const dows = useMemo(() => {
+    const loc = locale ?? "en-US";
+    const short = new Intl.DateTimeFormat(loc, { weekday: "short" });
+    const narrow = new Intl.DateTimeFormat(loc, { weekday: "narrow" });
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(2026, 0, 4 + i); // 4 Jan 2026 is a Sunday
+      return { key: i, short: short.format(d), narrow: narrow.format(d) };
+    });
+  }, [locale]);
   const byDay = useMemo(() => {
     const m = new Map<string, Occurrence[]>();
     for (const o of occs) {
@@ -451,8 +496,8 @@ export function MonthView({
   return (
     <div className="month-wrap">
       <div className="month">
-        {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-          <div key={d} className="dow">{mobile ? d[0] : d}</div>
+        {dows.map((d) => (
+          <div key={d.key} className="dow">{mobile ? d.narrow : d.short}</div>
         ))}
         {days.map((d) => {
           const k = ymd(d);
@@ -478,7 +523,7 @@ export function MonthView({
                   {evs.slice(0, MAX).map((o) => <EventPill key={o.key} o={o} onPreview={onPreview} />)}
                   {ts.slice(0, Math.max(0, MAX - evs.length)).map((t) => <TaskChip key={t.id} t={t} onToggle={onToggleTask} compact />)}
                   {total > MAX && (
-                    <button className="more" onClick={(e) => { e.stopPropagation(); onOpenDay(d); }}>+{total - MAX} more</button>
+                    <button className="more" onClick={(e) => { e.stopPropagation(); onOpenDay(d); }}>{tp("calendar.more", total - MAX)}</button>
                   )}
                 </div>
               )}
@@ -491,13 +536,13 @@ export function MonthView({
         <div className="agenda">
           <div className="agenda-head">
             <strong>{fmtDay(selected, { weekday: "long", month: "long", day: "numeric" })}</strong>
-            <button className="btn small-btn" onClick={() => onCreate(selected)}>＋ Add</button>
+            <button className="btn small-btn" onClick={() => onCreate(selected)}>{tr("calendar.addShort")}</button>
           </div>
-          {!(byDay.get(selKey) || []).length && !(tasksByDay.get(selKey) || []).length && <p className="muted small">Nothing planned. Enjoy it.</p>}
+          {!(byDay.get(selKey) || []).length && !(tasksByDay.get(selKey) || []).length && <p className="muted small">{tr("calendar.nothingPlanned")}</p>}
           {(byDay.get(selKey) || []).map((o) => (
             <button key={o.key} className="agenda-item" style={{ ["--c" as any]: COLOR_HEX[o.ev.color] }} onClick={(e) => onPreview(o, e.currentTarget)}>
               <span className="agenda-bar" />
-              <span className="agenda-time">{o.allDay ? "All day" : fmtTime(o.start)}</span>
+              <span className="agenda-time">{o.allDay ? tr("calendar.allDay") : fmtTime(o.start)}</span>
               <span className="agenda-title">{o.ev.title}{o.ev.location && <span className="muted"> · {o.ev.location}</span>}</span>
             </button>
           ))}
@@ -577,6 +622,7 @@ export function TimeGrid({
   const colsRef = useRef<HTMLDivElement>(null);
   const drag = useRef<DragState | null>(null);
   const [ghost, setGhost] = useState<{ key: string; min: number; days: number; endMin: number } | null>(null);
+  const { t: tr, locale } = useT();
   const now = new Date();
 
   useEffect(() => {
@@ -652,7 +698,7 @@ export function TimeGrid({
         ))}
       </div>
       <div className="tg-allday">
-        <div className="tg-gutter small muted">all‑day</div>
+        <div className="tg-gutter small muted">{tr("calendar.allDayShort")}</div>
         {days.map((d) => (
           <div key={ymd(d)} className="tg-allcell" onClick={() => onCreate(d, true)}>
             {allDayFor(d).map((o) => <EventPill key={o.key} o={o} onPreview={onPreview} />)}
@@ -665,7 +711,7 @@ export function TimeGrid({
           <div className="tg-gutter hours">
             {Array.from({ length: 24 }, (_, h) => (
               <div key={h} className="tg-hour" style={{ top: h * HOUR }}>
-                {h === 0 ? "" : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: "numeric" })}
+                {h === 0 ? "" : new Date(2000, 0, 1, h).toLocaleTimeString(locale, { hour: "numeric" })}
               </div>
             ))}
           </div>
@@ -735,6 +781,7 @@ export function Preview({
     style = { left, top, width: W };
   }
   const ev = occ.ev;
+  const { t: tr } = useT();
   return (
     <>
       <div className="pop-scrim" onClick={onClose} />
@@ -742,15 +789,15 @@ export function Preview({
         <div className="pop-top">
           <span className="pop-color" style={{ background: COLOR_HEX[ev.color] }} />
           <div className="pop-title">{ev.title}</div>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>✕</button>
+          <button className="icon-btn" aria-label={tr("common.close")} onClick={onClose}>✕</button>
         </div>
         <div className="pop-line">{whenText(occ)}</div>
         {ev.repeat !== "none" && <div className="pop-line muted">↻ {REPEAT_LABEL[ev.repeat]}</div>}
         {ev.location && <div className="pop-line">📍 {ev.location}</div>}
         {ev.notes && <div className="pop-notes">{ev.notes}</div>}
         <div className="pop-actions">
-          <button className="btn small-btn" onClick={onEdit}>✏️ Edit</button>
-          <button className="btn small-btn danger-text" onClick={onDelete}>🗑 Delete{ev.repeat !== "none" ? " all" : ""}</button>
+          <button className="btn small-btn" onClick={onEdit}>{tr("calendar.editBtn")}</button>
+          <button className="btn small-btn danger-text" onClick={onDelete}>{tr(ev.repeat !== "none" ? "calendar.deleteAllBtn" : "calendar.deleteBtn")}</button>
         </div>
       </div>
     </>
@@ -768,6 +815,7 @@ export function Editor({
   onClose: () => void;
   onDelete?: () => void;
 }) {
+  const { t: tr } = useT();
   const set = (c: Partial<Draft>) => onChange({ ...draft, ...c });
   function setDate(v: string) {
     // keep the same length when the start date moves
@@ -783,15 +831,15 @@ export function Editor({
   }
   return (
     <div className="modal-wrap" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label={draft.id ? "Edit event" : "New event"}>
+      <div className="modal" role="dialog" aria-label={tr(draft.id ? "calendar.editEvent" : "calendar.newEvent")}>
         <div className="modal-head">
-          <strong>{draft.id ? "Edit event" : "New event"}</strong>
-          <button className="icon-btn" aria-label="Close" onClick={onClose}>✕</button>
+          <strong>{tr(draft.id ? "calendar.editEvent" : "calendar.newEvent")}</strong>
+          <button className="icon-btn" aria-label={tr("common.close")} onClick={onClose}>✕</button>
         </div>
         <input
           autoFocus
           className="ev-title-input"
-          placeholder="Add a title"
+          placeholder={tr("calendar.titlePlaceholder")}
           value={draft.title}
           maxLength={120}
           onChange={(e) => set({ title: e.target.value })}
@@ -799,45 +847,45 @@ export function Editor({
         />
         <label className="toggle">
           <input type="checkbox" checked={draft.all_day} onChange={(e) => set({ all_day: e.target.checked })} />
-          <span className="toggle-ui" /> All day
+          <span className="toggle-ui" /> {tr("calendar.allDay")}
         </label>
         {draft.all_day ? (
           <div className="form-row">
-            <label>From<input type="date" value={draft.date} onChange={(e) => setDate(e.target.value)} /></label>
-            <label>To<input type="date" value={draft.endDate} min={draft.date} onChange={(e) => set({ endDate: e.target.value })} /></label>
+            <label>{tr("calendar.from")}<input type="date" value={draft.date} onChange={(e) => setDate(e.target.value)} /></label>
+            <label>{tr("calendar.to")}<input type="date" value={draft.endDate} min={draft.date} onChange={(e) => set({ endDate: e.target.value })} /></label>
           </div>
         ) : (
           <>
             <div className="form-row">
-              <label>Starts<input type="date" value={draft.date} onChange={(e) => setDate(e.target.value)} /></label>
+              <label>{tr("calendar.starts")}<input type="date" value={draft.date} onChange={(e) => setDate(e.target.value)} /></label>
               <label>&nbsp;<input type="time" step={300} value={draft.startTime} onChange={(e) => setStartTime(e.target.value)} /></label>
             </div>
             <div className="form-row">
-              <label>Ends<input type="date" value={draft.endDate} min={draft.date} onChange={(e) => set({ endDate: e.target.value })} /></label>
+              <label>{tr("calendar.ends")}<input type="date" value={draft.endDate} min={draft.date} onChange={(e) => set({ endDate: e.target.value })} /></label>
               <label>&nbsp;<input type="time" step={300} value={draft.endTime} onChange={(e) => set({ endTime: e.target.value })} /></label>
             </div>
           </>
         )}
         <div className="form-row">
-          <label>Repeat
+          <label>{tr("calendar.repeat")}
             <select value={draft.repeat} onChange={(e) => set({ repeat: e.target.value as Repeat })}>
               {(Object.keys(REPEAT_LABEL) as Repeat[]).map((r) => <option key={r} value={r}>{REPEAT_LABEL[r]}</option>)}
             </select>
           </label>
         </div>
-        <div className="swatches" role="radiogroup" aria-label="Colour">
+        <div className="swatches" role="radiogroup" aria-label={tr("calendar.colour")}>
           {COLORS.map((c) => (
-            <button key={c} type="button" className={`swatch ${draft.color === c ? "on" : ""}`} style={{ background: COLOR_HEX[c] }} aria-label={c} onClick={() => set({ color: c })} />
+            <button key={c} type="button" className={`swatch ${draft.color === c ? "on" : ""}`} style={{ background: COLOR_HEX[c] }} aria-label={tr(COLOR_LABEL[c])} onClick={() => set({ color: c })} />
           ))}
         </div>
-        <input className="field" placeholder="📍 Location" value={draft.location} maxLength={200} onChange={(e) => set({ location: e.target.value })} />
-        <textarea className="field" placeholder="Notes" value={draft.notes} maxLength={2000} onChange={(e) => set({ notes: e.target.value })} />
-        {draft.id && draft.repeat !== "none" && <p className="muted tiny">This event repeats. Changes apply to every time it happens.</p>}
+        <input className="field" placeholder={tr("calendar.location")} value={draft.location} maxLength={200} onChange={(e) => set({ location: e.target.value })} />
+        <textarea className="field" placeholder={tr("calendar.notes")} value={draft.notes} maxLength={2000} onChange={(e) => set({ notes: e.target.value })} />
+        {draft.id && draft.repeat !== "none" && <p className="muted tiny">{tr("calendar.repeatsHint")}</p>}
         <div className="modal-actions">
-          {onDelete && <button className="btn small-btn danger-text" onClick={onDelete}>🗑 Delete</button>}
+          {onDelete && <button className="btn small-btn danger-text" onClick={onDelete}>{tr("calendar.deleteBtn")}</button>}
           <span style={{ flex: 1 }} />
-          <button className="btn small-btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary small-btn" onClick={onSave} disabled={saving || !draft.title.trim()}>{saving ? "Saving…" : "Save"}</button>
+          <button className="btn small-btn" onClick={onClose}>{tr("common.cancel")}</button>
+          <button className="btn primary small-btn" onClick={onSave} disabled={saving || !draft.title.trim()}>{saving ? tr("common.saving") : tr("common.save")}</button>
         </div>
       </div>
     </div>

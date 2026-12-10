@@ -1,0 +1,41 @@
+import type { Shape } from "../types";
+import type en from "../en/login";
+
+const login: Shape<typeof en> = {
+  errIncorrect: "E-mail ou mot de passe incorrect.",
+  errTooMany: "Trop d'essais. Attends quelques minutes et réessaie.",
+  errNetwork: "Problème de réseau. Vérifie ta connexion.",
+  errDomain: "Cette adresse n'est pas encore autorisée pour la connexion (ajoute-la dans Firebase → Authentication → Settings → Authorized domains).",
+  errGeneric: "Connexion impossible. Réessaie.",
+  passwordsMismatch: "Les mots de passe ne correspondent pas.",
+  guestFailed: "Impossible de lancer le mode invité.",
+  codePlaceholder: "Code à 6 chiffres",
+  createTitle: "Crée ton compte",
+  forgotTitle: "Mot de passe oublié",
+  createHint: "On t'envoie un code par e-mail pour vérifier que c'est bien toi.",
+  forgotHint: "On t'envoie un code par e-mail, puis tu choisis un nouveau mot de passe. Inscrit avec Google ? Ça ajoute aussi un mot de passe.",
+  emailPlaceholder: "E-mail",
+  passwordNewPlaceholder: "Mot de passe (6+ caractères)",
+  confirmPassword: "Confirme le mot de passe",
+  sending: "Envoi…",
+  emailMeCode: "Envoie-moi un code",
+  newPasswordPlaceholder: "Nouveau mot de passe (6+ caractères)",
+  confirmNewPassword: "Confirme le nouveau mot de passe",
+  checking: "Vérification…",
+  createAccount: "Créer un compte",
+  savePasswordSignIn: "Enregistrer et se connecter",
+  sendNewCode: "Renvoyer un code",
+  backToSignIn: "← Retour à la connexion",
+  welcomeBack: "Content de te revoir",
+  signInHint: "Connecte-toi avec ton compte Rosen. Tes discussions te suivent.",
+  continueGoogle: "Continuer avec Google",
+  or: "ou",
+  passwordPlaceholder: "Mot de passe",
+  signingIn: "Connexion…",
+  signIn: "Se connecter",
+  forgotPassword: "Mot de passe oublié ?",
+  continueGuest: "Continuer en invité",
+  guestHint: "Les invités ont 20 messages par session. Rien n'est enregistré.",
+};
+
+export default login;

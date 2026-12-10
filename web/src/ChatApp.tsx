@@ -30,8 +30,10 @@ import VaultPage from "./VaultPage";
 import RichReply from "./RichReply";
 import Guide, { guestGuideSeen, markGuestGuideSeen } from "./Guide";
 import type { UiState, UiValue } from "./blocks";
-import { FastAskBar, FastAskManager, type FastAskLoad } from "./FastAskBar";
+import { FastAskBar, FastAskManager, fastAskError, type FastAskLoad } from "./FastAskBar";
 import { STARTER_BUTTONS, type FastAskButton } from "./fastask";
+import { SettingsButton } from "./Settings";
+import { t, useT, type TKey } from "./i18n";
 
 interface Chat {
   id: string;
@@ -42,8 +44,8 @@ interface Chat {
 function readingLabel(files: Upload[]): string | undefined {
   if (!files.length) return undefined;
   const pics = files.every((f) => f.kind === "image");
-  if (pics) return files.length > 1 ? "Looking at your screenshots…" : "Looking at your screenshot…";
-  return files.length > 1 ? "Reading your files… big ones can take a minute" : "Reading your file… big ones can take a minute";
+  if (pics) return files.length > 1 ? t("chat.lookingScreenshots") : t("chat.lookingScreenshot");
+  return files.length > 1 ? t("chat.readingFiles") : t("chat.readingFile");
 }
 
 /** Label next to the typing dots: files, the web search, or the weather check (same rules as the Worker). */
@@ -51,8 +53,8 @@ function replyLabel(content: string, files: Upload[], searchOn = false): string 
   const reading = readingLabel(files);
   if (reading) return reading;
   const weather = !searchOn && isWeatherQuestion(content, false);
-  if (!weather && !looksLikeImageRequest(content) && (searchOn || isSearchQuestion(content, false))) return SEARCH_LABEL;
-  return weather ? WEATHER_LABEL : undefined;
+  if (!weather && !looksLikeImageRequest(content) && (searchOn || isSearchQuestion(content, false))) return t("chat.searchingWeb");
+  return weather ? t("chat.checkingWeather") : undefined;
 }
 
 /** "bbc.co.uk" from a source link, for the little source bubbles. */
@@ -81,8 +83,6 @@ interface Message {
 }
 
 const MAX_CHATS = 12;
-const WEATHER_LABEL = "Checking the weather…";
-const SEARCH_LABEL = "Searching the web…";
 const VOICE_MAX_SECONDS = 120;
 const VOICE_MAX_BYTES = 10 * 1024 * 1024;
 const canRecord = () =>
@@ -101,9 +101,9 @@ const jpg = (b64: string) => `data:image/jpeg;base64,${b64}`;
 const fileIcon = (name: string) => (/\.pdf$/i.test(name) ? "📄" : /\.(py|json|csv|md)$/i.test(name) ? "🧾" : "📝");
 
 // Same quick links as the top of the Streamlit sidebar.
-const QUICK_LINKS: [string, string][] = [
-  ["🌐 Rosen Bug Report Tool", "https://forms.gle/SisyTha1Z6jZn3S57"],
-  ["🔏 Rosen Privacy Policy", "https://docs.google.com/document/d/10hJTvvStHUxQ1vODpxcQSDDAw_NlgqvRfe5RHwnkfWI/edit?usp=sharing"],
+const QUICK_LINKS: [TKey, string][] = [
+  ["chat.bugReport", "https://forms.gle/SisyTha1Z6jZn3S57"],
+  ["chat.privacy", "https://docs.google.com/document/d/10hJTvvStHUxQ1vODpxcQSDDAw_NlgqvRfe5RHwnkfWI/edit?usp=sharing"],
 ];
 
 marked.setOptions({ breaks: true, gfm: true });
@@ -113,12 +113,22 @@ function renderMarkdown(text: string) {
   return { __html: DOMPurify.sanitize(marked.parse(text || "") as string) };
 }
 
-const SUGGESTIONS = [
-  "Explain something I'm learning in school",
-  "Help me plan my week",
-  "Give me a fun fact about space",
-  "Help me write an email",
-];
+const SUGGESTIONS: TKey[] = ["chat.sugSchool", "chat.sugWeek", "chat.sugSpace", "chat.sugEmail"];
+
+/** The server's default title for a chat that hasn't been named yet. */
+const DEFAULT_TITLE = "New Chat";
+
+/** Renders a translated sentence with one number in bold (the number goes where {n} is). */
+function boldCount(text: string, value: number) {
+  const [before, after = ""] = text.split("\u0001");
+  return (
+    <>
+      {before}
+      <strong>{value}</strong>
+      {after}
+    </>
+  );
+}
 
 export default function ChatApp({
   me,
@@ -131,7 +141,9 @@ export default function ChatApp({
   guest?: Guest;
   onGuestUpdate?: (g: Guest | null) => void;
 }) {
+  const { t, tp } = useT();
   const isGuest = Boolean(guest);
+  const showTitle = (title?: string) => (title === DEFAULT_TITLE ? t("chat.newChatTitle") : title);
   const [chats, setChats] = useState<Chat[]>([]);
   const [chatsLoading, setChatsLoading] = useState(!guest);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -237,8 +249,8 @@ export default function ChatApp({
     } catch (e: any) {
       setError(
         e?.name === "NotAllowedError" || e?.name === "SecurityError"
-          ? "🎙️ Rosen needs your microphone. Tap the 🔒 next to the address bar, allow Microphone, then try again."
-          : "🎙️ Rosen couldn't find a microphone on this device.",
+          ? t("chat.micDenied")
+          : t("chat.micMissing"),
       );
       return;
     }
@@ -252,7 +264,7 @@ export default function ChatApp({
       const blob = new Blob(chunks, { type: rec.mimeType || type || "audio/webm" });
       if (blob.size > VOICE_MAX_BYTES) {
         setVoice("idle");
-        return setError("That recording is too long. Try a shorter one.");
+        return setError(t("chat.recordingTooLong"));
       }
       setVoice("transcribing");
       try {
@@ -338,7 +350,7 @@ export default function ChatApp({
         return true;
       } catch (e: any) {
         setFaButtons(faGood.current);
-        setError(e.message || "Couldn't save your FastAsk buttons.");
+        setError(e.message ? fastAskError(e.message) : t("chat.fastAskSaveFailed"));
         return false;
       }
     });
@@ -391,10 +403,10 @@ export default function ChatApp({
     if (!files.length) return;
     setError("");
     const room = MAX_FILES - pending.length;
-    if (room <= 0) return setError(`You can attach up to ${MAX_FILES} files at a time.`);
+    if (room <= 0) return setError(tp("chat.tooManyFiles", MAX_FILES));
     if (usage) {
       const left = usage.limits.files - usage.files - pending.length;
-      if (left <= 0) return setError(`Guests can upload ${usage.limits.files} files per session. Create a free account for unlimited uploads.`);
+      if (left <= 0) return setError(tp("chat.guestUploads", usage.limits.files));
       files.splice(left);
     }
     files.splice(room);
@@ -413,7 +425,7 @@ export default function ChatApp({
       const next = [...p];
       for (const u of ready) {
         if (u.kind === "image" && next.filter((x) => x.kind === "image").length >= MAX_IMAGES) {
-          setError("Please attach 3 or fewer screenshots at a time.");
+          setError(tp("chat.tooManyScreenshots", MAX_IMAGES));
           continue;
         }
         next.push(u);
@@ -455,7 +467,7 @@ export default function ChatApp({
     const fire = () => {
       delete uiTimers.current[timerKey];
       saveUiState(chatId, savedId, key, value).catch((e: any) => {
-        if (e?.status !== 404) setError("Couldn't save that tick. Check your connection."); // 404 = chat/message deleted meanwhile
+        if (e?.status !== 404) setError(t("chat.tickSaveFailed")); // 404 = chat/message deleted meanwhile
       });
     };
     uiTimers.current[timerKey] = { timer: window.setTimeout(fire, 400), fire };
@@ -495,7 +507,7 @@ export default function ChatApp({
     const files = text === undefined ? pending : [];
     let content = (text ?? input).trim();
     if ((!content && !files.length) || sending || preparing) return;
-    if (!content) content = "Please analyze the attached file(s).";
+    if (!content) content = t("chat.analyzeFiles");
     setError("");
     setSending(true);
     setTranscriptShown(false);
@@ -547,7 +559,7 @@ export default function ChatApp({
     setSending(true);
     setMessages((all) => all.map((x) => (x.id === m.id ? { ...x, ui: { ...(x.ui || {}), notes: choice } } : x)));
     const replyId = `a-${Date.now()}`;
-    setMessages((all) => [...all, { id: replyId, role: "assistant", content: "", streaming: true, reading: choice === "deny" ? "" : "Reading your Normal notes…" }]);
+    setMessages((all) => [...all, { id: replyId, role: "assistant", content: "", streaming: true, reading: choice === "deny" ? "" : t("chat.readingNotes") }]);
     try {
       const done = await answerNotesCard(chatId, savedId, choice, replyHandlers(replyId));
       finishReply(replyId, done.caption, done.sources, done.messageId);
@@ -631,7 +643,7 @@ export default function ChatApp({
           <span className="beta">5.0w</span>
         </div>
         <button className="btn new-chat" onClick={newChat}>
-          <span className="plus">＋</span> New chat
+          <span className="plus">＋</span> {t("chat.newChat")}
         </button>
         {!isGuest && (
           <div className="nav-row">
@@ -639,13 +651,13 @@ export default function ChatApp({
               className={`btn new-chat nav-btn ${view === "tasks" ? "on" : ""}`}
               onClick={() => { setView("tasks"); setSidebarOpen(false); setMenuFor(null); }}
             >
-              ✅ Tasks
+              {t("chat.tasks")}
             </button>
             <button
               className={`btn new-chat nav-btn ${view === "calendar" ? "on" : ""}`}
               onClick={() => { setView("calendar"); setSidebarOpen(false); setMenuFor(null); }}
             >
-              📅 Calendar
+              {t("chat.calendar")}
             </button>
           </div>
         )}
@@ -654,18 +666,18 @@ export default function ChatApp({
             className={`btn new-chat nav-btn updlog-btn vault-btn ${view === "vault" ? "on" : ""}`}
             onClick={() => { setView("vault"); setSidebarOpen(false); setMenuFor(null); }}
           >
-            💰 Finances &amp; Notes
+            {t("chat.vault")}
           </button>
         )}
         <div className="quick-links">
           <button className="quick-toggle" onClick={() => setLinksOpen((o) => !o)} aria-expanded={linksOpen}>
-            <span>🔗 Quick Links</span>
+            <span>{t("chat.quickLinks")}</span>
             <span className="chev">{linksOpen ? "▾" : "▸"}</span>
           </button>
           {linksOpen && (
             <div className="quick-list">
               {QUICK_LINKS.map(([label, url]) => (
-                <a key={url} href={url} target="_blank" rel="noopener noreferrer">{label}</a>
+                <a key={url} href={url} target="_blank" rel="noopener noreferrer">{t(label)}</a>
               ))}
             </div>
           )}
@@ -674,40 +686,43 @@ export default function ChatApp({
           className={`btn new-chat nav-btn updlog-btn ${view === "updates" ? "on" : ""}`}
           onClick={() => { setView("updates"); setSidebarOpen(false); setMenuFor(null); }}
         >
-          📜 Update Log
+          {t("chat.updateLog")}
         </button>
         <button
           className="btn new-chat nav-btn updlog-btn guide-btn"
           onClick={() => { setGuideOpen(true); setSidebarOpen(false); setMenuFor(null); }}
         >
-          ❓ Guide
+          {t("chat.guide")}
         </button>
         {me.isAdmin && !isGuest && (
           <button
             className={`btn new-chat nav-btn updlog-btn admin-btn ${view === "admin" ? "on" : ""}`}
             onClick={() => { setView("admin"); setSidebarOpen(false); setMenuFor(null); }}
           >
-            🛡️ Moderation
+            {t("chat.moderation")}
           </button>
         )}
         {isGuest ? (
           <div className="guest-box">
-            <div className="section-label">GUEST MODE</div>
-            <p className="muted small">Chats aren't saved. Close the tab and they're gone.</p>
+            <div className="section-label">{t("chat.guestModeLabel")}</div>
+            <p className="muted small">{t("chat.guestNotSaved")}</p>
             <p className="small">
-              <strong>{Math.max(usage!.limits.messages - usage!.messages, 0)}</strong> of {usage!.limits.messages} messages left
+              {(() => {
+                const left = Math.max(usage!.limits.messages - usage!.messages, 0);
+                return boldCount(tp("chat.messagesLeftOf", left, { n: "\u0001", total: usage!.limits.messages }), left);
+              })()}
             </p>
             <p className="muted small">
-              {Math.max(usage!.limits.images - usage!.images, 0)} of {usage!.limits.images} images · {Math.max(usage!.limits.files - usage!.files, 0)} of {usage!.limits.files} uploads left
+              {tp("chat.imagesOf", Math.max(usage!.limits.images - usage!.images, 0), { total: usage!.limits.images })} · {tp("chat.uploadsLeftOf", Math.max(usage!.limits.files - usage!.files, 0), { total: usage!.limits.files })}
             </p>
-            <button className="btn primary" onClick={onSignOut}>Create a free account</button>
+            <button className="btn primary" onClick={onSignOut}>{t("chat.createAccount")}</button>
           </div>
         ) : (
           <>
-        <div className="section-label">CHATS <span className="count" translate="no" key={`count-${chats.length}`}>{`${chats.length}/${MAX_CHATS}`}</span></div>
+        <div className="section-label">{t("chat.chatsLabel")} <span className="count" translate="no" key={`count-${chats.length}`}>{`${chats.length}/${MAX_CHATS}`}</span></div>
           <div className="chat-list">
             {chatsLoading && [0, 1, 2].map((i) => <div key={i} className="skeleton" />)}
-            {!chatsLoading && chats.length === 0 && <p className="muted small pad">No chats yet. Start one and it will live here.</p>}
+            {!chatsLoading && chats.length === 0 && <p className="muted small pad">{t("chat.noChats")}</p>}
             {chats.map((c) => (
               <div key={c.id} className={`chat-item ${c.id === activeId ? "active" : ""}`}>
                 {renaming?.id === c.id ? (
@@ -723,20 +738,20 @@ export default function ChatApp({
                     onBlur={saveRename}
                   />
                 ) : (
-                  <button className="chat-title" onClick={() => openChat(c.id)} title={c.title}>
-                    {c.title}
+                  <button className="chat-title" onClick={() => openChat(c.id)} title={showTitle(c.title)}>
+                    {showTitle(c.title)}
                   </button>
                 )}
-                <button className="kebab" aria-label="Chat options" onClick={() => setMenuFor(menuFor === c.id ? null : c.id)}>
+                <button className="kebab" aria-label={t("chat.chatOptions")} onClick={() => setMenuFor(menuFor === c.id ? null : c.id)}>
                   ⋮
                 </button>
                 {menuFor === c.id && (
                   <div className="menu">
-                    <button onClick={() => { setRenaming({ id: c.id, title: c.title }); setMenuFor(null); }}>✏️ Rename</button>
+                    <button onClick={() => { setRenaming({ id: c.id, title: c.title }); setMenuFor(null); }}>{t("chat.rename")}</button>
                     {confirmDelete === c.id ? (
-                      <button className="danger" onClick={() => doDelete(c.id)}>Confirm delete</button>
+                      <button className="danger" onClick={() => doDelete(c.id)}>{t("chat.confirmDelete")}</button>
                     ) : (
-                      <button className="danger" onClick={() => setConfirmDelete(c.id)}>🗑️ Delete</button>
+                      <button className="danger" onClick={() => setConfirmDelete(c.id)}>{t("chat.deleteChat")}</button>
                     )}
                   </div>
                 )}
@@ -749,9 +764,9 @@ export default function ChatApp({
           <div className="avatar">{initials || "?"}</div>
           <div className="account-text">
             <div className="account-name">{me.name || firstName}</div>
-            <div className="account-email">{isGuest ? "Not signed in" : me.email}</div>
+            <div className="account-email">{isGuest ? t("chat.notSignedIn") : me.email}</div>
           </div>
-          <button className="link small" onClick={onSignOut}>{isGuest ? "Leave" : "Sign out"}</button>
+          <button className="link small" onClick={onSignOut}>{isGuest ? t("chat.leave") : t("common.signOut")}</button>
         </div>
       </aside>
 
@@ -784,38 +799,39 @@ export default function ChatApp({
           <VaultPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : (
         <>
-        {dragging && <div className="drop-overlay">Drop files for Росен</div>}
+        {dragging && <div className="drop-overlay">{t("chat.dropFiles")}</div>}
         <header className="topbar">
-          <button className="menu-btn" aria-label="Open chats" onClick={() => setSidebarOpen(true)}>☰</button>
+          <button className="menu-btn" aria-label={t("chat.openChats")} onClick={() => setSidebarOpen(true)}>☰</button>
           <div className="topbar-title">
-            <div className="title">{isGuest ? "Guest chat" : activeChat?.title || "New chat"}</div>
-            <div className="subtitle">{sending ? "Росен is typing…" : "Ready when you are"}</div>
+            <div className="title">{isGuest ? t("chat.guestChat") : showTitle(activeChat?.title) || t("chat.newChat")}</div>
+            <div className="subtitle">{sending ? t("chat.typing") : t("chat.readyWhenYouAre")}</div>
           </div>
           <div className="model-pill"><span className="dot small" /> gpt-oss-120b</div>
+          <SettingsButton />
         </header>
 
         {me.moderation.warnings > 0 && !warningSeen && (
           <div className="warning">
-            ⚠️ Your account has {me.moderation.warnings} warning{me.moderation.warnings === 1 ? "" : "s"}.
-            {me.moderation.last_warning && <> Latest: {me.moderation.last_warning}</>}
-            <button className="link small" onClick={() => setWarningSeen(true)}>I understand</button>
+            {tp("chat.warnings", me.moderation.warnings)}
+            {me.moderation.last_warning && <>{" "}{t("chat.latestWarning", { text: me.moderation.last_warning })}</>}
+            <button className="link small" onClick={() => setWarningSeen(true)}>{t("chat.iUnderstand")}</button>
           </div>
         )}
 
         <div className="messages">
           {isGuest && (
             <div className="guest-banner">
-              <strong>Guest mode</strong> · {Math.max(usage!.limits.messages - usage!.messages, 0)} messages left this session. Create a free account to save chats and remove the limit.
+              <strong>{t("chat.guestMode")}</strong> · {tp("chat.guestBanner", Math.max(usage!.limits.messages - usage!.messages, 0))}
             </div>
           )}
           {!activeId && messages.length === 0 && (
             <div className="hero">
-              <div className="eyebrow">— ROSEN AI 5.0W PREVIEW</div>
-              <h1>{isGuest ? "What are we doing today?" : <>What are we doing today, {firstName}?</>}</h1>
-              <p className="muted">{isGuest ? "Ask anything. Guest chats aren't saved." : "Ask anything. Your chats from the old Rosen are in the sidebar."}</p>
+              <div className="eyebrow">{t("chat.eyebrow")}</div>
+              <h1>{isGuest ? t("chat.heroGuest") : t("chat.hero", { name: firstName })}</h1>
+              <p className="muted">{isGuest ? t("chat.heroSubGuest") : t("chat.heroSub")}</p>
               <div className="suggestions">
-                {SUGGESTIONS.map((s) => (
-                  <button key={s} className="chip" onClick={() => send(s)}>{s} ↗</button>
+                {SUGGESTIONS.map((k) => (
+                  <button key={k} className="chip" onClick={() => send(t(k))}>{t(k)} ↗</button>
                 ))}
               </div>
             </div>
@@ -859,7 +875,7 @@ export default function ChatApp({
                   <div className="sources">
                     {m.sources.slice(0, 6).map((s, i) => (
                       <a key={i} href={s.url} target="_blank" rel="noopener noreferrer" title={s.title || siteName(s.url)}>
-                        🔗 {s.label || siteName(s.url) || s.title || "Source"}
+                        🔗 {s.label || siteName(s.url) || s.title || t("chat.source")}
                       </a>
                     ))}
                   </div>
@@ -881,18 +897,18 @@ export default function ChatApp({
                 <div key={i} className="pending-item" title={f.name}>
                   {f.kind === "image" ? <img src={jpg(f.data)} alt={f.name} /> : <span className="file-icon">{fileIcon(f.name)}</span>}
                   <span className="pending-name">{f.name}</span>
-                  <button aria-label={`Remove ${f.name}`} onClick={() => setPending((p) => p.filter((_, j) => j !== i))}>✕</button>
+                  <button aria-label={t("chat.remove", { name: f.name })} onClick={() => setPending((p) => p.filter((_, j) => j !== i))}>✕</button>
                 </div>
               ))}
-              {preparing > 0 && <div className="pending-item busy"><div className="spinner tiny" /> Preparing…</div>}
+              {preparing > 0 && <div className="pending-item busy"><div className="spinner tiny" />{" " + t("chat.preparing")}</div>}
             </div>
           )}
           {voiceOn && transcriptShown && input.trim() && (
             <div className="voice-note">
-              <span>🎙️ Your transcript is in the message box. Edit it if you like, then send.</span>
+              <span>{t("chat.transcriptNote")}</span>
               <button
-                aria-label="Remove the transcript"
-                title="Remove the transcript and record again"
+                aria-label={t("chat.removeTranscript")}
+                title={t("chat.removeTranscriptTitle")}
                 onClick={() => {
                   setInput("");
                   setTranscriptShown(false);
@@ -915,7 +931,7 @@ export default function ChatApp({
                 e.target.value = "";
               }}
             />
-            <button className="attach" aria-label="Attach files" title="Attach screenshots or files" onClick={() => fileRef.current?.click()} disabled={sending}>
+            <button className="attach" aria-label={t("chat.attachFiles")} title={t("chat.attachTitle")} onClick={() => fileRef.current?.click()} disabled={sending}>
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
               </svg>
@@ -923,7 +939,7 @@ export default function ChatApp({
             <textarea
               ref={inputRef}
               rows={1}
-              placeholder={pending.length ? "Add a message (optional)…" : searchOn ? "Search the web…" : "Message Росен…"}
+              placeholder={pending.length ? t("chat.placeholderFiles") : searchOn ? t("chat.placeholderSearch") : t("chat.placeholder")}
               onPaste={(e) => {
                 const files = Array.from(e.clipboardData.files || []);
                 if (files.length) {
@@ -951,22 +967,22 @@ export default function ChatApp({
                 inputRef.current?.focus();
               }}
               aria-pressed={searchOn}
-              aria-label={searchOn ? "Web search is on. Tap to turn it off" : "Search the web"}
-              title={searchOn ? "Web search is on — every message searches the web. Tap to turn off." : "Search the web for your next messages"}
+              aria-label={searchOn ? t("chat.searchOnAria") : t("chat.searchOffAria")}
+              title={searchOn ? t("chat.searchOnTitle") : t("chat.searchOffTitle")}
             >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="11" cy="11" r="7" />
                 <path d="M21 21l-4.3-4.3" />
               </svg>
-              {searchOn && <span className="search-label">Search</span>}
+              {searchOn && <span className="search-label">{t("common.search")}</span>}
             </button>
             {voiceOn && (
               <button
                 className={`mic ${voice}`}
                 onClick={toggleRecording}
                 disabled={voice === "transcribing" || (sending && voice === "idle")}
-                aria-label={voice === "recording" ? "Stop recording" : "Record a voice message"}
-                title={voice === "recording" ? "Tap to stop" : voice === "transcribing" ? "Turning your voice into text…" : "Speak your message"}
+                aria-label={voice === "recording" ? t("chat.stopRecording") : t("chat.recordVoice")}
+                title={voice === "recording" ? t("chat.tapToStop") : voice === "transcribing" ? t("chat.transcribing") : t("chat.speak")}
               >
                 {voice === "recording" ? (
                   <><span className="rec-dot" /> {clock(recSeconds)}</>
@@ -980,9 +996,9 @@ export default function ChatApp({
                 )}
               </button>
             )}
-            <button className="send" onClick={() => send()} disabled={sending || preparing > 0 || (!input.trim() && !pending.length)} aria-label="Send">↑</button>
+            <button className="send" onClick={() => send()} disabled={sending || preparing > 0 || (!input.trim() && !pending.length)} aria-label={t("chat.send")}>↑</button>
           </div>
-          <div className="fineprint">Росен can make mistakes. Check anything important.</div>
+          <div className="fineprint">{t("chat.fineprint")}</div>
         </div>
         </>
         )}
@@ -990,7 +1006,7 @@ export default function ChatApp({
       {zoom && (
         <div className="lightbox" onClick={() => setZoom(null)}>
           <img src={zoom} alt="" />
-          <a className="btn" href={zoom} download="rosen-image.jpg" onClick={(e) => e.stopPropagation()}>Download</a>
+          <a className="btn" href={zoom} download="rosen-image.jpg" onClick={(e) => e.stopPropagation()}>{t("chat.download")}</a>
         </div>
       )}
       {guideOpen && <Guide guest={isGuest} onClose={closeGuide} />}
@@ -1031,6 +1047,7 @@ function FileStrip({ files, onZoom }: { files: { name: string; data: string | nu
 }
 
 function SavedFiles({ chatId, messageId, count, onZoom }: { chatId: string; messageId: string; count: number; onZoom: (src: string) => void }) {
+  const { tp } = useT();
   const [files, setFiles] = useState<{ name: string; data: string | null }[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -1042,12 +1059,13 @@ function SavedFiles({ chatId, messageId, count, onZoom }: { chatId: string; mess
       live = false;
     };
   }, [chatId, messageId]);
-  if (failed) return <p className="muted small">📎 {count} attachment(s) couldn't load</p>;
+  if (failed) return <p className="muted small">{tp("chat.attachmentsFailed", count)}</p>;
   if (!files) return <div className="thumbs">{Array.from({ length: Math.min(count, 3) }, (_, i) => <div key={i} className="thumb skeleton-box" />)}</div>;
   return <FileStrip files={files} onZoom={onZoom} />;
 }
 
 function SavedImage({ chatId, messageId, onZoom }: { chatId: string; messageId: string; onZoom: (src: string) => void }) {
+  const { t } = useT();
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -1059,38 +1077,40 @@ function SavedImage({ chatId, messageId, onZoom }: { chatId: string; messageId: 
       live = false;
     };
   }, [chatId, messageId]);
-  if (failed) return <p className="muted small">🖼️ This image couldn't load</p>;
+  if (failed) return <p className="muted small">{t("chat.imageFailed")}</p>;
   if (!src) return <div className="gen-image skeleton-box" />;
   return <GeneratedImage src={src} onZoom={onZoom} />;
 }
 
 function GeneratedImage({ src, onZoom }: { src: string; onZoom: (src: string) => void }) {
+  const { t } = useT();
   return (
-    <button className="gen-image" onClick={() => onZoom(src)} aria-label="Open image">
-      <img src={src} alt="Image made by Росен" />
+    <button className="gen-image" onClick={() => onZoom(src)} aria-label={t("chat.openImage")}>
+      <img src={src} alt={t("chat.imageAlt")} />
     </button>
   );
 }
 
 /** 4.0w: the permission card. Nothing from the notes reaches Rosen unless one of the Allow buttons is tapped. */
 function NotesCard({ choice, busy, ready, onChoose }: { choice: string; busy: boolean; ready: boolean; onChoose: (c: NotesChoice) => void }) {
+  const { t } = useT();
   const done: Record<string, string> = {
-    once: "✅ Allowed this once",
-    chat: "✅ Allowed for the whole chat",
-    deny: "🚫 Denied: Rosen answered without your notes",
-    expired: "This request was already answered. Ask again if you need your notes.",
+    once: t("chat.allowedOnce"),
+    chat: t("chat.allowedChat"),
+    deny: t("chat.denied"),
+    expired: t("chat.notesExpired"),
   };
   return (
-    <div className="rb notes-card" role="group" aria-label="Rosen wants to read your Normal notes">
-      <div className="notes-card-title">🗒️ Rosen wants to read your Normal notes</div>
-      <p className="small muted">Only Normal notes, never Private ones. Rosen won't see them unless you allow it.</p>
+    <div className="rb notes-card" role="group" aria-label={t("chat.notesTitle")}>
+      <div className="notes-card-title">{"🗒️ " + t("chat.notesTitle")}</div>
+      <p className="small muted">{t("chat.notesHint")}</p>
       {choice && done[choice] ? (
         <div className="notes-card-done" role="status">{done[choice]}</div>
       ) : (
         <div className="notes-card-btns">
-          <button className="btn primary" disabled={busy || !ready} onClick={() => onChoose("once")}>Allow this once</button>
-          <button className="btn" disabled={busy || !ready} onClick={() => onChoose("chat")}>Allow for the whole chat</button>
-          <button className="btn" disabled={busy || !ready} onClick={() => onChoose("deny")}>Deny</button>
+          <button className="btn primary" disabled={busy || !ready} onClick={() => onChoose("once")}>{t("chat.allowOnce")}</button>
+          <button className="btn" disabled={busy || !ready} onClick={() => onChoose("chat")}>{t("chat.allowChat")}</button>
+          <button className="btn" disabled={busy || !ready} onClick={() => onChoose("deny")}>{t("chat.deny")}</button>
         </div>
       )}
     </div>

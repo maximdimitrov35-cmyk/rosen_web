@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "./i18n";
+import en from "./i18n/en/guide";
 
 /**
  * 5.0w first-time guide: a short, skippable walkthrough.
@@ -11,78 +13,36 @@ export interface GuideStep {
   body: string;
 }
 
+type GuideKey = keyof typeof en;
+/** A step names its dictionary keys; English title/body are filled from the English file. */
+const step = (icon: string, titleKey: GuideKey, bodyKey: GuideKey): GuideStep & { titleKey: GuideKey; bodyKey: GuideKey } => ({
+  icon,
+  title: en[titleKey],
+  body: en[bodyKey],
+  titleKey,
+  bodyKey,
+});
+
 export const GUIDE_VERSION = 1;
 export const GUEST_GUIDE_KEY = "rosen_guide_seen_v1";
 
-export const SIGNED_IN_STEPS: GuideStep[] = [
-  {
-    icon: "👋",
-    title: "Welcome to Росен",
-    body: "Ask me anything and I'll answer as I type. Your chats are saved in the sidebar, up to 12 at a time.",
-  },
-  {
-    icon: "📎",
-    title: "Files, screenshots & pictures",
-    body: "Tap the paperclip, paste or drag in screenshots, PDFs or text files and ask about them. Say \"make an image of…\" and I'll draw it.",
-  },
-  {
-    icon: "🔎",
-    title: "Search, weather & voice",
-    body: "Turn on 🔎 for fresh answers from the web, with sources. Ask about the weather and allow your location. Tap the mic to talk instead of type.",
-  },
-  {
-    icon: "✨",
-    title: "Interactive replies",
-    body: "Ask for a quiz, checklist, table or chart and you get a real one to tap, tick and sort. Try \"quiz me on…\".",
-  },
-  {
-    icon: "⚡",
-    title: "FastAsk",
-    body: "The buttons above the message box ask me a saved question in one tap. Tap ✏️ to make, edit, delete and reorder your own.",
-  },
-  {
-    icon: "📅",
-    title: "Tasks & Calendar",
-    body: "Your own tasks and calendar live in the sidebar, and I can see what's coming up. When I suggest something, tap Add as task or Add to calendar.",
-  },
-  {
-    icon: "💰",
-    title: "Finances & Notes",
-    body: "Track money and keep notes, locked behind your own Hash Pass. I never see your finances or Private notes, and I only read Normal notes when you allow it.",
-  },
+export const SIGNED_IN_STEPS = [
+  step("👋", "welcomeTitle", "welcomeBody"),
+  step("📎", "filesTitle", "filesBody"),
+  step("🔎", "searchTitle", "searchBody"),
+  step("✨", "interactiveTitle", "interactiveBody"),
+  step("⚡", "fastaskTitle", "fastaskBody"),
+  step("📅", "tasksTitle", "tasksBody"),
+  step("💰", "financesTitle", "financesBody"),
 ];
 
-export const GUEST_STEPS: GuideStep[] = [
-  {
-    icon: "👋",
-    title: "Welcome to Росен",
-    body: "Ask me anything and I'll answer as I type. Guest chats aren't saved, and you get 20 messages.",
-  },
-  {
-    icon: "📎",
-    title: "Files, screenshots & pictures",
-    body: "Tap the paperclip, paste or drag in screenshots, PDFs or text files and ask about them. Say \"make an image of…\" and I'll draw it.",
-  },
-  {
-    icon: "🔎",
-    title: "Search & weather",
-    body: "Turn on 🔎 for fresh answers from the web, with sources. Ask about the weather and allow your location.",
-  },
-  {
-    icon: "✨",
-    title: "Interactive replies",
-    body: "Ask for a quiz, checklist, table or chart and you get a real one to tap, tick and sort. Try \"quiz me on…\".",
-  },
-  {
-    icon: "⚡",
-    title: "FastAsk",
-    body: "The buttons above the message box ask me a question in one tap. Create an account to make your own.",
-  },
-  {
-    icon: "🔓",
-    title: "Want more?",
-    body: "Create a free account to save your chats and use the mic, Tasks, Calendar and Finances & Notes.",
-  },
+export const GUEST_STEPS = [
+  step("👋", "welcomeTitle", "welcomeGuestBody"),
+  step("📎", "filesTitle", "filesBody"),
+  step("🔎", "searchGuestTitle", "searchGuestBody"),
+  step("✨", "interactiveTitle", "interactiveBody"),
+  step("⚡", "fastaskTitle", "fastaskGuestBody"),
+  step("🔓", "moreTitle", "moreBody"),
 ];
 
 export function guestGuideSeen(): boolean {
@@ -102,9 +62,10 @@ export function markGuestGuideSeen() {
 }
 
 export default function Guide({ guest, onClose }: { guest: boolean; onClose: () => void }) {
+  const { t } = useT();
   const steps = guest ? GUEST_STEPS : SIGNED_IN_STEPS;
   const [i, setI] = useState(0);
-  const step = steps[i];
+  const cur = steps[i];
   const last = i === steps.length - 1;
   const primaryRef = useRef<HTMLButtonElement>(null);
   const closed = useRef(false);
@@ -156,18 +117,18 @@ export default function Guide({ guest, onClose }: { guest: boolean; onClose: () 
           </span>
           {!last && (
             <button className="guide-skip" onClick={close}>
-              Skip
+              {t("guide.skip")}
             </button>
           )}
         </div>
         <div className="guide-icon" aria-hidden="true">
-          {step.icon}
+          {cur.icon}
         </div>
         <h2 id="guide-title" className="guide-title">
-          {step.title}
+          {t(`guide.${cur.titleKey}`)}
         </h2>
         <p id="guide-body" className="guide-body">
-          {step.body}
+          {t(`guide.${cur.bodyKey}`)}
         </p>
         <div className="guide-dots" aria-hidden="true">
           {steps.map((_, n) => (
@@ -176,10 +137,10 @@ export default function Guide({ guest, onClose }: { guest: boolean; onClose: () 
         </div>
         <div className="guide-actions">
           <button className="btn" onClick={() => setI(i - 1)} disabled={i === 0}>
-            Back
+            {t("common.back")}
           </button>
           <button ref={primaryRef} className="btn primary" onClick={() => (last ? close() : setI(i + 1))}>
-            {last ? "Done" : "Next"}
+            {last ? t("common.done") : t("guide.next")}
           </button>
         </div>
       </div>

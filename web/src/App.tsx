@@ -3,6 +3,8 @@ import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { api, auth, loadConfig, publicPost, type Config, type GuestUsage } from "./api";
 import Login from "./Login";
 import ChatApp from "./ChatApp";
+import { adoptAccountPrefs, setPrefsSaver } from "./prefs";
+import { useT } from "./i18n";
 
 export interface Me {
   uid: string;
@@ -11,6 +13,8 @@ export interface Me {
   isAdmin: boolean;
   /** false = first sign-in, show the guide. Missing (older server) = don't show. */
   guideSeen?: boolean;
+  /** 4.4w: saved app language/theme (missing = not chosen yet). */
+  settings?: { language?: string; theme?: string };
   moderation: { blocked: boolean; status: string; reason?: string; expires_at?: string | null; message: string; warnings: number; last_warning?: string | null };
 }
 
@@ -32,6 +36,7 @@ function upgradeGuest(g: any): Guest | null {
 const GUEST_KEY = "rosen_guest";
 
 export default function App() {
+  const { t, locale } = useT();
   const [guest, setGuest] = useState<Guest | null>(() => {
     try {
       return upgradeGuest(JSON.parse(sessionStorage.getItem(GUEST_KEY) || "null"));
@@ -62,32 +67,38 @@ export default function App() {
         if (!auth) return setUser(null);
         return onAuthStateChanged(auth, (u) => setUser(u));
       })
-      .catch(() => setConfigError("Rosen couldn't load. Check your connection and refresh."));
+      .catch(() => setConfigError("load"));
   }, []);
 
   useEffect(() => {
     setMe(null);
     setMeError("");
+    setPrefsSaver(null);
     if (!user) return;
     api<Me>("/api/me")
-      .then(setMe)
+      .then(async (m) => {
+        // The account's language/theme win over this browser's cache; later changes save to the account.
+        await adoptAccountPrefs(m.settings).catch(() => {});
+        setPrefsSaver((change) => api("/api/settings", { method: "PUT", body: JSON.stringify(change) }));
+        setMe(m);
+      })
       .catch((e) => setMeError(e.message));
   }, [user]);
 
-  if (configError) return <Center>{configError}</Center>;
+  if (configError) return <Center>{t("app.loadFailed")}</Center>;
   if (!config || user === undefined) return <Center><div className="spinner" /></Center>;
   if (!config.configured || !auth)
     return (
       <Center>
-        <h2>Almost there</h2>
-        <p className="muted">Rosen's settings aren't filled in on Cloudflare yet (Firebase + Groq keys).</p>
+        <h2>{t("app.almostThere")}</h2>
+        <p className="muted">{t("app.notConfigured")}</p>
       </Center>
     );
   if (user && guest) saveGuest(null); // signed in, so guest mode ends
   if (!user && guest)
     return (
       <ChatApp
-        me={{ uid: "guest", email: "", name: "Guest", isAdmin: false, moderation: { blocked: false, status: "active", message: "", warnings: 0 } }}
+        me={{ uid: "guest", email: "", name: t("app.guestName"), isAdmin: false, moderation: { blocked: false, status: "active", message: "", warnings: 0 } }}
         guest={guest}
         onGuestUpdate={saveGuest}
         onSignOut={() => saveGuest(null)}
@@ -98,20 +109,20 @@ export default function App() {
     return (
       <Center>
         <p>{meError}</p>
-        <button className="btn" onClick={() => signOut(auth!)}>Sign out</button>
+        <button className="btn" onClick={() => signOut(auth!)}>{t("common.signOut")}</button>
       </Center>
     );
   if (!me) return <Center><div className="spinner" /></Center>;
 
   if (me.moderation.blocked) {
-    const until = me.moderation.expires_at ? new Date(me.moderation.expires_at).toLocaleString() : null;
+    const until = me.moderation.expires_at ? new Date(me.moderation.expires_at).toLocaleString(locale) : null;
     return (
       <Center>
         <div className="blocked">
-          <h2>{me.moderation.status === "banned" ? "🚫 Account banned" : "⏸️ Account suspended"}</h2>
-          {me.moderation.reason && <p><strong>Reason:</strong> {me.moderation.reason}</p>}
-          {until && <p className="muted">Suspended until {until}</p>}
-          <button className="btn" onClick={() => signOut(auth!)}>Sign out</button>
+          <h2>{me.moderation.status === "banned" ? t("app.banned") : t("app.suspended")}</h2>
+          {me.moderation.reason && <p><strong>{t("app.reason")}</strong> {me.moderation.reason}</p>}
+          {until && <p className="muted">{t("app.suspendedUntil", { until })}</p>}
+          <button className="btn" onClick={() => signOut(auth!)}>{t("common.signOut")}</button>
         </div>
       </Center>
     );

@@ -1,0 +1,42 @@
+import type { Shape } from "../types";
+import type en from "../en/tasks";
+
+const tasks: Shape<typeof en> = {
+  title: "✅ Tâches",
+  openCount: { one: "{n} en cours", other: "{n} en cours" },
+  doneCount: { one: "{n} faite", other: "{n} faites" },
+  priority: "Priorité",
+  prioLowShort: "B",
+  prioMediumShort: "M",
+  prioHighShort: "H",
+  filterAll: "Toutes",
+  filterHigh: "Haute",
+  filterMedium: "Moyenne",
+  filterLow: "Basse",
+  filterDated: "Avec échéance",
+  addPlaceholder: "Ajoute une tâche… (Entrée pour enregistrer)",
+  today: "Aujourd’hui",
+  tomorrow: "Demain",
+  nextWeek: "Dans 1 semaine",
+  dueDate: "Date d’échéance",
+  dueTime: "Heure d’échéance",
+  clear: "effacer",
+  tzHint: "Les heures suivent ton fuseau : {tz}. Sans heure = à rendre avant la fin du jour.",
+  searchPlaceholder: "Chercher une tâche…",
+  noMatch: "Aucune tâche ne correspond.",
+  emptyAll: "Rien à faire. Ajoute ta première tâche ci-dessus.",
+  sectionOverdue: "En retard",
+  sectionToday: "Aujourd’hui",
+  sectionUpcoming: "À venir",
+  sectionNoDate: "Sans échéance",
+  sectionCompleted: "Terminées",
+  noDeadline: "sans échéance",
+  markDone: "Marquer comme faite",
+  markNotDone: "Marquer comme pas faite",
+  clickToEdit: "Clique pour modifier",
+  deleteTask: "Supprimer la tâche",
+  toastDeleted: "Supprimé ({noun}) :",
+  taskDeleted: "Tâche supprimée :",
+};
+
+export default tasks;

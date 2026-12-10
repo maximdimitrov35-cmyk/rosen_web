@@ -18,21 +18,25 @@ import {
   type Priority,
   type Task,
 } from "./planner";
+import { SettingsButton } from "./Settings";
+import { useT, type TKey } from "./i18n";
 
 const PRIORITIES: Priority[] = ["none", "low", "medium", "high"];
 type Filter = "all" | "high" | "medium" | "low" | "dated";
-const FILTERS: { id: Filter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "high", label: "High" },
-  { id: "medium", label: "Medium" },
-  { id: "low", label: "Low" },
-  { id: "dated", label: "Has a due date" },
+const FILTERS: { id: Filter; label: TKey }[] = [
+  { id: "all", label: "tasks.filterAll" },
+  { id: "high", label: "tasks.filterHigh" },
+  { id: "medium", label: "tasks.filterMedium" },
+  { id: "low", label: "tasks.filterLow" },
+  { id: "dated", label: "tasks.filterDated" },
 ];
+const PRIO_SHORT: Record<Exclude<Priority, "none">, TKey> = { low: "tasks.prioLowShort", medium: "tasks.prioMediumShort", high: "tasks.prioHighShort" };
 const RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2, none: 3 };
 
 function PriorityPicker({ value, onChange }: { value: Priority; onChange: (p: Priority) => void }) {
+  const { t: tr } = useT();
   return (
-    <div className="prio-picker" role="radiogroup" aria-label="Priority">
+    <div className="prio-picker" role="radiogroup" aria-label={tr("tasks.priority")}>
       {PRIORITIES.map((p) => (
         <button
           key={p}
@@ -43,7 +47,7 @@ function PriorityPicker({ value, onChange }: { value: Priority; onChange: (p: Pr
           aria-label={PRIORITY_LABEL[p]}
           onClick={() => onChange(p)}
         >
-          {p === "none" ? "–" : p[0].toUpperCase()}
+          {p === "none" ? "–" : tr(PRIO_SHORT[p])}
         </button>
       ))}
     </div>
@@ -51,6 +55,7 @@ function PriorityPicker({ value, onChange }: { value: Priority; onChange: (p: Pr
 }
 
 export default function TasksPage({ onBack, onMenu }: { onBack: () => void; onMenu: () => void }) {
+  const { t: tr, tp, locale } = useT();
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
@@ -147,10 +152,10 @@ export default function TasksPage({ onBack, onMenu }: { onBack: () => void; onMe
     (a.deadline ? Date.parse(a.deadline) : Infinity) - (b.deadline ? Date.parse(b.deadline) : Infinity) || RANK[a.priority] - RANK[b.priority];
   const open = visible.filter((t) => !t.done || justDone.has(t.id));
   const sections = [
-    { id: "overdue", title: "Overdue", items: open.filter((t) => t.deadline && Date.parse(t.deadline) < now.getTime()).sort(byDue) },
-    { id: "today", title: "Today", items: open.filter((t) => t.deadline && Date.parse(t.deadline) >= now.getTime() && Date.parse(t.deadline) < todayEnd).sort(byDue) },
-    { id: "upcoming", title: "Upcoming", items: open.filter((t) => t.deadline && Date.parse(t.deadline) >= todayEnd).sort(byDue) },
-    { id: "nodate", title: "No deadline", items: open.filter((t) => !t.deadline).sort((a, b) => RANK[a.priority] - RANK[b.priority]) },
+    { id: "overdue", title: tr("tasks.sectionOverdue"), items: open.filter((t) => t.deadline && Date.parse(t.deadline) < now.getTime()).sort(byDue) },
+    { id: "today", title: tr("tasks.sectionToday"), items: open.filter((t) => t.deadline && Date.parse(t.deadline) >= now.getTime() && Date.parse(t.deadline) < todayEnd).sort(byDue) },
+    { id: "upcoming", title: tr("tasks.sectionUpcoming"), items: open.filter((t) => t.deadline && Date.parse(t.deadline) >= todayEnd).sort(byDue) },
+    { id: "nodate", title: tr("tasks.sectionNoDate"), items: open.filter((t) => !t.deadline).sort((a, b) => RANK[a.priority] - RANK[b.priority]) },
   ];
   const done = visible.filter((t) => t.done && !justDone.has(t.id)).reverse();
   const openCount = (tasks || []).filter((t) => !t.done && !del.hidden.has(t.id)).length;
@@ -160,12 +165,13 @@ export default function TasksPage({ onBack, onMenu }: { onBack: () => void; onMe
   return (
     <>
       <header className="topbar">
-        <button className="menu-btn" aria-label="Open menu" onClick={onMenu}>☰</button>
+        <button className="menu-btn" aria-label={tr("common.openMenu")} onClick={onMenu}>☰</button>
         <div className="topbar-title">
-          <div className="title">✅ Tasks</div>
-          <div className="subtitle">{tasks ? `${openCount} open · ${doneCount} done` : "Loading…"}</div>
+          <div className="title">{tr("tasks.title")}</div>
+          <div className="subtitle">{tasks ? `${tp("tasks.openCount", openCount)} · ${tp("tasks.doneCount", doneCount)}` : tr("common.loading")}</div>
         </div>
-        <button className="btn small-btn" onClick={onBack}>⬅ Back to chat</button>
+        <SettingsButton />
+        <button className="btn small-btn" onClick={onBack}>{tr("common.backToChat")}</button>
       </header>
 
       <div className="planner">
@@ -175,36 +181,36 @@ export default function TasksPage({ onBack, onMenu }: { onBack: () => void; onMe
             <input
               ref={inputRef}
               className="qa-input"
-              placeholder="Add a task… (Enter to save)"
+              placeholder={tr("tasks.addPlaceholder")}
               value={text}
               maxLength={200}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && quickAdd()}
             />
-            <button className="btn primary small-btn" onClick={quickAdd} disabled={!text.trim() || adding}>Add</button>
+            <button className="btn primary small-btn" onClick={quickAdd} disabled={!text.trim() || adding}>{tr("common.add")}</button>
           </div>
           <div className="qa-row wrap">
             <div className="qa-chips">
-              <button className={`pill ${date === today ? "on" : ""}`} onClick={() => setDate(date === today ? "" : today)}>Today</button>
-              <button className={`pill ${date === ymd(addDays(now, 1)) ? "on" : ""}`} onClick={() => setDate(date === ymd(addDays(now, 1)) ? "" : ymd(addDays(now, 1)))}>Tomorrow</button>
-              <button className={`pill ${date === ymd(addDays(now, 7)) ? "on" : ""}`} onClick={() => setDate(date === ymd(addDays(now, 7)) ? "" : ymd(addDays(now, 7)))}>Next week</button>
+              <button className={`pill ${date === today ? "on" : ""}`} onClick={() => setDate(date === today ? "" : today)}>{tr("tasks.today")}</button>
+              <button className={`pill ${date === ymd(addDays(now, 1)) ? "on" : ""}`} onClick={() => setDate(date === ymd(addDays(now, 1)) ? "" : ymd(addDays(now, 1)))}>{tr("tasks.tomorrow")}</button>
+              <button className={`pill ${date === ymd(addDays(now, 7)) ? "on" : ""}`} onClick={() => setDate(date === ymd(addDays(now, 7)) ? "" : ymd(addDays(now, 7)))}>{tr("tasks.nextWeek")}</button>
             </div>
-            <input type="date" className="qa-field" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Due date" />
-            <input type="time" className="qa-field" value={time} disabled={!date} onChange={(e) => setTime(e.target.value)} aria-label="Due time" />
-            {date && <button className="link small" onClick={() => { setDate(""); setTime(""); }}>clear</button>}
+            <input type="date" className="qa-field" value={date} onChange={(e) => setDate(e.target.value)} aria-label={tr("tasks.dueDate")} />
+            <input type="time" className="qa-field" value={time} disabled={!date} onChange={(e) => setTime(e.target.value)} aria-label={tr("tasks.dueTime")} />
+            {date && <button className="link small" onClick={() => { setDate(""); setTime(""); }}>{tr("tasks.clear")}</button>}
             <PriorityPicker value={prio} onChange={setPrio} />
           </div>
-          <div className="muted tiny">Times use your timezone: {tzName()}. No time = due by the end of that day.</div>
+          <div className="muted tiny">{tr("tasks.tzHint", { tz: tzName() })}</div>
         </div>
 
         <div className="admin-tools">
-          <input className="admin-search" placeholder="Search tasks…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="admin-search" placeholder={tr("tasks.searchPlaceholder")} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="admin-filters">
           {FILTERS.map((f) => (
             <button key={f.id} className={`pill ${filter === f.id ? "on" : ""}`} onClick={() => setFilter(f.id)}>
               {f.id !== "all" && f.id !== "dated" && <span className="pdot" style={{ background: PRIORITY_HEX[f.id as Priority] }} />}
-              {f.label}
+              {tr(f.label)}
             </button>
           ))}
         </div>
@@ -215,7 +221,7 @@ export default function TasksPage({ onBack, onMenu }: { onBack: () => void; onMe
         {tasks !== null && !open.length && !done.length && (
           <div className="empty">
             <div className="empty-big">{q || filter !== "all" ? "🔍" : "🌿"}</div>
-            <p className="muted">{q || filter !== "all" ? "No tasks match that." : "Nothing on your plate. Add your first task above."}</p>
+            <p className="muted">{q || filter !== "all" ? tr("tasks.noMatch") : tr("tasks.emptyAll")}</p>
           </div>
         )}
 
@@ -224,7 +230,7 @@ export default function TasksPage({ onBack, onMenu }: { onBack: () => void; onMe
             s.items.length > 0 && (
               <section key={s.id} className={`task-section ${s.id}`}>
                 <div className="section-label">
-                  {s.title.toUpperCase()} <span className="count">{s.items.length}</span>
+                  {s.title.toLocaleUpperCase(locale)} <span className="count">{s.items.length}</span>
                 </div>
                 {s.items.map((t) => (
                   <TaskRow
@@ -246,7 +252,7 @@ export default function TasksPage({ onBack, onMenu }: { onBack: () => void; onMe
         {done.length > 0 && (
           <section className="task-section done">
             <button className="section-label as-btn" onClick={() => setShowDone(!showDone)}>
-              <span>{showDone ? "▾" : "▸"} COMPLETED</span> <span className="count">{done.length}</span>
+              <span>{showDone ? "▾" : "▸"} {tr("tasks.sectionCompleted").toLocaleUpperCase(locale)}</span> <span className="count">{done.length}</span>
             </button>
             {showDone &&
               done.map((t) => (
@@ -266,19 +272,22 @@ export default function TasksPage({ onBack, onMenu }: { onBack: () => void; onMe
         )}
       </div>
 
-      <Toasts toasts={del.toasts} onUndo={del.undo} noun="Task" />
+      <Toasts toasts={del.toasts} onUndo={del.undo} noun="Task" text={tr("tasks.taskDeleted")} />
     </>
   );
 }
 
-export function Toasts({ toasts, onUndo, noun }: { toasts: { id: string; label: string }[]; onUndo: (id: string) => void; noun: string }) {
+/** `text` (optional) is the full translated "… deleted:" phrase; without it, `noun` is put into a generic phrase. */
+export function Toasts({ toasts, onUndo, noun, text }: { toasts: { id: string; label: string }[]; onUndo: (id: string) => void; noun: string; text?: string }) {
+  const { t: tr } = useT();
   if (!toasts.length) return null;
+  const head = text ?? tr("tasks.toastDeleted", { noun });
   return (
     <div className="toasts">
       {toasts.map((t) => (
         <div key={t.id} className="toast">
-          <span className="toast-text">{noun} deleted: <strong>{t.label}</strong></span>
-          <button className="toast-undo" onClick={() => onUndo(t.id)}>Undo</button>
+          <span className="toast-text">{head} <strong>{t.label}</strong></span>
+          <button className="toast-undo" onClick={() => onUndo(t.id)}>{tr("common.undo")}</button>
           <span className="toast-bar" />
         </div>
       ))}
@@ -305,6 +314,7 @@ function TaskRow({
   onToggle: () => void;
   onDelete: () => void;
 }) {
+  const { t: tr } = useT();
   const due = dueLabel(t);
   const d = t.deadline ? new Date(t.deadline) : null;
   const [text, setText] = useState(t.text);
@@ -342,14 +352,14 @@ function TaskRow({
             }}
           />
           <div className="qa-row wrap">
-            <input type="date" className="qa-field" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Due date" />
-            <input type="time" className="qa-field" value={time} disabled={!date} onChange={(e) => setTime(e.target.value)} aria-label="Due time" />
-            {date && <button className="link small" onClick={() => { setDate(""); setTime(""); }}>no deadline</button>}
+            <input type="date" className="qa-field" value={date} onChange={(e) => setDate(e.target.value)} aria-label={tr("tasks.dueDate")} />
+            <input type="time" className="qa-field" value={time} disabled={!date} onChange={(e) => setTime(e.target.value)} aria-label={tr("tasks.dueTime")} />
+            {date && <button className="link small" onClick={() => { setDate(""); setTime(""); }}>{tr("tasks.noDeadline")}</button>}
             <PriorityPicker value={prio} onChange={setPrio} />
           </div>
           <div className="qa-row">
-            <button className="btn primary small-btn" onClick={save}>Save</button>
-            <button className="btn small-btn" onClick={onCancel}>Cancel</button>
+            <button className="btn primary small-btn" onClick={save}>{tr("common.save")}</button>
+            <button className="btn small-btn" onClick={onCancel}>{tr("common.cancel")}</button>
           </div>
         </div>
       </div>
@@ -357,17 +367,17 @@ function TaskRow({
 
   return (
     <div className={`task-row ${t.done ? "is-done" : ""} ${ticking ? "ticking" : ""} ${pending ? "pending-row" : ""}`} style={{ ["--p" as any]: PRIORITY_HEX[t.priority] }}>
-      <button className={`check ${t.done || ticking ? "on" : ""}`} aria-label={t.done ? "Mark as not done" : "Mark as done"} onClick={onToggle} disabled={pending}>
+      <button className={`check ${t.done || ticking ? "on" : ""}`} aria-label={t.done ? tr("tasks.markNotDone") : tr("tasks.markDone")} onClick={onToggle} disabled={pending}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" /></svg>
       </button>
-      <button className="task-main" onClick={onEdit} disabled={pending} title="Click to edit">
+      <button className="task-main" onClick={onEdit} disabled={pending} title={tr("tasks.clickToEdit")}>
         <span className="task-text">{t.text}</span>
         <span className="task-meta">
           {due.text && <span className={`due ${t.done ? "" : due.tone}`}>{due.text}</span>}
           {t.priority !== "none" && <span className="prio-tag">{PRIORITY_LABEL[t.priority]}</span>}
         </span>
       </button>
-      <button className="task-del" aria-label="Delete task" onClick={onDelete} disabled={pending}>🗑</button>
+      <button className="task-del" aria-label={tr("tasks.deleteTask")} onClick={onDelete} disabled={pending}>🗑</button>
     </div>
   );
 }

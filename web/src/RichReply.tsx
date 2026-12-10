@@ -17,6 +17,7 @@ import {
   type UiState,
   type UiValue,
 } from "./blocks";
+import { dateLocale, useT } from "./i18n";
 import { addEvent, addTask, atTime, fmtDay, fmtTime, makeDeadline, parseYmd } from "./planner";
 
 export interface RichReplyProps {
@@ -29,16 +30,19 @@ export interface RichReplyProps {
 }
 
 const PALETTE = ["#f472b6", "#a78bfa", "#60a5fa", "#34d399", "#fbbf24", "#fb923c", "#f87171", "#22d3ee"];
-export const fmtNum = (n: number) => {
+export const fmtNum = (n: number, locale: string | undefined = dateLocale()) => {
   if (!Number.isFinite(n)) return "–";
   const a = Math.abs(n);
   // Huge numbers get the short form (1.2M, 3.4B) so they never push a chart off a phone screen.
-  if (a >= 1e6) return n.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 1 });
-  if (a >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 1 });
-  return String(Math.round(n * 100) / 100);
+  if (a >= 1e6) return n.toLocaleString(locale, { notation: "compact", maximumFractionDigits: 1 });
+  if (a >= 1000) return n.toLocaleString(locale, { maximumFractionDigits: 1 });
+  const small = Math.round(n * 100) / 100;
+  // English keeps the old plain form; other languages get their own decimal separator.
+  return locale === undefined ? String(small) : small.toLocaleString(locale, { maximumFractionDigits: 2 });
 };
 
 export default function RichReply({ content, streaming, ui = {}, onUi, canPlan, markdown }: RichReplyProps) {
+  const { t } = useT();
   const segments = parseReply(content, streaming);
   const set = (key: string) => (v: UiValue) => onUi?.(key, v);
   return (
@@ -48,7 +52,7 @@ export default function RichReply({ content, streaming, ui = {}, onUi, canPlan, 
         if (s.type === "pending")
           return (
             <div key={i} className="rb rb-pending" aria-live="polite">
-              <div className="typing"><span /><span /><span /></div> Building something interactive…
+              <div className="typing"><span /><span /><span /></div> {t("blocks.building")}
             </div>
           );
         const key = `b${s.index}`;
@@ -105,6 +109,7 @@ function Card({ b }: { b: CardBlock }) {
 }
 
 function Table({ b }: { b: TableBlock }) {
+  const { t, locale } = useT();
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
   const rows = [...b.rows];
   if (sort) {
@@ -114,7 +119,7 @@ function Table({ b }: { b: TableBlock }) {
     rows.sort((x, y) => {
       const a = x[sort.col] || "";
       const c = y[sort.col] || "";
-      return (numeric ? asNum(a) - asNum(c) : a.localeCompare(c, undefined, { numeric: true })) * sort.dir;
+      return (numeric ? asNum(a) - asNum(c) : a.localeCompare(c, locale, { numeric: true })) * sort.dir;
     });
   }
   return (
@@ -128,7 +133,7 @@ function Table({ b }: { b: TableBlock }) {
                   <button
                     className="rb-sort"
                     onClick={() => setSort((s) => (s?.col === i ? (s.dir === 1 ? { col: i, dir: -1 } : null) : { col: i, dir: 1 }))}
-                    title="Sort by this column"
+                    title={t("blocks.sortColumn")}
                   >
                     {h}
                     <span className="rb-sort-mark">{sort?.col === i ? (sort.dir === 1 ? " ▲" : " ▼") : ""}</span>
@@ -157,12 +162,13 @@ function Bar({ pct, label }: { pct: number; label?: string }) {
 }
 
 function Progress({ b }: { b: ProgressBlock }) {
+  const { t, locale } = useT();
   const pct = (b.value / b.max) * 100;
   return (
     <div className="rb rb-progress">
       <div className="rb-row">
-        <span className="rb-label">{b.label || "Progress"}</span>
-        <span className="rb-muted">{b.max === 100 ? `${fmtNum(b.value)}%` : `${fmtNum(b.value)} / ${fmtNum(b.max)} · ${Math.round(pct)}%`}</span>
+        <span className="rb-label">{b.label || t("blocks.progress")}</span>
+        <span className="rb-muted">{b.max === 100 ? `${fmtNum(b.value, locale)}%` : `${fmtNum(b.value, locale)} / ${fmtNum(b.max, locale)} · ${Math.round(pct)}%`}</span>
       </div>
       <Bar pct={pct} label={b.label} />
     </div>
@@ -178,13 +184,14 @@ function Checklist({ b, value, onChange }: { b: ChecklistBlock; value: number[];
     onChange([...next].sort((x, y) => x - y));
   };
   const done = ticked.size;
+  const { t } = useT();
   return (
     <div className="rb rb-checklist">
       <div className="rb-row">
-        <Title text={b.title || "Checklist"} icon="✅" />
-        <span className="rb-muted">{done}/{b.items.length}{done === b.items.length ? " · all done 🎉" : ""}</span>
+        <Title text={b.title || t("blocks.checklist")} icon="✅" />
+        <span className="rb-muted">{done}/{b.items.length}{done === b.items.length ? t("blocks.allDone") : ""}</span>
       </div>
-      <Bar pct={(done / b.items.length) * 100} label="Checklist progress" />
+      <Bar pct={(done / b.items.length) * 100} label={t("blocks.checklistProgress")} />
       <ul>
         {b.items.map((item, i) => (
           <li key={i}>
@@ -204,6 +211,7 @@ function Quiz({ b, value, onChange }: { b: QuizBlock; value: number[]; onChange:
   const answered = answers.filter((a) => a >= 0).length;
   const score = answers.filter((a, i) => a === b.questions[i].answer).length;
   const finished = answered === b.questions.length;
+  const { t, tp } = useT();
   // Latest answers, so two quick taps (before React re-renders) can't answer a question twice
   // or wipe the answer to another question in the same quiz.
   const latest = useRef(answers);
@@ -219,9 +227,9 @@ function Quiz({ b, value, onChange }: { b: QuizBlock; value: number[]; onChange:
     <div className="rb rb-quiz">
       <div className="rb-row">
         <Title text={b.title} icon="🧠" />
-        <span className="rb-muted">{answered ? `${score}/${answered} right` : `${b.questions.length} questions`}</span>
+        <span className="rb-muted">{answered ? t("blocks.rightOf", { score, answered }) : tp("blocks.questions", b.questions.length)}</span>
       </div>
-      <Bar pct={(answered / b.questions.length) * 100} label="Quiz progress" />
+      <Bar pct={(answered / b.questions.length) * 100} label={t("blocks.quizProgress")} />
       <ol className="rb-questions">
         {b.questions.map((q, qi) => {
           const a = answers[qi];
@@ -243,7 +251,7 @@ function Quiz({ b, value, onChange }: { b: QuizBlock; value: number[]; onChange:
               </div>
               {a >= 0 && (
                 <div className={`rb-feedback ${a === q.answer ? "right" : "wrong"}`}>
-                  {a === q.answer ? "Correct!" : `Not quite — it's ${String.fromCharCode(65 + q.answer)}.`}
+                  {a === q.answer ? t("blocks.correct") : t("blocks.notQuite", { letter: String.fromCharCode(65 + q.answer) })}
                   {q.explanation && <> {q.explanation}</>}
                 </div>
               )}
@@ -254,10 +262,10 @@ function Quiz({ b, value, onChange }: { b: QuizBlock; value: number[]; onChange:
       {finished && (
         <div className="rb-score">
           <strong>
-            Score: {score}/{b.questions.length}
+            {t("blocks.score")} {score}/{b.questions.length}
           </strong>{" "}
-          {score === b.questions.length ? "🏆 Perfect!" : score / b.questions.length >= 0.7 ? "💪 Nice work!" : "📚 Worth another look."}
-          <button className="rb-btn" onClick={() => { latest.current = b.questions.map(() => -1); onChange(latest.current); }}>↺ Try again</button>
+          {score === b.questions.length ? t("blocks.perfect") : score / b.questions.length >= 0.7 ? t("blocks.niceWork") : t("blocks.anotherLook")}
+          <button className="rb-btn" onClick={() => { latest.current = b.questions.map(() => -1); onChange(latest.current); }}>{t("blocks.tryAgain")}</button>
         </div>
       )}
     </div>
@@ -276,6 +284,7 @@ function Legend({ names }: { names: string[] }) {
 }
 
 export function Chart({ b }: { b: ChartBlock }) {
+  useT(); // re-render the chart (numbers, labels) when the language changes
   const unit = b.unit ? ` ${b.unit}` : "";
   return (
     <div className="rb rb-chart">
@@ -286,6 +295,7 @@ export function Chart({ b }: { b: ChartBlock }) {
 }
 
 function Bars({ b, unit }: { b: ChartBlock; unit: string }) {
+  const { locale } = useT();
   const all = b.series.flatMap((s) => s.values);
   const max = Math.max(...all.map(Math.abs), 0) || 1;
   return (
@@ -304,7 +314,7 @@ function Bars({ b, unit }: { b: ChartBlock; unit: string }) {
                       style={{ width: `${(Math.abs(s.values[i]) / max) * 100}%`, background: PALETTE[si % PALETTE.length] }}
                     />
                   </div>
-                  <span className="rb-hbar-val">{fmtNum(s.values[i])}{unit}</span>
+                  <span className="rb-hbar-val">{fmtNum(s.values[i], locale)}{unit}</span>
                 </div>
               ))}
             </div>
@@ -325,6 +335,7 @@ function Line({ b, unit }: { b: ChartBlock; unit: string }) {
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const every = Math.ceil(b.labels.length / 6);
   const [hover, setHover] = useState<number | null>(null);
+  const { t, locale } = useT();
   return (
     <>
       <Legend names={b.series.map((s) => s.name)} />
@@ -332,7 +343,7 @@ function Line({ b, unit }: { b: ChartBlock; unit: string }) {
         className="rb-svg"
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label={b.title || "Line chart"}
+        aria-label={b.title || t("blocks.lineChart")}
         tabIndex={0}
         onKeyDown={(e) => {
           // Arrow keys step through the points (keyboard version of tapping).
@@ -346,7 +357,7 @@ function Line({ b, unit }: { b: ChartBlock; unit: string }) {
         {[0, 0.5, 1].map((f) => (
           <g key={f}>
             <line x1={L} x2={W - R} y1={y(lo + f * (hi - lo))} y2={y(lo + f * (hi - lo))} className="rb-grid" />
-            <text x={L - 4} y={y(lo + f * (hi - lo)) + 3} className="rb-axis" textAnchor="end">{fmtNum(lo + f * (hi - lo))}</text>
+            <text x={L - 4} y={y(lo + f * (hi - lo)) + 3} className="rb-axis" textAnchor="end">{fmtNum(lo + f * (hi - lo), locale)}</text>
           </g>
         ))}
         {b.labels.map((l, i) => (i % every === 0 ? <text key={i} x={x(i)} y={H - 10} className="rb-axis" textAnchor="middle">{l.slice(0, 8)}</text> : null))}
@@ -363,13 +374,14 @@ function Line({ b, unit }: { b: ChartBlock; unit: string }) {
         ))}
       </svg>
       <div className="rb-muted rb-hover">
-        {hover !== null && hover < b.labels.length ? `${b.labels[hover]}: ${b.series.map((s) => `${s.name ? s.name + " " : ""}${fmtNum(s.values[hover])}${unit}`).join(" · ")}` : "Tap a point to see its value"}
+        {hover !== null && hover < b.labels.length ? `${b.labels[hover]}: ${b.series.map((s) => `${s.name ? s.name + " " : ""}${fmtNum(s.values[hover], locale)}${unit}`).join(" · ")}` : t("blocks.tapPoint")}
       </div>
     </>
   );
 }
 
 function Pie({ b, unit }: { b: ChartBlock; unit: string }) {
+  const { t, locale } = useT();
   const vals = b.series[0].values;
   const total = vals.reduce((a, c) => a + c, 0);
   let angle = -Math.PI / 2;
@@ -388,12 +400,12 @@ function Pie({ b, unit }: { b: ChartBlock; unit: string }) {
   });
   return (
     <div className="rb-pie">
-      <svg viewBox="0 0 140 140" className="rb-pie-svg" role="img" aria-label={b.title || "Pie chart"}>{arcs}</svg>
+      <svg viewBox="0 0 140 140" className="rb-pie-svg" role="img" aria-label={b.title || t("blocks.pieChart")}>{arcs}</svg>
       <div className="rb-pie-legend">
         {b.labels.map((l, i) => (
           <div key={i}>
             <i style={{ background: PALETTE[i % PALETTE.length] }} /> <span>{l}</span>
-            <span className="rb-muted"> {fmtNum(vals[i])}{unit} · {Math.round((vals[i] / total) * 100)}%</span>
+            <span className="rb-muted"> {fmtNum(vals[i], locale)}{unit} · {Math.round((vals[i] / total) * 100)}%</span>
           </div>
         ))}
       </div>
@@ -403,6 +415,7 @@ function Pie({ b, unit }: { b: ChartBlock; unit: string }) {
 
 function Diagram({ b }: { b: DiagramBlock }) {
   const [open, setOpen] = useState<number | null>(null);
+  const { t } = useT();
   return (
     <div className="rb rb-diagram">
       <Title text={b.title} icon="🧭" />
@@ -418,13 +431,14 @@ function Diagram({ b }: { b: DiagramBlock }) {
             {i < b.steps.length - 1 && <div className="rb-arrow" aria-hidden>↓</div>}
           </div>
         ))}
-        {b.cycle && <div className="rb-arrow rb-cycle" aria-hidden>↺ back to step 1</div>}
+        {b.cycle && <div className="rb-arrow rb-cycle" aria-hidden>{t("blocks.backToStep1")}</div>}
       </div>
     </div>
   );
 }
 
 function useAdder(onAdded: () => void) {
+  const { t } = useT();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const inFlight = useRef(false); // a double tap must not add the task/event twice
@@ -437,7 +451,7 @@ function useAdder(onAdded: () => void) {
       await fn();
       onAdded();
     } catch (e: any) {
-      setErr(e?.message || "Couldn't add it. Try again.");
+      setErr(e?.message || t("blocks.addFailed"));
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -447,23 +461,27 @@ function useAdder(onAdded: () => void) {
 }
 
 function AddButton({ added, busy, canPlan, label, onClick }: { added: boolean; busy: boolean; canPlan: boolean; label: string; onClick: () => void }) {
-  if (added) return <span className="rb-added">✓ Added</span>;
-  if (!canPlan) return <button className="rb-btn" disabled title="Create a free account to save tasks and events">Sign in to add</button>;
-  return <button className="rb-btn primary" onClick={onClick} disabled={busy}>{busy ? "Adding…" : label}</button>;
+  const { t } = useT();
+  if (added) return <span className="rb-added">{t("blocks.added")}</span>;
+  if (!canPlan) return <button className="rb-btn" disabled title={t("blocks.signInTitle")}>{t("blocks.signInToAdd")}</button>;
+  return <button className="rb-btn primary" onClick={onClick} disabled={busy}>{busy ? t("blocks.adding") : label}</button>;
 }
+
+const PRIORITY = { low: "blocks.priorityLow", medium: "blocks.priorityMedium", high: "blocks.priorityHigh" } as const;
 
 function TaskButton({ b, added, onAdded, canPlan }: { b: TaskBlock; added: boolean; onAdded: () => void; canPlan: boolean }) {
   const { busy, err, run } = useAdder(onAdded);
-  const when = b.date ? `${fmtDay(parseYmd(b.date))}${b.time ? " · " + fmtTime(atTime(b.date, b.time)) : ""}` : "No deadline";
+  const { t } = useT();
+  const when = b.date ? `${fmtDay(parseYmd(b.date))}${b.time ? " · " + fmtTime(atTime(b.date, b.time)) : ""}` : t("blocks.noDeadline");
   return (
     <div className="rb rb-action">
       <div className="rb-action-main">
         <span className="rb-action-icon" aria-hidden>📌</span>
         <div className="rb-action-text">
           <div className="rb-label">{b.text}</div>
-          <div className="rb-muted">{when}{b.priority !== "none" ? ` · ${b.priority} priority` : ""}</div>
+          <div className="rb-muted">{when}{b.priority !== "none" ? ` · ${t(PRIORITY[b.priority])}` : ""}</div>
         </div>
-        <AddButton added={added} busy={busy} canPlan={canPlan} label="＋ Add as task" onClick={() => run(() => addTask({ text: b.text, priority: b.priority, ...makeDeadline(b.date, b.time) }))} />
+        <AddButton added={added} busy={busy} canPlan={canPlan} label={t("blocks.addTask")} onClick={() => run(() => addTask({ text: b.text, priority: b.priority, ...makeDeadline(b.date, b.time) }))} />
       </div>
       {err && <div className="rb-err">{err}</div>}
     </div>
@@ -482,9 +500,10 @@ export function eventInput(b: EventBlock) {
 
 function EventButton({ b, added, onAdded, canPlan }: { b: EventBlock; added: boolean; onAdded: () => void; canPlan: boolean }) {
   const { busy, err, run } = useAdder(onAdded);
+  const { t } = useT();
   const ev = eventInput(b);
   const when = ev.all_day
-    ? `${fmtDay(parseYmd(b.startDate))}${b.endDate !== b.startDate ? " – " + fmtDay(parseYmd(b.endDate)) : ""} · all day`
+    ? `${fmtDay(parseYmd(b.startDate))}${b.endDate !== b.startDate ? " – " + fmtDay(parseYmd(b.endDate)) : ""} · ${t("blocks.allDay")}`
     : `${fmtDay(new Date(ev.start!))} · ${fmtTime(new Date(ev.start!))} – ${fmtTime(new Date(ev.end!))}`;
   return (
     <div className="rb rb-action">
@@ -494,7 +513,7 @@ function EventButton({ b, added, onAdded, canPlan }: { b: EventBlock; added: boo
           <div className="rb-label">{b.title}</div>
           <div className="rb-muted">{when}{b.location ? ` · ${b.location}` : ""}</div>
         </div>
-        <AddButton added={added} busy={busy} canPlan={canPlan} label="＋ Add to calendar" onClick={() => run(() => addEvent(ev))} />
+        <AddButton added={added} busy={busy} canPlan={canPlan} label={t("blocks.addCalendar")} onClick={() => run(() => addEvent(ev))} />
       </div>
       {err && <div className="rb-err">{err}</div>}
     </div>

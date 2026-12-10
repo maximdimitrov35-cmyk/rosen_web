@@ -6,20 +6,23 @@ import {
   signInWithRedirect,
 } from "firebase/auth";
 import { auth, publicPost } from "./api";
+import { LanguageSwitch } from "./Settings";
+import { t, useT } from "./i18n";
 
 function friendly(code: string) {
   if (code.includes("invalid-credential") || code.includes("wrong-password") || code.includes("user-not-found"))
-    return "Incorrect email or password.";
-  if (code.includes("too-many-requests")) return "Too many tries. Wait a few minutes and try again.";
-  if (code.includes("network")) return "Network problem. Check your connection.";
-  if (code.includes("unauthorized-domain")) return "This address isn't allowed to sign in yet (add it in Firebase → Authentication → Settings → Authorized domains).";
+    return t("login.errIncorrect");
+  if (code.includes("too-many-requests")) return t("login.errTooMany");
+  if (code.includes("network")) return t("login.errNetwork");
+  if (code.includes("unauthorized-domain")) return t("login.errDomain");
   if (code.includes("popup-closed")) return "";
-  return "Couldn't sign in. Please try again.";
+  return t("login.errGeneric");
 }
 
 type Mode = "signin" | "signup" | "reset";
 
 export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
+  useT();
   const [mode, setMode] = useState<Mode>("signin");
   const [codeStep, setCodeStep] = useState(false);
   const [email, setEmail] = useState("");
@@ -71,7 +74,7 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
     ev?.preventDefault();
     setError("");
     setNotice("");
-    if (mode === "signup" && password !== confirm) return setError("Passwords don't match.");
+    if (mode === "signup" && password !== confirm) return setError(t("login.passwordsMismatch"));
     setBusy(true);
     try {
       const r = await publicPost<{ message: string }>(mode === "signup" ? "/api/signup/start" : "/api/reset/start", {
@@ -90,7 +93,7 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
   async function finish(ev: React.FormEvent) {
     ev.preventDefault();
     setError("");
-    if (mode === "reset" && password !== confirm) return setError("Passwords don't match.");
+    if (mode === "reset" && password !== confirm) return setError(t("login.passwordsMismatch"));
     setBusy(true);
     try {
       await publicPost(mode === "signup" ? "/api/signup/finish" : "/api/reset/finish", { email: email.trim(), password, code });
@@ -108,7 +111,7 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
     try {
       await onGuest();
     } catch (e: any) {
-      setError(e.message || "Couldn't start guest mode.");
+      setError(e.message || t("login.guestFailed"));
     } finally {
       setBusy(false);
     }
@@ -118,7 +121,7 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
     <input
       inputMode="numeric"
       autoComplete="one-time-code"
-      placeholder="6-digit code"
+      placeholder={t("login.codePlaceholder")}
       maxLength={6}
       value={code}
       onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
@@ -129,26 +132,27 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
     const isSignup = mode === "signup";
     return (
       <div className="login">
+        <LanguageSwitch />
         <div className="login-card">
           <div className="brand">РОСЕН<span className="dot" /> <span className="beta">5.0w PREVIEW</span></div>
-          <h1>{isSignup ? "Create your account" : "Forgot password"}</h1>
+          <h1>{isSignup ? t("login.createTitle") : t("login.forgotTitle")}</h1>
           <p className="muted">
             {isSignup
-              ? "We'll email you a code to confirm it's really you."
-              : "We'll email you a code, then you pick a new password. Signed up with Google? This adds a password too."}
+              ? t("login.createHint")
+              : t("login.forgotHint")}
           </p>
 
           {!codeStep ? (
             <form onSubmit={requestCode}>
-              <input type="email" placeholder="Email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <input type="email" placeholder={t("login.emailPlaceholder")} autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
               {isSignup && (
                 <>
-                  <input type="password" placeholder="Password (6+ characters)" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-                  <input type="password" placeholder="Confirm password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                  <input type="password" placeholder={t("login.passwordNewPlaceholder")} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <input type="password" placeholder={t("login.confirmPassword")} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                 </>
               )}
               <button className="btn primary" type="submit" disabled={busy || !email || (isSignup && (!password || !confirm))}>
-                {busy ? "Sending…" : "Email me a code"}
+                {busy ? t("login.sending") : t("login.emailMeCode")}
               </button>
             </form>
           ) : (
@@ -156,20 +160,20 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
               {codeInput}
               {!isSignup && (
                 <>
-                  <input type="password" placeholder="New password (6+ characters)" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-                  <input type="password" placeholder="Confirm new password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                  <input type="password" placeholder={t("login.newPasswordPlaceholder")} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  <input type="password" placeholder={t("login.confirmNewPassword")} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
                 </>
               )}
               <button className="btn primary" type="submit" disabled={busy || code.length !== 6 || !password}>
-                {busy ? "Checking…" : isSignup ? "Create account" : "Save password & sign in"}
+                {busy ? t("login.checking") : isSignup ? t("login.createAccount") : t("login.savePasswordSignIn")}
               </button>
-              <button type="button" className="link" onClick={() => requestCode()} disabled={busy}>Send a new code</button>
+              <button type="button" className="link" onClick={() => requestCode()} disabled={busy}>{t("login.sendNewCode")}</button>
             </form>
           )}
 
           {error && <p className="error">{error}</p>}
           {notice && !error && <p className="notice">{notice}</p>}
-          <button className="link" onClick={() => switchMode("signin")}>← Back to sign in</button>
+          <button className="link" onClick={() => switchMode("signin")}>{t("login.backToSignIn")}</button>
         </div>
       </div>
     );
@@ -177,10 +181,11 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
 
   return (
     <div className="login">
+      <LanguageSwitch />
       <div className="login-card">
         <div className="brand">РОСЕН<span className="dot" /> <span className="beta">5.0w PREVIEW</span></div>
-        <h1>Welcome back</h1>
-        <p className="muted">Sign in with your Rosen account. Your chats come with you.</p>
+        <h1>{t("login.welcomeBack")}</h1>
+        <p className="muted">{t("login.signInHint")}</p>
 
         <button className="btn google" onClick={google} disabled={busy}>
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
@@ -189,28 +194,28 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
             <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
             <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/>
           </svg>
-          Continue with Google
+          {t("login.continueGoogle")}
         </button>
 
-        <div className="divider"><span>or</span></div>
+        <div className="divider"><span>{t("login.or")}</span></div>
 
         <form onSubmit={emailLogin}>
-          <input type="email" placeholder="Email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <input type="password" placeholder="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <input type="email" placeholder={t("login.emailPlaceholder")} autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input type="password" placeholder={t("login.passwordPlaceholder")} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           <button className="btn primary" type="submit" disabled={busy || !email || !password}>
-            {busy ? "Signing in…" : "Sign in"}
+            {busy ? t("login.signingIn") : t("login.signIn")}
           </button>
         </form>
-        <button className="link" onClick={() => switchMode("reset")}>Forgot password?</button>
+        <button className="link" onClick={() => switchMode("reset")}>{t("login.forgotPassword")}</button>
 
         {error && <p className="error">{error}</p>}
         {notice && <p className="notice">{notice}</p>}
 
         <div className="login-actions">
-          <button className="btn" onClick={() => switchMode("signup")} disabled={busy}>Create account</button>
-          <button className="btn ghost" onClick={guest} disabled={busy}>Continue as guest</button>
+          <button className="btn" onClick={() => switchMode("signup")} disabled={busy}>{t("login.createAccount")}</button>
+          <button className="btn ghost" onClick={guest} disabled={busy}>{t("login.continueGuest")}</button>
         </div>
-        <p className="muted small">Guests get 20 messages per session. Nothing is saved.</p>
+        <p className="muted small">{t("login.guestHint")}</p>
       </div>
     </div>
   );

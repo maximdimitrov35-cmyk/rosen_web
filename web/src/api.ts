@@ -1,5 +1,6 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth, type Auth } from "firebase/auth";
+import { t } from "./i18n";
 
 export interface Config {
   apiKey: string;
@@ -35,7 +36,7 @@ async function headers(): Promise<Record<string, string>> {
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, { ...init, headers: { ...(await headers()), ...(init.headers || {}) } });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || "Something went wrong.", res.status, data);
+  if (!res.ok) throw new ApiError(data.error || t("common.somethingWrong"), res.status, data);
   return data as T;
 }
 
@@ -43,7 +44,7 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
 export async function publicPost<T = any>(path: string, body: unknown): Promise<T> {
   const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || data.message || "Something went wrong.", res.status, data);
+  if (!res.ok) throw new ApiError(data.error || data.message || t("common.somethingWrong"), res.status, data);
   return data as T;
 }
 
@@ -70,7 +71,7 @@ async function streamPost(path: string, body: unknown, hdrs: Record<string, stri
   const res = await fetch(path, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
-    throw new ApiError(data.error || "Rosen couldn't answer this time.", res.status, data);
+    throw new ApiError(data.error || t("chat.errNoAnswer"), res.status, data);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -136,7 +137,7 @@ export async function answerNotesCard(chatId: string, messageId: string, choice:
 export async function vaultRequest<T = any>(path: string, hashPass: string, init: RequestInit = {}): Promise<{ data: T; token: string | null }> {
   const res = await fetch(path, { ...init, headers: { ...(await headers()), "x-hash-pass": hashPass, ...(init.headers || {}) } });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || "Something went wrong.", res.status, data);
+  if (!res.ok) throw new ApiError(data.error || t("common.somethingWrong"), res.status, data);
   const token = typeof res.headers?.get === "function" ? res.headers.get("x-hash-pass-token") : null;
   return { data: data as T, token };
 }
@@ -159,7 +160,7 @@ export async function transcribeAudio(audio: Blob): Promise<string> {
     body: audio,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error || "Rosen couldn't hear that one. Please try recording again.", res.status, data);
+  if (!res.ok) throw new ApiError(data.error || t("chat.errHear"), res.status, data);
   return String(data.text || "");
 }
 
@@ -238,18 +239,18 @@ export async function prepareFile(file: File): Promise<Upload> {
   const name = file.name || "pasted-image.png";
   if (file.type.startsWith("image/") || /\.(png|jpe?g)$/i.test(name)) {
     const data = await compressImage(file).catch(() => {
-      throw new Error(`Rosen couldn't open ${name}. Try a PNG or JPG.`);
+      throw new Error(t("chat.errOpenImage", { name }));
     });
     const jpgName = /\.(png|jpe?g)$/i.test(name) ? name : name.replace(/\.[^.]*$/, "") + ".jpg";
     return { name: jpgName, mime: "image/jpeg", kind: "image", data };
   }
   if (/\.pdf$/i.test(name) || file.type === "application/pdf") {
-    if (file.size > 10 * 1024 * 1024) throw new Error(`${name} is too big (10 MB max).`);
+    if (file.size > 10 * 1024 * 1024) throw new Error(t("chat.errPdfBig", { name }));
     return { name, mime: "application/pdf", kind: "doc", data: stripPrefix(await readAsDataUrl(file)) };
   }
   if (TEXT_EXT.test(name)) {
-    if (file.size > 1024 * 1024) throw new Error(`${name} is too big (1 MB max for text files).`);
+    if (file.size > 1024 * 1024) throw new Error(t("chat.errTextBig", { name }));
     return { name, mime: "text/plain", kind: "text", data: await file.text() };
   }
-  throw new Error(`Rosen can't read ${name} yet. Try PNG, JPG, PDF, TXT, PY, CSV, JSON or MD.`);
+  throw new Error(t("chat.errFileType", { name }));
 }

@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#16161a" />
     <title>Росен AI</title>
+    <script>
+      // 4.4w: apply the saved theme before anything paints, so there's no dark-to-light flash.
+      (function () {
+        var t = "device";
+        try { var p = JSON.parse(localStorage.getItem("rosen_prefs") || "null"); if (p && /^(light|dark|device)$/.test(p.theme)) t = p.theme; } catch (e) {}
+        if (t === "device") { try { t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; } catch (e) { t = "dark"; } }
+        var r = document.documentElement; r.setAttribute("data-theme", t); r.style.colorScheme = t;
+        var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute("content", t === "light" ? "#f7f6fb" : "#0f0f12");
+      })();
+    </script>
     <link rel="icon" href="/favicon.svg" />
   </head>
   <body>
