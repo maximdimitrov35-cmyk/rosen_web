@@ -1,0 +1,232 @@
+// 4.4w fixes: fixed texts the Worker writes (chat notices, errors) follow the app language.
+// The browser sends its UI language in the `x-rosen-lang` header. Rosen's own AI replies are NOT
+// affected here — they still follow the language the user writes in.
+
+export type WLang = "en" | "bg" | "fr" | "ru";
+export const isWLang = (v: unknown): v is WLang => v === "en" || v === "bg" || v === "fr" || v === "ru";
+
+/** UI language of this request (header, then ?lang=, else English). */
+export function reqLang(request: Request): WLang {
+  const h = (request.headers.get("x-rosen-lang") || "").toLowerCase().slice(0, 2);
+  return isWLang(h) ? h : "en";
+}
+
+type Tr = Record<Exclude<WLang, "en">, string>;
+
+/** Fixed chat texts (streamed into the chat and, for location, saved like any other reply). */
+const TEXTS = {
+  locationNeeded: {
+    en:
+      "I do not have a location provided in order to respond to your question. " +
+      "Please allow location permissions to continue.\n\n" +
+      "Tap **Allow** on your browser's pop-up, then ask me again.",
+    bg:
+      "Нямам местоположение, за да отговоря на въпроса ти. " +
+      "Моля, разреши достъпа до местоположението, за да продължим.\n\n" +
+      "Натисни **Разреши** в изскачащия прозорец на браузъра, после ме попитай пак.",
+    fr:
+      "Je n'ai pas de position pour répondre à ta question. " +
+      "Autorise l'accès à ta position pour continuer.\n\n" +
+      "Appuie sur **Autoriser** dans la fenêtre du navigateur, puis repose-moi la question.",
+    ru:
+      "У меня нет твоего местоположения, чтобы ответить на вопрос. " +
+      "Пожалуйста, разреши доступ к местоположению, чтобы продолжить.\n\n" +
+      "Нажми **Разрешить** во всплывающем окне браузера, а потом спроси меня снова.",
+  },
+  locationBlocked: {
+    en:
+      "I do not have a location provided in order to respond to your question. " +
+      "Please allow location permissions to continue.\n\n" +
+      "Location is blocked for Rosen. Tap the 🔒 next to the address bar, turn **Location** on, " +
+      "reload the page, then ask me again.",
+    bg:
+      "Нямам местоположение, за да отговоря на въпроса ти. " +
+      "Моля, разреши достъпа до местоположението, за да продължим.\n\n" +
+      "Местоположението е блокирано за Росен. Натисни 🔒 до адресната лента, включи **Местоположение**, " +
+      "презареди страницата и ме попитай пак.",
+    fr:
+      "Je n'ai pas de position pour répondre à ta question. " +
+      "Autorise l'accès à ta position pour continuer.\n\n" +
+      "La position est bloquée pour Росен. Appuie sur le 🔒 à côté de la barre d'adresse, active **Position**, " +
+      "recharge la page, puis repose-moi la question.",
+    ru:
+      "У меня нет твоего местоположения, чтобы ответить на вопрос. " +
+      "Пожалуйста, разреши доступ к местоположению, чтобы продолжить.\n\n" +
+      "Доступ к местоположению для Росена заблокирован. Нажми 🔒 рядом с адресной строкой, включи **Местоположение**, " +
+      "перезагрузи страницу и спроси меня снова.",
+  },
+  searchFailed: {
+    en: "🔎 Rosen couldn't search the web this time. Please try again in a moment.",
+    bg: "🔎 Росен не успя да потърси в интернет този път. Опитай пак след малко.",
+    fr: "🔎 Росен n'a pas pu chercher sur le web cette fois. Réessaie dans un instant.",
+    ru: "🔎 Росен не смог поискать в интернете. Попробуй ещё раз чуть позже.",
+  },
+  details: { en: "Details", bg: "Подробности", fr: "Détails", ru: "Подробности" },
+  cutOff: {
+    en: "The reply was cut off. Please try again.",
+    bg: "Отговорът прекъсна. Опитай пак.",
+    fr: "La réponse a été coupée. Réessaie.",
+    ru: "Ответ оборвался. Попробуй ещё раз.",
+  },
+  analyzeFiles: {
+    en: "Please analyze the attached file(s).",
+    bg: "Анализирай прикачените файлове.",
+    fr: "Analyse le(s) fichier(s) joint(s).",
+    ru: "Проанализируй прикреплённые файлы.",
+  },
+  docFailed: {
+    en: "Росен could not analyze the uploaded files.",
+    bg: "Росен не успя да анализира качените файлове.",
+    fr: "Росен n'a pas pu analyser les fichiers envoyés.",
+    ru: "Росен не смог проанализировать загруженные файлы.",
+  },
+  notesCard: {
+    en: "🗒️ Rosen wants to read your Normal notes to answer this.",
+    bg: "🗒️ Росен иска да прочете обикновените ти бележки, за да отговори.",
+    fr: "🗒️ Росен veut lire tes notes normales pour répondre.",
+    ru: "🗒️ Росен хочет прочитать твои обычные заметки, чтобы ответить.",
+  },
+} satisfies Record<string, Record<WLang, string>>;
+
+export type TextKey = keyof typeof TEXTS;
+export const wt = (lang: WLang, key: TextKey): string => TEXTS[key][lang] || TEXTS[key].en;
+
+/** Every language's version of a text (e.g. to recognise an old saved "allow location" reply). */
+export const allVersions = (key: TextKey): string[] => Object.values(TEXTS[key]);
+
+/** True if `s` is one of the "allow location" replies, in any language. */
+export function isLocationReply(s: string): boolean {
+  const heads = [...allVersions("locationNeeded"), ...allVersions("locationBlocked")].map((x) => x.split(" ").slice(0, 5).join(" "));
+  return heads.some((h) => s.startsWith(h));
+}
+
+/**
+ * Server error / notice messages, matched against the English text. `$1`, `$2`… are the captured
+ * numbers/names. Unknown messages stay English.
+ */
+const ERRORS: [RegExp, Tr][] = [
+  [/^Something went wrong on Rosen's side\. Please try again\.$/, { bg: "Нещо се обърка при Росен. Опитай пак.", fr: "Un problème est survenu chez Росен. Réessaie.", ru: "У Росен что-то пошло не так. Попробуй ещё раз." }],
+  [/^Please sign in again\.$/, { bg: "Влез отново.", fr: "Reconnecte-toi.", ru: "Войди снова." }],
+  [/^Not found$/, { bg: "Не е намерено", fr: "Introuvable", ru: "Не найдено" }],
+  [/^That's too much\.$/, { bg: "Това е твърде много.", fr: "C'est trop.", ru: "Это слишком много." }],
+  [/^Couldn't read those settings\.$/, { bg: "Не успях да прочета тези настройки.", fr: "Impossible de lire ces réglages.", ru: "Не удалось прочитать эти настройки." }],
+  [/^Unknown language\.$/, { bg: "Непознат език.", fr: "Langue inconnue.", ru: "Неизвестный язык." }],
+  [/^Unknown theme\.$/, { bg: "Непозната тема.", fr: "Thème inconnu.", ru: "Неизвестная тема." }],
+  [/^Nothing to save\.$/, { bg: "Няма нищо за запазване.", fr: "Rien à enregistrer.", ru: "Нечего сохранять." }],
+  [/^Hash Pass locked\. Enter it again\.$/, { bg: "Hash Pass е заключен. Въведи го отново.", fr: "Hash Pass verrouillé. Saisis-le à nouveau.", ru: "Hash Pass заблокирован. Введи его снова." }],
+  [/^You do not have permission to access User Management\.$/, { bg: "Нямаш достъп до управлението на потребители.", fr: "Tu n'as pas accès à la gestion des utilisateurs.", ru: "У тебя нет доступа к управлению пользователями." }],
+  [/^That's too much for FastAsk buttons\.$/, { bg: "Това е твърде много за бутоните FastAsk.", fr: "C'est trop pour les boutons FastAsk.", ru: "Это слишком много для кнопок FastAsk." }],
+  [/^Something went wrong saving your buttons\.$/, { bg: "Нещо се обърка при запазването на бутоните ти.", fr: "Un problème est survenu en enregistrant tes boutons.", ru: "Не удалось сохранить твои кнопки." }],
+  [/^No image$/, { bg: "Няма изображение", fr: "Pas d'image", ru: "Нет изображения" }],
+  [/^That doesn't look right\.$/, { bg: "Това не изглежда наред.", fr: "Ça ne semble pas correct.", ru: "Что-то здесь не так." }],
+  [/^That message no longer exists\.$/, { bg: "Това съобщение вече не съществува.", fr: "Ce message n'existe plus.", ru: "Этого сообщения больше нет." }],
+  [/^Pick Allow this once, Allow for the whole chat or Deny\.$/, { bg: "Избери „Разреши веднъж“, „Разреши за целия чат“ или „Откажи“.", fr: "Choisis « Autoriser une fois », « Autoriser pour tout le chat » ou « Refuser ».", ru: "Выбери «Разрешить один раз», «Разрешить для всего чата» или «Запретить»." }],
+  [/^That chat no longer exists\.$/, { bg: "Този чат вече не съществува.", fr: "Ce chat n'existe plus.", ru: "Этого чата больше нет." }],
+  [/^This request was already answered\. Ask Rosen about your notes again\.$/, { bg: "На тази заявка вече е отговорено. Попитай Росен за бележките си отново.", fr: "Cette demande a déjà reçu une réponse. Redemande à Росен pour tes notes.", ru: "На этот запрос уже ответили. Спроси Росен о заметках ещё раз." }],
+  [/^Give the chat a name\.$/, { bg: "Дай име на чата.", fr: "Donne un nom au chat.", ru: "Дай чату название." }],
+  [/^Type a message first\.$/, { bg: "Първо напиши съобщение.", fr: "Écris d'abord un message.", ru: "Сначала напиши сообщение." }],
+  [/^That message is too long\.$/, { bg: "Съобщението е твърде дълго.", fr: "Ce message est trop long.", ru: "Сообщение слишком длинное." }],
+  [/^Ask Росен about the weather again\.$/, { bg: "Попитай Росен за времето отново.", fr: "Redemande la météo à Росен.", ru: "Спроси Росен о погоде ещё раз." }],
+  [/^Rosen couldn't hear that one\. Please try recording again\.$/, { bg: "Росен не успя да го чуе. Опитай да запишеш пак.", fr: "Росен n'a pas pu l'entendre. Réessaie l'enregistrement.", ru: "Росен не расслышал. Попробуй записать ещё раз." }],
+  [/^That recording is too long\. Try a shorter one\.$/, { bg: "Записът е твърде дълъг. Опитай с по-кратък.", fr: "L'enregistrement est trop long. Essaie plus court.", ru: "Запись слишком длинная. Попробуй покороче." }],
+  [/^Rosen didn't catch any words\. Please try recording again\.$/, { bg: "Росен не долови думи. Опитай да запишеш пак.", fr: "Росен n'a capté aucun mot. Réessaie l'enregistrement.", ru: "Росен не разобрал ни слова. Попробуй записать ещё раз." }],
+  [/^😮‍💨 Google's file reader is really busy right now\. Give it a minute and try again\.$/, { bg: "😮‍💨 Четецът на файлове на Google е много зает в момента. Изчакай минутка и опитай пак.", fr: "😮‍💨 Le lecteur de fichiers de Google est très occupé. Attends une minute et réessaie.", ru: "😮‍💨 Сервис чтения файлов Google сейчас очень занят. Подожди минутку и попробуй снова." }],
+  [/^Rosen couldn't read that file this time\. Please try again\. \(Details: ([\s\S]*)\)$/, { bg: "Росен не успя да прочете файла този път. Опитай пак. (Подробности: $1)", fr: "Росен n'a pas pu lire ce fichier cette fois. Réessaie. (Détails : $1)", ru: "Росен не смог прочитать этот файл. Попробуй ещё раз. (Подробности: $1)" }],
+  [/^Росен could not generate the image\. Please try again\.$/, { bg: "Росен не успя да създаде изображението. Опитай пак.", fr: "Росен n'a pas pu créer l'image. Réessaie.", ru: "Росен не смог создать изображение. Попробуй ещё раз." }],
+  [/^Rosen couldn't answer this time\. Please try again\.$/, { bg: "Росен не успя да отговори този път. Опитай пак.", fr: "Росен n'a pas pu répondre cette fois. Réessaie.", ru: "Росен не смог ответить. Попробуй ещё раз." }],
+  [/^😮‍💨 Rosen is catching its breath — too many messages in the last minute\. Try again in about a minute\.$/, { bg: "😮‍💨 Росен си поема дъх — твърде много съобщения за последната минута. Опитай пак след около минута.", fr: "😮‍💨 Росен reprend son souffle — trop de messages dans la dernière minute. Réessaie dans une minute environ.", ru: "😮‍💨 Росен переводит дух — слишком много сообщений за последнюю минуту. Попробуй примерно через минуту." }],
+  [/^⚠️ Uncle Росен says: You have reached the maximum limit of (\d+) active chats! Please delete an old or unused conversation before starting a new one\.$/, { bg: "⚠️ Чичо Росен казва: Стигна максимума от $1 активни чата! Изтрий стар или ненужен разговор, преди да започнеш нов.", fr: "⚠️ Oncle Росен dit : tu as atteint la limite de $1 chats actifs ! Supprime une ancienne conversation avant d'en commencer une nouvelle.", ru: "⚠️ Дядя Росен говорит: достигнут максимум активных чатов ($1)! Удали старый или ненужный разговор, прежде чем начать новый." }],
+  // Guests
+  [/^Your guest session ended\. Start a new one\.$/, { bg: "Гост сесията ти приключи. Започни нова.", fr: "Ta session invité est terminée. Commence-en une nouvelle.", ru: "Гостевая сессия закончилась. Начни новую." }],
+  [/^You've used all (\d+) guest messages for this session\. Create a free account to keep chatting with Росен\.$/, { bg: "Използва всичките $1 гост съобщения за тази сесия. Създай безплатен акаунт, за да продължиш да си пишеш с Росен.", fr: "Tu as utilisé tes $1 messages invité de cette session. Crée un compte gratuit pour continuer à discuter avec Росен.", ru: "Ты использовал все гостевые сообщения ($1) в этой сессии. Создай бесплатный аккаунт, чтобы продолжить общение с Росен." }],
+  [/^Please wait (\d+) second\(s\) before sending another message\.$/, { bg: "Изчакай $1 сек., преди да изпратиш ново съобщение.", fr: "Attends $1 s avant d'envoyer un autre message.", ru: "Подожди $1 сек., прежде чем отправить ещё одно сообщение." }],
+  [/^Guests can upload (\d+) files per session \((\d+) left\)\. Create a free account for unlimited uploads\.$/, { bg: "Гостите могат да качат $1 файла на сесия (остават $2). Създай безплатен акаунт за неограничено качване.", fr: "Les invités peuvent envoyer $1 fichiers par session (il en reste $2). Crée un compte gratuit pour des envois illimités.", ru: "Гости могут загрузить файлов за сессию: $1 (осталось: $2). Создай бесплатный аккаунт для неограниченных загрузок." }],
+  [/^Guests can create (\d+) images per session\. Create a free account to make more\.$/, { bg: "Гостите могат да създадат $1 изображения на сесия. Създай безплатен акаунт за повече.", fr: "Les invités peuvent créer $1 images par session. Crée un compte gratuit pour en faire plus.", ru: "Гости могут создать изображений за сессию: $1. Создай бесплатный аккаунт, чтобы делать больше." }],
+  [/^Please wait a moment and try again\.$/, { bg: "Изчакай малко и опитай пак.", fr: "Attends un instant et réessaie.", ru: "Подожди немного и попробуй снова." }],
+  // Uploads
+  [/^You can attach up to (\d+) files at a time\.$/, { bg: "Можеш да прикачиш до $1 файла наведнъж.", fr: "Tu peux joindre jusqu'à $1 fichiers à la fois.", ru: "Можно прикрепить не больше $1 файлов за раз." }],
+  [/^Rosen can't read (.+) yet\. Try PNG, JPG, PDF, TXT, PY, CSV, JSON or MD\.$/, { bg: "Росен още не може да чете $1. Опитай PNG, JPG, PDF, TXT, PY, CSV, JSON или MD.", fr: "Росен ne sait pas encore lire $1. Essaie PNG, JPG, PDF, TXT, PY, CSV, JSON ou MD.", ru: "Росен пока не умеет читать $1. Попробуй PNG, JPG, PDF, TXT, PY, CSV, JSON или MD." }],
+  [/^(.+) didn't upload properly\. Try again\.$/, { bg: "$1 не се качи правилно. Опитай пак.", fr: "$1 ne s'est pas bien envoyé. Réessaie.", ru: "$1 не загрузился как надо. Попробуй ещё раз." }],
+  [/^(.+) is too big \(10 MB max\)\.$/, { bg: "$1 е твърде голям (до 10 MB).", fr: "$1 est trop gros (10 Mo max).", ru: "$1 слишком большой (максимум 10 МБ)." }],
+  [/^Please attach 3 or fewer screenshots at a time\.$/, { bg: "Прикачи до 3 екранни снимки наведнъж.", fr: "Joins au maximum 3 captures d'écran à la fois.", ru: "Прикрепляй не больше 3 скриншотов за раз." }],
+  // Account codes / passwords
+  [/^Please wait (\d+) seconds before requesting another code\.$/, { bg: "Изчакай $1 сек., преди да поискаш нов код.", fr: "Attends $1 s avant de demander un autre code.", ru: "Подожди $1 сек., прежде чем запросить новый код." }],
+  [/^Too many codes requested\. Please wait 15 minutes and try again\.$/, { bg: "Поискани са твърде много кодове. Изчакай 15 минути и опитай пак.", fr: "Trop de codes demandés. Attends 15 minutes et réessaie.", ru: "Запрошено слишком много кодов. Подожди 15 минут и попробуй снова." }],
+  [/^We couldn't send the verification email\. Please try again in a moment\.$/, { bg: "Не успяхме да изпратим имейла за потвърждение. Опитай пак след малко.", fr: "Impossible d'envoyer l'e-mail de vérification. Réessaie dans un instant.", ru: "Не удалось отправить письмо с подтверждением. Попробуй чуть позже." }],
+  [/^We sent a 6-digit code to (.+)\.$/, { bg: "Изпратихме 6-цифрен код на $1.", fr: "Nous avons envoyé un code à 6 chiffres à $1.", ru: "Мы отправили 6-значный код на $1." }],
+  [/^This code is no longer valid\. Please request a new one\.$/, { bg: "Този код вече не е валиден. Поискай нов.", fr: "Ce code n'est plus valide. Demandes-en un nouveau.", ru: "Этот код больше не действует. Запроси новый." }],
+  [/^This code has expired\. Please request a new one\.$/, { bg: "Кодът е изтекъл. Поискай нов.", fr: "Ce code a expiré. Demandes-en un nouveau.", ru: "Срок действия кода истёк. Запроси новый." }],
+  [/^Too many incorrect attempts\. Please request a new code\.$/, { bg: "Твърде много грешни опити. Поискай нов код.", fr: "Trop de tentatives incorrectes. Demande un nouveau code.", ru: "Слишком много неверных попыток. Запроси новый код." }],
+  [/^Incorrect code\. (\d+) attempts? left\.$/, { bg: "Грешен код. Остават опити: $1.", fr: "Code incorrect. Tentatives restantes : $1.", ru: "Неверный код. Осталось попыток: $1." }],
+  [/^Please enter a password\.$/, { bg: "Въведи парола.", fr: "Saisis un mot de passe.", ru: "Введи пароль." }],
+  [/^Password must be at least 6 characters\.$/, { bg: "Паролата трябва да е поне 6 знака.", fr: "Le mot de passe doit faire au moins 6 caractères.", ru: "Пароль должен быть не короче 6 символов." }],
+  [/^That password is too long\.$/, { bg: "Паролата е твърде дълга.", fr: "Ce mot de passe est trop long.", ru: "Пароль слишком длинный." }],
+  [/^Please enter a valid email address\.$/, { bg: "Въведи валиден имейл адрес.", fr: "Saisis une adresse e-mail valide.", ru: "Введи корректный адрес эл. почты." }],
+  [/^An account with this email already exists\. Try logging in instead\.$/, { bg: "Вече има акаунт с този имейл. Опитай да влезеш.", fr: "Un compte existe déjà avec cet e-mail. Essaie de te connecter.", ru: "Аккаунт с этой почтой уже есть. Попробуй войти." }],
+  [/^Account created\.$/, { bg: "Акаунтът е създаден.", fr: "Compte créé.", ru: "Аккаунт создан." }],
+  [/^If (.+) has a Rosen account, a code is on its way\.$/, { bg: "Ако $1 има акаунт в Росен, кодът е на път.", fr: "Si $1 a un compte Росен, un code est en route.", ru: "Если у $1 есть аккаунт Росен, код уже в пути." }],
+  [/^Password saved\.$/, { bg: "Паролата е запазена.", fr: "Mot de passe enregistré.", ru: "Пароль сохранён." }],
+  // Hash Pass
+  [/^Your Hash Pass must be at least (\d+) characters\.$/, { bg: "Hash Pass трябва да е поне $1 знака.", fr: "Ton Hash Pass doit faire au moins $1 caractères.", ru: "Hash Pass должен быть не короче $1 символов." }],
+  [/^That Hash Pass is too long\.$/, { bg: "Този Hash Pass е твърде дълъг.", fr: "Ce Hash Pass est trop long.", ru: "Этот Hash Pass слишком длинный." }],
+  [/^Your Hash Pass must include at least one letter\.$/, { bg: "Hash Pass трябва да има поне една буква.", fr: "Ton Hash Pass doit contenir au moins une lettre.", ru: "В Hash Pass должна быть хотя бы одна буква." }],
+  [/^Your Hash Pass must include at least one number\.$/, { bg: "Hash Pass трябва да има поне една цифра.", fr: "Ton Hash Pass doit contenir au moins un chiffre.", ru: "В Hash Pass должна быть хотя бы одна цифра." }],
+  [/^The two Hash Passes don't match\.$/, { bg: "Двата Hash Pass не съвпадат.", fr: "Les deux Hash Pass ne correspondent pas.", ru: "Два Hash Pass не совпадают." }],
+  [/^You already have a Hash Pass\. Enter it, or reset it with an email code\.$/, { bg: "Вече имаш Hash Pass. Въведи го или го нулирай с код по имейл.", fr: "Tu as déjà un Hash Pass. Saisis-le ou réinitialise-le avec un code par e-mail.", ru: "У тебя уже есть Hash Pass. Введи его или сбрось с помощью кода из письма." }],
+  [/^Your Hash Pass is set\.$/, { bg: "Hash Pass е зададен.", fr: "Ton Hash Pass est défini.", ru: "Hash Pass установлен." }],
+  [/^You haven't set a Hash Pass yet\.$/, { bg: "Още нямаш Hash Pass.", fr: "Tu n'as pas encore de Hash Pass.", ru: "Ты ещё не задал Hash Pass." }],
+  [/^Too many wrong tries\. Hash Pass is locked for (\d+) more minute\(s\)\.$/, { bg: "Твърде много грешни опити. Hash Pass е заключен още $1 мин.", fr: "Trop d'essais ratés. Hash Pass verrouillé encore $1 min.", ru: "Слишком много неверных попыток. Hash Pass заблокирован ещё на $1 мин." }],
+  [/^Too many wrong tries\. Hash Pass is locked for 15 minutes\.$/, { bg: "Твърде много грешни опити. Hash Pass е заключен за 15 минути.", fr: "Trop d'essais ratés. Hash Pass verrouillé pendant 15 minutes.", ru: "Слишком много неверных попыток. Hash Pass заблокирован на 15 минут." }],
+  [/^Enter your Hash Pass\.$/, { bg: "Въведи своя Hash Pass.", fr: "Saisis ton Hash Pass.", ru: "Введи свой Hash Pass." }],
+  [/^Your Hash Pass record looks damaged\. Reset it with an email code\.$/, { bg: "Записът на Hash Pass изглежда повреден. Нулирай го с код по имейл.", fr: "Ton Hash Pass semble endommagé. Réinitialise-le avec un code par e-mail.", ru: "Запись Hash Pass похоже повреждена. Сбрось его кодом из письма." }],
+  [/^Your Hash Pass just changed\. Please try again\.$/, { bg: "Hash Pass току-що се смени. Опитай пак.", fr: "Ton Hash Pass vient de changer. Réessaie.", ru: "Hash Pass только что изменился. Попробуй ещё раз." }],
+  [/^Wrong Hash Pass\. (\d+) attempts? left\.$/, { bg: "Грешен Hash Pass. Остават опити: $1.", fr: "Hash Pass incorrect. Tentatives restantes : $1.", ru: "Неверный Hash Pass. Осталось попыток: $1." }],
+  [/^Your account has no email address, so a recovery code can't be sent\.$/, { bg: "Акаунтът ти няма имейл адрес, затова не може да се изпрати код за възстановяване.", fr: "Ton compte n'a pas d'adresse e-mail, donc impossible d'envoyer un code.", ru: "У аккаунта нет адреса почты, поэтому код восстановления отправить нельзя." }],
+  [/^Your new Hash Pass is set\.$/, { bg: "Новият ти Hash Pass е зададен.", fr: "Ton nouveau Hash Pass est défini.", ru: "Новый Hash Pass установлен." }],
+  // 4.4w fixes: chat translation
+  [/^Translation is busy right now\. Showing the original for now\.$/, { bg: "Преводът е зает в момента. Засега показваме оригинала.", fr: "La traduction est occupée. On affiche l'original pour l'instant.", ru: "Перевод сейчас занят. Пока показываем оригинал." }],
+];
+
+/** Localises a known English server message; unknown text is returned unchanged. */
+export function localize(msg: string, lang: WLang): string {
+  if (lang === "en" || typeof msg !== "string" || !msg) return msg;
+  for (const [re, tr] of ERRORS) {
+    const m = msg.match(re);
+    if (m) return tr[lang].replace(/\$(\d)/g, (_, i) => m[Number(i)] ?? "");
+  }
+  return msg;
+}
+
+/** Number of known server messages (for tests). */
+export const KNOWN_MESSAGES = ERRORS.length;
+
+/**
+ * Rewrites the `error` / `message` fields of a JSON response into the request's language.
+ * Streams (NDJSON) and non-JSON responses are passed through untouched.
+ */
+export async function localizeResponse(res: Response, lang: WLang): Promise<Response> {
+  if (lang === "en") return res;
+  const type = res.headers.get("content-type") || "";
+  if (!type.startsWith("application/json")) return res;
+  let data: any;
+  try {
+    data = await res.clone().json();
+  } catch {
+    return res;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return res;
+  let changed = false;
+  for (const k of ["error", "message"]) {
+    if (typeof data[k] === "string") {
+      const v = localize(data[k], lang);
+      if (v !== data[k]) {
+        data[k] = v;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return res;
+  const headers = new Headers(res.headers);
+  headers.delete("content-length");
+  return new Response(JSON.stringify(data), { status: res.status, headers });
+}

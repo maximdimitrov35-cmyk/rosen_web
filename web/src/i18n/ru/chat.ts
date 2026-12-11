@@ -149,6 +149,9 @@ const chat: Shape<typeof en> = {
   allowedChat: "✅ Разрешено для всего чата",
   denied: "🚫 Запрещено: Росен ответил без твоих заметок",
   notesExpired: "На этот запрос уже ответили. Спроси снова, если нужны заметки.",
+  translating: "Перевод…",
+  showOriginal: "Показать оригинал",
+  showTranslation: "Показать перевод",
 };
 
 export default chat;

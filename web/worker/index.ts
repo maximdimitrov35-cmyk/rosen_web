@@ -35,7 +35,9 @@ import { handleNotes, normalNotesForChat } from "./notes";
 import { handleFastAsk } from "./fastask";
 import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
-import { LEAN_HISTORY_LIMIT, LOCATION_BLOCKED_TEXT, LOCATION_NEEDED_TEXT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
+import { isLocationReply, localizeResponse, reqLang, wt, type WLang } from "./i18n";
+import { cachedEntry, titleFor, translateMessages, translateTitles } from "./translate";
+import { LEAN_HISTORY_LIMIT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
   hashPassCreate,
@@ -75,22 +77,29 @@ const json = (data: unknown, status = 200, cache = false) =>
     status,
     headers: { "content-type": "application/json", ...(cache ? { "cache-control": "private, max-age=86400" } : {}) },
   });
+/** 4.4w fixes: the cached translation of a message for the app language, as {tr} on the message. */
+function trField(i18n: unknown, lang: WLang, content: string) {
+  const e = cachedEntry(i18n, lang, content);
+  return e ? { tr: e.same ? { same: true } : { t: e.t } } : {};
+}
+
 const fail = (message: string, status = 400, extra: Record<string, unknown> = {}) => json({ error: message, ...extra }, status);
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    const lang = reqLang(request);
     try {
-      return await handleApi(request, env, ctx, url);
+      return await localizeResponse(await handleApi(request, env, ctx, url, lang), lang);
     } catch (err) {
       console.error("API error", err);
-      return fail("Something went wrong on Rosen's side. Please try again.", 500);
+      return localizeResponse(fail("Something went wrong on Rosen's side. Please try again.", 500), lang);
     }
   },
 } satisfies ExportedHandler<Env>;
 
-async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url: URL, lang: WLang = "en"): Promise<Response> {
   const { pathname } = url;
   const method = request.method;
 
@@ -117,7 +126,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     if (pathname === "/api/reset/start") return reply(await resetStart(db, env, email));
     if (pathname === "/api/reset/finish") return reply(await resetFinish(db, env, email, password, code));
     if (pathname === "/api/guest/start") return json(await guestStart(db, env));
-    if (pathname === "/api/guest/send") return guestSend(db, env, ctx, body);
+    if (pathname === "/api/guest/send") return guestSend(db, env, ctx, body, lang);
     return fail("Not found", 404);
   }
 
@@ -367,10 +376,10 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     }
     const question = String(pending.question);
     const notes: NotesContext = choice === "deny" ? { allowed: false } : { allowed: true, ...(await normalNotesForChat(db, user.uid, question)) };
-    return sendMessage(db, env, ctx, user, chatPath, question, [], body.tz, { geo: null, geoState: "", resume: false, notes, answeringPending: true });
+    return sendMessage(db, env, ctx, user, chatPath, question, [], body.tz, { geo: null, geoState: "", resume: false, notes, answeringPending: true, lang });
   }
 
-  const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send))?$/);
+  const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send|translate))?$/);
   if (!m) return fail("Not found", 404);
   const chatId = m[1];
   const sub = m[2];
@@ -379,8 +388,18 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   if (!chatId && method === "GET") {
     const docs = await db.query(chatsPath, "chats", { orderBy: [{ field: "updated_at", direction: "DESCENDING" }], limit: 50 });
     return json({
-      chats: docs.map((d) => ({ id: d.id, title: d.data.title || "New Chat", updated_at: d.data.updated_at || null })),
+      chats: docs.map((d) => {
+        const title = d.data.title || "New Chat";
+        const title_tr = titleFor(title, d.data.title_i18n, lang); // 4.4w fixes: cached title in the app language
+        return { id: d.id, title, updated_at: d.data.updated_at || null, ...(title_tr ? { title_tr } : {}) };
+      }),
     });
+  }
+
+  // 4.4w fixes: POST /api/chats/translate-titles — chat titles in the app language (one batched AI call, cached).
+  if (chatId === "translate-titles" && !sub) {
+    if (method !== "POST") return fail("Not found", 404);
+    return json(await translateTitles(db, env, chatsPath, lang));
   }
 
   // POST /api/chats — new chat (8-chat limit, same as Streamlit)
@@ -413,8 +432,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     if (!title) return fail("Give the chat a name.");
     await db.commit([
       {
-        update: { name: db.docName(chatPath), fields: toFields({ title }) },
-        updateMask: { fieldPaths: ["title"] },
+        // A name typed while using a language is that language's title too (no AI call needed for it).
+        update: { name: db.docName(chatPath), fields: toFields({ title, title_i18n: { src: title, [lang]: title } }) },
+        updateMask: { fieldPaths: ["title", "title_i18n"] },
         currentDocument: { exists: true },
         updateTransforms: [serverTime("updated_at")],
       },
@@ -440,10 +460,11 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const docs = await db.query(chatPath, "messages", {
       orderBy: [{ field: "sequence", direction: "ASCENDING" }],
       limit: 500,
-      select: ["role", "content", "type", "sequence", "sources", "attachment_count", "ui_state"], // image bytes load separately
+      select: ["role", "content", "type", "sequence", "sources", "attachment_count", "ui_state", "i18n"], // image bytes load separately
     });
     return json({
       messages: docs.map((d) => ({
+        ...trField(d.data.i18n, lang, String(d.data.content || "")),
         id: d.id,
         role: d.data.role,
         content: d.data.content || "",
@@ -454,6 +475,15 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         ui_state: d.data.ui_state && typeof d.data.ui_state === "object" && !Array.isArray(d.data.ui_state) ? d.data.ui_state : {},
       })),
     });
+  }
+
+  // 4.4w fixes: POST /api/chats/:id/translate {ids} — translate these messages into the app language (cached per message).
+  if (sub === "translate" && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { ids?: unknown };
+    const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+    if (!ids.length) return json({ translations: {}, left: [] });
+    if (!(await db.get(chatPath, ["title"]))) return fail("That chat no longer exists.", 404);
+    return json(await translateMessages(db, env, chatPath, lang, ids));
   }
 
   // POST /api/chats/:id/send — save the user message, stream Rosen's reply, save it
@@ -470,7 +500,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const uploads = cleanUploads(body.files);
     if (uploads.error) return fail(uploads.error);
     let content = String(body.content || "").trim();
-    if (!content && uploads.files.length) content = "Please analyze the attached file(s).";
+    if (!content && uploads.files.length) content = wt(lang, "analyzeFiles");
     if (!content) return fail("Type a message first.");
     if (content.length > 20000) return fail("That message is too long.");
     return sendMessage(db, env, ctx, user, chatPath, content, uploads.files, body.tz, {
@@ -478,6 +508,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       geoState: String(body.geoState || ""),
       resume: body.resume === true,
       search: body.search === true,
+      lang,
     });
   }
 
@@ -642,7 +673,7 @@ async function sendMessage(
       notes = { allowed: true, ...(await normalNotesForChat(db, user.uid, content)) };
     } else {
       // Ask first. No model call: the reply is the Allow / Deny card, and the question waits on the chat doc.
-      const text = NOTES_CARD_TEXT;
+      const text = wt(live.lang || "en", "notesCard");
       if (isFirstMessageOf(past) && !live.resume) ctx.waitUntil(generateTitle(db, env, chatPath, content));
       const messageId = await saveMessage(db, chatPath, "assistant", text, { type: "notes_permission" });
       await db.commit([
@@ -665,7 +696,7 @@ async function sendMessage(
   if (weather && !live.geo) {
     // Same reply as Streamlit; it's saved like any other answer.
     const blocked = live.geoState === "denied";
-    const text = blocked ? LOCATION_BLOCKED_TEXT : LOCATION_NEEDED_TEXT;
+    const text = wt(live.lang || "en", blocked ? "locationBlocked" : "locationNeeded");
     if (after) ctx.waitUntil(after());
     await save(text, 0);
     return ndjson([{ t: text }, { done: true, seconds: 0, needLocation: true, blocked }]);
@@ -673,7 +704,7 @@ async function sendMessage(
   const alreadyChatting = past.some((p) => p.role === "assistant");
   if (searching) {
     const system = searchSystemPrompt({ isAdmin: user.isAdmin, alreadyChatting, tz });
-    return answer(env, ctx, system, past, content, files, save, after, doneExtra, { search: true });
+    return answer(env, ctx, system, past, content, files, save, after, doneExtra, { search: true, lang: live.lang });
   }
   const system = systemPrompt({
     isAdmin: user.isAdmin,
@@ -684,7 +715,7 @@ async function sendMessage(
     interactive: weather ? undefined : { canPlan: true, kinds: interactiveKinds(content, true), tz },
     notes,
   });
-  return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra);
+  return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, { lang: live.lang });
 }
 
 interface LiveOpts {
@@ -694,6 +725,7 @@ interface LiveOpts {
   search?: boolean; // the 🔎 Search button was on
   notes?: NotesContext; // 4.0w: the user just answered the notes card (Normal notes or "denied")
   answeringPending?: boolean; // answering the question that was waiting behind the notes card
+  lang?: WLang; // 4.4w: UI language for fixed texts (Rosen's AI replies still follow the user's language)
 }
 
 export const NOTES_CARD_TEXT = "🗒️ Rosen wants to read your Normal notes to answer this.";
@@ -703,7 +735,7 @@ const isFirstMessageOf = (past: HistoryMessage[]) => past.length === 0;
 function dropLocationReply(past: HistoryMessage[], question: string): HistoryMessage[] {
   const out = [...past];
   const last = out[out.length - 1];
-  if (last?.role === "assistant" && last.content.startsWith("I do not have a location provided")) out.pop();
+  if (last?.role === "assistant" && isLocationReply(last.content)) out.pop();
   const prev = out[out.length - 1];
   if (prev?.role === "user" && prev.content.trim() === question.trim()) out.pop();
   return out;
@@ -763,8 +795,9 @@ async function answer(
   save: (full: string, seconds: number | null, image?: string, sources?: Source[]) => Promise<void>,
   after?: () => Promise<void>,
   extraDone: Record<string, unknown> = {},
-  opts: { search?: boolean } = {},
+  opts: { search?: boolean; lang?: WLang } = {},
 ): Promise<Response> {
+  const lang = opts.lang || "en";
   if (after) ctx.waitUntil(after());
   const started = Date.now();
   const seconds = () => Math.round((Date.now() - started) / 100) / 10;
@@ -779,7 +812,7 @@ async function answer(
       // because they're far too big for Groq's free plan. One full answer, no streaming.
       try {
         const prompt = system + "\n\n" + trimHistory(past).map((m) => `${m.role}: ${m.content}`).join("\n") + "\n\nuser: " + userText;
-        const text = (await analyzeWithGoogle(env, prompt, files, bigText ? BIG_TEXT_MODEL : DOC_MODEL)) || "Росен could not analyze the uploaded files.";
+        const text = (await analyzeWithGoogle(env, prompt, files, bigText ? BIG_TEXT_MODEL : DOC_MODEL)) || wt(lang, "docFailed");
         await save(text, seconds());
         return ndjson([{ t: text }, { done: true, seconds: seconds(), ...extraDone }]);
       } catch (err) {
@@ -795,8 +828,8 @@ async function answer(
       : userText;
     const messages = [{ role: "system", content: system }, ...trimHistory(past), { role: "user", content: userContent }];
     return streamReply(env, ctx, messages, (full, s) => save(full, s), undefined, extraDone, images.length
-      ? { model: VISION_MODEL, extra: { temperature: 0.2, max_completion_tokens: 2048 } }
-      : {});
+      ? { model: VISION_MODEL, extra: { temperature: 0.2, max_completion_tokens: 2048 }, lang }
+      : { lang });
   }
 
   // The latest picture Rosen made within its last 3 replies (so "can you make it green?" works
@@ -830,13 +863,13 @@ async function answer(
       if (err instanceof SearchError && err.rateLimited) return fail(RATE_LIMIT_MESSAGE, 429, extraDone);
       const detail = (err instanceof SearchError ? err.detail : maskSecrets(String(err))).replace(/`/g, "'");
       console.error("Search failed", detail);
-      const text = "🔎 Rosen couldn't search the web this time. Please try again in a moment.\n\nDetails: `" + detail + "`";
+      const text = wt(lang, "searchFailed") + "\n\n" + wt(lang, "details") + ": `" + detail + "`";
       return ndjson([{ t: text }, { done: true, seconds: seconds(), searchFailed: true, ...extraDone }]); // not saved
     }
   }
 
   const messages = [{ role: "system", content: system }, ...trimHistory([...past, { role: "user", content }])];
-  return streamReply(env, ctx, messages, (full, s) => save(full, s), undefined, extraDone);
+  return streamReply(env, ctx, messages, (full, s) => save(full, s), undefined, extraDone, { lang });
 }
 
 function ndjson(lines: unknown[]) {
@@ -853,7 +886,7 @@ async function streamReply(
   onDone: (full: string, seconds: number | null) => Promise<void>,
   after?: () => Promise<void>,
   extraDone: Record<string, unknown> = {},
-  opts: { model?: string; extra?: Record<string, unknown> } = {},
+  opts: { model?: string; extra?: Record<string, unknown>; lang?: WLang } = {},
 ): Promise<Response> {
   const started = Date.now();
   const groq = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -906,7 +939,7 @@ async function streamReply(
     } catch (err) {
       console.error("Stream error", err);
       await onDone(full, null).catch(() => {});
-      await writer.write(encoder.encode(JSON.stringify({ error: "The reply was cut off. Please try again." }) + "\n")).catch(() => {});
+      await writer.write(encoder.encode(JSON.stringify({ error: wt(opts.lang || "en", "cutOff") }) + "\n")).catch(() => {});
     } finally {
       await writer.close().catch(() => {});
     }
@@ -920,11 +953,11 @@ async function streamReply(
 }
 
 /** Guest chat: nothing is saved; the browser sends the recent turns. */
-async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: Record<string, any>) {
+async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: Record<string, any>, lang: WLang = "en") {
   const uploads = cleanUploads(body.files);
   if (uploads.error) return fail(uploads.error);
   let content = String(body.content || "").trim();
-  if (!content && uploads.files.length) content = "Please analyze the attached file(s).";
+  if (!content && uploads.files.length) content = wt(lang, "analyzeFiles");
   if (!content) return fail("Type a message first.");
   if (content.length > 8000) return fail("That message is too long.");
   const wantsImage = !uploads.files.length && isImageRequest(content);
@@ -944,7 +977,7 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
   if (use.error) return fail(use.error, use.status || 400, { usage: use.usage });
   if (weather && !geo) {
     const blocked = String(body.geoState || "") === "denied";
-    return ndjson([{ t: blocked ? LOCATION_BLOCKED_TEXT : LOCATION_NEEDED_TEXT }, { done: true, seconds: 0, needLocation: true, blocked, usage: use.usage }]);
+    return ndjson([{ t: wt(lang, blocked ? "locationBlocked" : "locationNeeded") }, { done: true, seconds: 0, needLocation: true, blocked, usage: use.usage }]);
   }
   let past: HistoryMessage[] = (Array.isArray(body.history) ? body.history : [])
     .slice(-15)
@@ -954,7 +987,7 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
   if (weather) past = past.slice(-LEAN_HISTORY_LIMIT);
   if (searching) {
     const system = searchSystemPrompt({ isAdmin: false, alreadyChatting: past.some((p) => p.role === "assistant"), tz: typeof body.tz === "string" ? body.tz : undefined });
-    return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { search: true });
+    return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { search: true, lang });
   }
   const system = systemPrompt({
     isAdmin: false,
@@ -965,7 +998,7 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
       ? undefined
       : { canPlan: false, kinds: interactiveKinds(content, false), tz: typeof body.tz === "string" ? body.tz : undefined },
   });
-  return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage });
+  return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { lang });
 }
 
 async function generateTitle(db: Firestore, env: Env, chatPath: string, firstMessage: string) {

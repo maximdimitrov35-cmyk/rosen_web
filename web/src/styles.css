@@ -1038,3 +1038,5 @@ html[data-theme="light"] .md pre code { color: var(--text); }
 .fin-budget-top > * { min-width: 0; overflow-wrap: anywhere; }
 .fin-row-btns .btn, .fin-goal-add .btn { min-width: 0; }
 @media (max-width: 480px) { .fin-tab { padding: 7px 11px; font-size: 13px; } }
+.settings-panel:focus { outline: none; }
+.subtitle .tr-toggle { padding: 0; font-size: inherit; vertical-align: baseline; }

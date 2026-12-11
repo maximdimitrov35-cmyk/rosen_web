@@ -119,6 +119,9 @@ const chat = {
   allowedChat: "✅ Allowed for the whole chat",
   denied: "🚫 Denied: Rosen answered without your notes",
   notesExpired: "This request was already answered. Ask again if you need your notes.",
+  translating: "Translating…",
+  showOriginal: "Show original",
+  showTranslation: "Show translation",
 } as const;
 
 export default chat;

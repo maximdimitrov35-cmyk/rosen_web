@@ -110,6 +110,9 @@ const chat: Shape<typeof en> = {
   allowedChat: "✅ Разрешено за целия чат",
   denied: "🚫 Отказано: Росен отговори без бележките ти",
   notesExpired: "На тази заявка вече е отговорено. Питай пак, ако ти трябват бележките.",
+  translating: "Превежда се…",
+  showOriginal: "Покажи оригинала",
+  showTranslation: "Покажи превода",
 };
 
 function p2(one: string, other: string) {

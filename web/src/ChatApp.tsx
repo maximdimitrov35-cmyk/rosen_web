@@ -33,12 +33,15 @@ import type { UiState, UiValue } from "./blocks";
 import { FastAskBar, FastAskManager, fastAskError, type FastAskLoad } from "./FastAskBar";
 import { STARTER_BUTTONS, type FastAskButton } from "./fastask";
 import { SettingsButton } from "./Settings";
+import { useChatTranslation, useTitleTranslation, type Tr } from "./useChatTranslation";
+import type { TLang } from "./translateText";
 import { t, useT, type TKey } from "./i18n";
 
 interface Chat {
   id: string;
   title: string;
   updated_at: string | null;
+  title_tr?: string; // 4.4w fixes: the title in the app language (cached on the server)
 }
 /** What to show next to the dots while Rosen works on attached files. */
 function readingLabel(files: Upload[]): string | undefined {
@@ -80,6 +83,7 @@ interface Message {
   files?: Upload[]; // files attached in this session
   savedId?: string; // Firestore id of the saved reply (for saving ticks/quiz answers)
   ui?: UiState; // interactive state: checklist ticks, quiz answers, "added" buttons
+  tr?: Tr; // 4.4w fixes: cached translation into the app language (from the server)
 }
 
 const MAX_CHATS = 12;
@@ -141,9 +145,11 @@ export default function ChatApp({
   guest?: Guest;
   onGuestUpdate?: (g: Guest | null) => void;
 }) {
-  const { t, tp } = useT();
+  const { t, tp, lang } = useT();
   const isGuest = Boolean(guest);
   const showTitle = (title?: string) => (title === DEFAULT_TITLE ? t("chat.newChatTitle") : title);
+  /** 4.4w fixes: a chat's title in the app language when a translation is cached. */
+  const chatTitle = (c?: Chat) => (c ? (c.title !== DEFAULT_TITLE && c.title_tr) || showTitle(c.title) : undefined);
   const [chats, setChats] = useState<Chat[]>([]);
   const [chatsLoading, setChatsLoading] = useState(!guest);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -370,6 +376,41 @@ export default function ChatApp({
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [scrollKey]);
 
+  // ---- 4.4w fixes: automatic translation of the open chat and of chat titles ----
+  const [trLang, setTrLang] = useState<TLang | null>(null); // language the messages' cached translations were loaded for
+  const liveIds = useRef(new Set<string>()); // messages written this session: already in the user's language
+  const tx = useChatTranslation({ enabled: !isGuest, chatId: activeId, lang: lang as TLang, messages, live: liveIds.current, trLang });
+  useTitleTranslation({
+    enabled: !isGuest,
+    lang: lang as TLang,
+    chats,
+    onTitles: (titles) => setChats((cs) => cs.map((c) => (titles[c.id] ? { ...c, title_tr: titles[c.id] } : c))),
+  });
+  const firstLang = useRef(lang);
+  useEffect(() => {
+    if (isGuest || lang === firstLang.current) return;
+    firstLang.current = lang;
+    // Language changed: titles and the open chat's cached translations for the new language.
+    setChats((cs) => cs.map(({ title_tr, ...c }) => c));
+    refreshChats();
+    const id = activeId;
+    if (!id) return;
+    const loadLang = lang as TLang;
+    setTrLang(null);
+    api<{ messages: { id: string; tr?: Tr }[] }>(`/api/chats/${id}/messages`)
+      .then((data) => {
+        const byId = new Map(data.messages.map((m) => [m.id, m.tr]));
+        setMessages((ms) => ms.map((m) => ({ ...m, tr: byId.get(m.id) })));
+        setTrLang(loadLang);
+      })
+      .catch(() => setTrLang(loadLang));
+  }, [lang]);
+  const messagesBoxRef = useRef<HTMLDivElement>(null);
+  function onMessagesScroll() {
+    const el = messagesBoxRef.current;
+    if (el && el.scrollTop < 200) tx.loadOlder();
+  }
+
   async function openChat(id: string) {
     setView("chat");
     setActiveId(id);
@@ -379,8 +420,10 @@ export default function ChatApp({
     setMessagesLoading(true);
     setMessages([]);
     try {
+      const loadLang = lang;
       const data = await api<{ messages: (Message & { ui_state?: UiState })[] }>(`/api/chats/${id}/messages`);
       setMessages(data.messages.map(({ ui_state, ...m }) => ({ ...m, savedId: m.id, ui: ui_state || {} })));
+      setTrLang(loadLang as TLang);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -528,6 +571,7 @@ export default function ChatApp({
       const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
       const replyId = `a-${Date.now()}`;
       const live = await liveInfo(content, files);
+      liveIds.current.add(userMsg.id).add(replyId);
       setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
       const done = await sendMessage(chatId, content, files, replyHandlers(replyId), live);
       finishReply(replyId, done.caption, done.sources, done.messageId);
@@ -559,6 +603,7 @@ export default function ChatApp({
     setSending(true);
     setMessages((all) => all.map((x) => (x.id === m.id ? { ...x, ui: { ...(x.ui || {}), notes: choice } } : x)));
     const replyId = `a-${Date.now()}`;
+    liveIds.current.add(replyId);
     setMessages((all) => [...all, { id: replyId, role: "assistant", content: "", streaming: true, reading: choice === "deny" ? "" : t("chat.readingNotes") }]);
     try {
       const done = await answerNotesCard(chatId, savedId, choice, replyHandlers(replyId));
@@ -608,7 +653,7 @@ export default function ChatApp({
     if (!renaming) return;
     const title = renaming.title.trim();
     if (!title) return;
-    setChats((c) => c.map((ch) => (ch.id === renaming.id ? { ...ch, title } : ch)));
+    setChats((c) => c.map((ch) => (ch.id === renaming.id ? { ...ch, title, title_tr: title } : ch)));
     setRenaming(null);
     try {
       await api(`/api/chats/${renaming.id}`, { method: "PATCH", body: JSON.stringify({ title }) });
@@ -738,8 +783,8 @@ export default function ChatApp({
                     onBlur={saveRename}
                   />
                 ) : (
-                  <button className="chat-title" onClick={() => openChat(c.id)} title={showTitle(c.title)}>
-                    {showTitle(c.title)}
+                  <button className="chat-title" onClick={() => openChat(c.id)} title={chatTitle(c)}>
+                    {chatTitle(c)}
                   </button>
                 )}
                 <button className="kebab" aria-label={t("chat.chatOptions")} onClick={() => setMenuFor(menuFor === c.id ? null : c.id)}>
@@ -803,8 +848,18 @@ export default function ChatApp({
         <header className="topbar">
           <button className="menu-btn" aria-label={t("chat.openChats")} onClick={() => setSidebarOpen(true)}>☰</button>
           <div className="topbar-title">
-            <div className="title">{isGuest ? t("chat.guestChat") : showTitle(activeChat?.title) || t("chat.newChat")}</div>
-            <div className="subtitle">{sending ? t("chat.typing") : t("chat.readyWhenYouAre")}</div>
+            <div className="title">{isGuest ? t("chat.guestChat") : chatTitle(activeChat) || t("chat.newChat")}</div>
+            <div className="subtitle">
+              {sending ? t("chat.typing") : tx.translating ? t("chat.translating") : t("chat.readyWhenYouAre")}
+              {!isGuest && activeId && (tx.translatedCount > 0 || tx.original) && (
+                <>
+                  {" · "}
+                  <button type="button" className="link small tr-toggle" onClick={tx.toggleOriginal}>
+                    {tx.original ? t("chat.showTranslation") : t("chat.showOriginal")}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
           <div className="model-pill"><span className="dot small" /> gpt-oss-120b</div>
           <SettingsButton />
@@ -818,7 +873,7 @@ export default function ChatApp({
           </div>
         )}
 
-        <div className="messages">
+        <div className="messages" ref={messagesBoxRef} onScroll={onMessagesScroll}>
           {isGuest && (
             <div className="guest-banner">
               <strong>{t("chat.guestMode")}</strong> · {tp("chat.guestBanner", Math.max(usage!.limits.messages - usage!.messages, 0))}
@@ -855,7 +910,7 @@ export default function ChatApp({
                 ) : m.role === "assistant" ? (
                   m.content ? (
                     <RichReply
-                      content={m.content}
+                      content={tx.textFor(m)}
                       streaming={m.streaming}
                       ui={m.ui}
                       onUi={(key, value) => changeUi(m.id, key, value)}
@@ -869,7 +924,7 @@ export default function ChatApp({
                     </div>
                   )
                 ) : (
-                  <div className="plain">{m.content}</div>
+                  <div className="plain">{tx.textFor(m)}</div>
                 )}
                 {m.sources && m.sources.length > 0 && (
                   <div className="sources">

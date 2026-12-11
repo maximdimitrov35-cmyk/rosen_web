@@ -1,6 +1,9 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth, type Auth } from "firebase/auth";
-import { t } from "./i18n";
+import { getLang, t } from "./i18n";
+
+/** 4.4w: the Worker writes its fixed texts (errors, "allow location"…) in the app language. */
+const langHeader = () => ({ "x-rosen-lang": getLang() });
 
 export interface Config {
   apiKey: string;
@@ -30,7 +33,7 @@ export class ApiError extends Error {
 
 async function headers(): Promise<Record<string, string>> {
   const token = await auth?.currentUser?.getIdToken();
-  return { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
+  return { "content-type": "application/json", ...langHeader(), ...(token ? { authorization: `Bearer ${token}` } : {}) };
 }
 
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
@@ -42,7 +45,7 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
 
 /** POST without sign-in (account creation, codes, guest mode). */
 export async function publicPost<T = any>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json", ...langHeader() }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(data.error || data.message || t("common.somethingWrong"), res.status, data);
   return data as T;
@@ -156,7 +159,7 @@ export async function transcribeAudio(audio: Blob): Promise<string> {
   const type = (audio.type || "audio/webm").split(";")[0];
   const res = await fetch("/api/transcribe", {
     method: "POST",
-    headers: { "content-type": type, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    headers: { "content-type": type, ...langHeader(), ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: audio,
   });
   const data = await res.json().catch(() => ({}));
@@ -174,7 +177,7 @@ export async function sendGuestMessage(
   live: LiveInfo = {},
 ): Promise<ReplyDone> {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return streamPost("/api/guest/send", { token, history, content, files, tz, ...live }, { "content-type": "application/json" }, h);
+  return streamPost("/api/guest/send", { token, history, content, files, tz, ...live }, { "content-type": "application/json", ...langHeader() }, h);
 }
 
 // ---------- Saved images / attachments (loaded only when a message is shown) ----------

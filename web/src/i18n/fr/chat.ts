@@ -110,6 +110,9 @@ const chat: Shape<typeof en> = {
   allowedChat: "✅ Autorisé pour tout le chat",
   denied: "🚫 Refusé : Росен a répondu sans tes notes",
   notesExpired: "On a déjà répondu à cette demande. Redemande si tu as besoin de tes notes.",
+  translating: "Traduction…",
+  showOriginal: "Voir l'original",
+  showTranslation: "Voir la traduction",
 };
 
 export default chat;

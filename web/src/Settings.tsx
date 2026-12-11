@@ -43,7 +43,8 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
   useEffect(() => onThemeChange(setTheme), []);
   useEffect(() => {
     opener.current = document.activeElement;
-    box.current?.querySelector<HTMLElement>("select")?.focus();
+    // Focus the dialog itself, not the language <select>: on phones focusing a <select> pops its picker open.
+    box.current?.focus({ preventScroll: true });
     return () => (opener.current as HTMLElement | null)?.focus?.();
   }, []);
 
@@ -69,7 +70,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
     const items = Array.from(box.current.querySelectorAll<HTMLElement>("button, select")).filter((el) => !(el as HTMLButtonElement).disabled);
     if (!items.length) return;
     const first = items[0], last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
+    if (document.activeElement === box.current) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    } else if (e.shiftKey && document.activeElement === first) {
       e.preventDefault();
       last.focus();
     } else if (!e.shiftKey && document.activeElement === last) {
@@ -80,7 +84,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="settings-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={box} onKeyDown={onKey}>
+      <div className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={box} tabIndex={-1} onKeyDown={onKey}>
         <div className="settings-head">
           <h2 id="settings-title">⚙️ {t("settings.title")}</h2>
           <button type="button" className="settings-x" aria-label={t("common.close")} onClick={onClose}>✕</button>
