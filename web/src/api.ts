@@ -1,4 +1,5 @@
 import { initializeApp, type FirebaseApp } from "firebase/app";
+import { readGuestPersonality } from "./personality";
 import { getAuth, type Auth } from "firebase/auth";
 import { getLang, t } from "./i18n";
 
@@ -177,7 +178,8 @@ export async function sendGuestMessage(
   live: LiveInfo = {},
 ): Promise<ReplyDone> {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return streamPost("/api/guest/send", { token, history, content, files, tz, ...live }, { "content-type": "application/json", ...langHeader() }, h);
+  // 4.2w: guests send their preset personality (the server accepts presets only).
+  return streamPost("/api/guest/send", { token, history, content, files, tz, personality: readGuestPersonality(), ...live }, { "content-type": "application/json", ...langHeader() }, h);
 }
 
 // ---------- Saved images / attachments (loaded only when a message is shown) ----------

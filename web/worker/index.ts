@@ -58,6 +58,16 @@ import {
   type HistoryMessage,
   type NotesContext,
 } from "./rosen";
+import {
+  ACCOUNT_FIELDS,
+  CHAT_FIELD,
+  CUSTOM_MAX,
+  cleanCustom,
+  isPersonalityId,
+  isPresetId,
+  resolvePersonality,
+  type Personality,
+} from "./personality";
 
 /** Bump to show the first-time guide again to everyone (e.g. after a big update). */
 const GUIDE_VERSION = 1;
@@ -65,10 +75,14 @@ const GUIDE_VERSION = 1;
 // 4.4w: allowed values for the app language and theme (anything else is rejected or ignored).
 const UI_LANGS = ["en", "bg", "fr", "ru"];
 const UI_THEMES = ["light", "dark", "device"];
-function cleanSettings(v: { language?: unknown; theme?: unknown }) {
-  const out: { language?: string; theme?: string } = {};
+function cleanSettings(v: { language?: unknown; theme?: unknown; personality?: unknown; personalityCustom?: unknown }) {
+  const out: { language?: string; theme?: string; personality?: string; personalityCustom?: string } = {};
   if (typeof v.language === "string" && UI_LANGS.includes(v.language)) out.language = v.language;
   if (typeof v.theme === "string" && UI_THEMES.includes(v.theme)) out.theme = v.theme;
+  // 4.2w Custom Personalities: the account default + the one saved custom text.
+  if (isPersonalityId(v.personality)) out.personality = v.personality;
+  const custom = cleanCustom(v.personalityCustom);
+  if (custom) out.personalityCustom = custom;
   return out;
 }
 
@@ -141,9 +155,17 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     // If the read fails, say "seen" so a Firestore hiccup never pops the guide up again.
     // 4.4w: the saved app language and theme are read in the same call (ui_language, ui_theme).
     let readFailed = false;
-    const prof = await db.get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme"]).catch(() => ((readFailed = true), null));
+    // 4.2w: the personality default and custom text come along in the same read.
+    const prof = await db
+      .get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom])
+      .catch(() => ((readFailed = true), null));
     const guideSeen = readFailed ? true : Number(prof?.data?.guide_seen || 0) >= GUIDE_VERSION;
-    const settings = cleanSettings({ language: prof?.data?.ui_language, theme: prof?.data?.ui_theme });
+    const settings = cleanSettings({
+      language: prof?.data?.ui_language,
+      theme: prof?.data?.ui_theme,
+      personality: prof?.data?.[ACCOUNT_FIELDS.id],
+      personalityCustom: prof?.data?.[ACCOUNT_FIELDS.custom],
+    });
     return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, settings, moderation });
   }
   // POST /api/guide/seen — remember the first-time guide was closed. updateMask keeps every other field.
@@ -163,7 +185,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   // as ui_language / ui_theme. updateMask touches only the fields sent; every other field is kept.
   if (pathname === "/api/settings" && method === "PUT") {
     const text = await request.text();
-    if (text.length > 1000) return fail("That's too much.", 413);
+    if (text.length > 2000) return fail("That's too much.", 413); // 4.2w: room for 500 characters of custom personality
     let body: any;
     try {
       body = JSON.parse(text || "{}");
@@ -180,12 +202,36 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       if (!UI_THEMES.includes(body.theme)) return fail("Unknown theme.", 400);
       fields.ui_theme = body.theme;
     }
-    const paths = Object.keys(fields);
+    // 4.2w Custom Personalities: account default (personality) and the saved custom text (personalityCustom, "" clears it).
+    if ("personality" in body) {
+      if (!isPersonalityId(body.personality)) return fail("Unknown personality.", 400);
+      fields[ACCOUNT_FIELDS.id] = body.personality;
+    }
+    const clearCustom = "personalityCustom" in body && typeof body.personalityCustom === "string" && !body.personalityCustom.trim();
+    if ("personalityCustom" in body && !clearCustom) {
+      if (typeof body.personalityCustom !== "string") return fail("Couldn't read those settings.", 400);
+      if (body.personalityCustom.replace(/\s+/g, " ").trim().length > CUSTOM_MAX) return fail(`Keep your personality under ${CUSTOM_MAX} characters.`, 400);
+      const custom = cleanCustom(body.personalityCustom);
+      if (!custom) return fail("Write how Росен should talk first.", 400);
+      fields[ACCOUNT_FIELDS.custom] = custom;
+    }
+    if (fields[ACCOUNT_FIELDS.id] === "custom" && !fields[ACCOUNT_FIELDS.custom] && clearCustom)
+      return fail("Write how Росен should talk first.", 400);
+    // A field listed in the mask but missing from `fields` is deleted (that's how the custom text is cleared).
+    const paths = [...Object.keys(fields), ...(clearCustom ? [ACCOUNT_FIELDS.custom] : [])];
     if (!paths.length) return fail("Nothing to save.", 400);
     await db.commit([
       { update: { name: db.docName(`users/${user.uid}`), fields: toFields(fields) }, updateMask: { fieldPaths: paths } },
     ]);
-    return json({ ok: true, settings: cleanSettings({ language: fields.ui_language, theme: fields.ui_theme }) });
+    return json({
+      ok: true,
+      settings: cleanSettings({
+        language: fields.ui_language,
+        theme: fields.ui_theme,
+        personality: fields[ACCOUNT_FIELDS.id],
+        personalityCustom: fields[ACCOUNT_FIELDS.custom],
+      }),
+    });
   }
 
   // 3.5w Rosen Voice: speech-to-text for signed-in users (guests never reach this point).
@@ -379,7 +425,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return sendMessage(db, env, ctx, user, chatPath, question, [], body.tz, { geo: null, geoState: "", resume: false, notes, answeringPending: true, lang });
   }
 
-  const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send|translate))?$/);
+  const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send|translate|personality))?$/);
   if (!m) return fail("Not found", 404);
   const chatId = m[1];
   const sub = m[2];
@@ -391,7 +437,8 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       chats: docs.map((d) => {
         const title = d.data.title || "New Chat";
         const title_tr = titleFor(title, d.data.title_i18n, lang); // 4.4w fixes: cached title in the app language
-        return { id: d.id, title, updated_at: d.data.updated_at || null, ...(title_tr ? { title_tr } : {}) };
+        const personality = isPersonalityId(d.data[CHAT_FIELD]) ? d.data[CHAT_FIELD] : undefined; // 4.2w per-chat override
+        return { id: d.id, title, updated_at: d.data.updated_at || null, ...(title_tr ? { title_tr } : {}), ...(personality ? { personality } : {}) };
       }),
     });
   }
@@ -440,6 +487,33 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       },
     ]);
     return json({ ok: true });
+  }
+
+  // 4.2w: PUT /api/chats/:id/personality {personality: id | null} — this chat's own personality (null = account default).
+  if (sub === "personality" && method === "PUT") {
+    const raw = await request.text();
+    if (raw.length > 200) return fail("That's too much.", 413);
+    let body: any;
+    try {
+      body = JSON.parse(raw || "{}");
+    } catch {
+      return fail("Couldn't read those settings.", 400);
+    }
+    const value = body?.personality ?? null;
+    if (value !== null && !isPersonalityId(value)) return fail("Unknown personality.", 400);
+    try {
+      await db.commit([
+        {
+          // In the mask but not in fields → the override is removed (back to the account default).
+          update: { name: db.docName(chatPath), fields: toFields(value ? { [CHAT_FIELD]: value } : {}) },
+          updateMask: { fieldPaths: [CHAT_FIELD] },
+          currentDocument: { exists: true },
+        },
+      ]);
+    } catch {
+      return fail("That chat no longer exists.", 404);
+    }
+    return json({ ok: true, personality: value });
   }
 
   // DELETE /api/chats/:id — delete chat, its messages and their attachments
@@ -641,7 +715,7 @@ async function sendMessage(
   const searching = !notesAsk && !live.notes && !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
   const lean = weather || searching;
   if (live.resume && !(weather && live.geo)) return fail("Ask Росен about the weather again.");
-  const [chat, history, memoryDoc, planner] = await Promise.all([
+  const [chat, history, memoryDoc, planner, account] = await Promise.all([
     db.get(chatPath),
     db.query(chatPath, "messages", {
       orderBy: [{ field: "sequence", direction: "DESCENDING" }],
@@ -650,8 +724,14 @@ async function sendMessage(
     }),
     lean ? Promise.resolve(null) : db.get(`users/${user.uid}/memory/profile`),
     lean ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
+    // 4.2w: account personality (two small fields). A failed read just means Classic.
+    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom]).catch(() => null),
   ]);
   if (!chat) return fail("That chat no longer exists.", 404);
+  const personality: Personality = resolvePersonality(
+    { id: account?.data?.[ACCOUNT_FIELDS.id], custom: account?.data?.[ACCOUNT_FIELDS.custom] },
+    chat.data[CHAT_FIELD],
+  );
 
   let past: HistoryMessage[] = history
     .reverse()
@@ -703,7 +783,7 @@ async function sendMessage(
   }
   const alreadyChatting = past.some((p) => p.role === "assistant");
   if (searching) {
-    const system = searchSystemPrompt({ isAdmin: user.isAdmin, alreadyChatting, tz });
+    const system = searchSystemPrompt({ isAdmin: user.isAdmin, alreadyChatting, tz, personality });
     return answer(env, ctx, system, past, content, files, save, after, doneExtra, { search: true, lang: live.lang });
   }
   const system = systemPrompt({
@@ -714,6 +794,7 @@ async function sendMessage(
     live: weather ? await weatherContext(live.geo!, content) : undefined,
     interactive: weather ? undefined : { canPlan: true, kinds: interactiveKinds(content, true), tz },
     notes,
+    personality,
   });
   return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, { lang: live.lang });
 }
@@ -985,8 +1066,15 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
     .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 8000) }));
   if (resume) past = dropLocationReply(past, content);
   if (weather) past = past.slice(-LEAN_HISTORY_LIMIT);
+  // 4.2w: guests pick presets only (no custom text); anything else is Classic.
+  const personality: Personality = { id: isPresetId(body.personality) ? body.personality : "classic" };
   if (searching) {
-    const system = searchSystemPrompt({ isAdmin: false, alreadyChatting: past.some((p) => p.role === "assistant"), tz: typeof body.tz === "string" ? body.tz : undefined });
+    const system = searchSystemPrompt({
+      isAdmin: false,
+      alreadyChatting: past.some((p) => p.role === "assistant"),
+      tz: typeof body.tz === "string" ? body.tz : undefined,
+      personality,
+    });
     return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { search: true, lang });
   }
   const system = systemPrompt({
@@ -997,6 +1085,7 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
     interactive: weather
       ? undefined
       : { canPlan: false, kinds: interactiveKinds(content, false), tz: typeof body.tz === "string" ? body.tz : undefined },
+    personality,
   });
   return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { lang });
 }

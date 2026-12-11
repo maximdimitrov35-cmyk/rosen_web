@@ -33,6 +33,8 @@ import type { UiState, UiValue } from "./blocks";
 import { FastAskBar, FastAskManager, fastAskError, type FastAskLoad } from "./FastAskBar";
 import { STARTER_BUTTONS, type FastAskButton } from "./fastask";
 import { SettingsButton } from "./Settings";
+import { PersonalityChip } from "./PersonalityChip";
+import type { PersonalityId } from "./personality";
 import { useChatTranslation, useTitleTranslation, type Tr } from "./useChatTranslation";
 import type { TLang } from "./translateText";
 import { t, useT, type TKey } from "./i18n";
@@ -42,6 +44,7 @@ interface Chat {
   title: string;
   updated_at: string | null;
   title_tr?: string; // 4.4w fixes: the title in the app language (cached on the server)
+  personality?: PersonalityId; // 4.2w: this chat's own personality (missing = account default)
 }
 /** What to show next to the dots while Rosen works on attached files. */
 function readingLabel(files: Upload[]): string | undefined {
@@ -310,6 +313,14 @@ export default function ChatApp({
   }
 
   const activeChat = chats.find((c) => c.id === activeId);
+
+  // 4.2w: give the open chat its own personality (null = back to the account default).
+  async function setChatPersonality(id: PersonalityId | null) {
+    const chatId = activeId;
+    if (!chatId) return;
+    await api(`/api/chats/${chatId}/personality`, { method: "PUT", body: JSON.stringify({ personality: id }) });
+    setChats((cs) => cs.map((c) => (c.id === chatId ? { ...c, personality: id || undefined } : c)));
+  }
 
   async function refreshChats() {
     try {
@@ -861,6 +872,7 @@ export default function ChatApp({
               )}
             </div>
           </div>
+          {!isGuest && activeId && <PersonalityChip override={activeChat?.personality} onChange={setChatPersonality} />}
           <div className="model-pill"><span className="dot small" /> gpt-oss-120b</div>
           <SettingsButton />
         </header>

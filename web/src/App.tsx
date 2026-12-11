@@ -4,6 +4,7 @@ import { api, auth, loadConfig, publicPost, type Config, type GuestUsage } from 
 import Login from "./Login";
 import ChatApp from "./ChatApp";
 import { adoptAccountPrefs, setPrefsSaver } from "./prefs";
+import { adoptAccountPersonality, loadGuestPersonality, setPersonalitySaver } from "./personality";
 import { useT } from "./i18n";
 
 export interface Me {
@@ -14,7 +15,7 @@ export interface Me {
   /** false = first sign-in, show the guide. Missing (older server) = don't show. */
   guideSeen?: boolean;
   /** 4.4w: saved app language/theme (missing = not chosen yet). */
-  settings?: { language?: string; theme?: string };
+  settings?: { language?: string; theme?: string; personality?: string; personalityCustom?: string };
   moderation: { blocked: boolean; status: string; reason?: string; expires_at?: string | null; message: string; warnings: number; last_warning?: string | null };
 }
 
@@ -74,12 +75,17 @@ export default function App() {
     setMe(null);
     setMeError("");
     setPrefsSaver(null);
-    if (!user) return;
+    setPersonalitySaver(null);
+    if (!user) return loadGuestPersonality(); // 4.2w: guests / signed out use this browser's preset
+
     api<Me>("/api/me")
       .then(async (m) => {
         // The account's language/theme win over this browser's cache; later changes save to the account.
         await adoptAccountPrefs(m.settings).catch(() => {});
         setPrefsSaver((change) => api("/api/settings", { method: "PUT", body: JSON.stringify(change) }));
+        // 4.2w: the account's personality default + custom text; changes save to the account.
+        adoptAccountPersonality(m.settings);
+        setPersonalitySaver((change) => api("/api/settings", { method: "PUT", body: JSON.stringify(change) }));
         setMe(m);
       })
       .catch((e) => setMeError(e.message));

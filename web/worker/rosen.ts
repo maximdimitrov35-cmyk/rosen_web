@@ -1,4 +1,5 @@
 // Rosen's personality and prompt rules, carried over from the Streamlit app (v3.9w).
+import { personalityBlock, searchToneLine, type Personality } from "./personality";
 
 export const MAIN_MODEL = "openai/gpt-oss-120b";
 export const TITLE_MODEL = "openai/gpt-oss-20b";
@@ -154,8 +155,11 @@ export function systemPrompt(opts: {
   live?: string; // live weather data instead of LIVE_INFO_PROMPT
   interactive?: { canPlan: boolean; quiz?: boolean; kinds?: string[]; tz?: string }; // 5.0w interactive chat blocks
   notes?: NotesContext; // 4.0w: Normal notes, only after the user tapped Allow (or a "denied" note)
+  personality?: Personality; // 4.2w: chosen style; goes before the core rules so they always win ("classic" adds nothing)
 }): string {
   let p = ROSEN_PERSONALITY + "\n\n";
+  const style = personalityBlock(opts.personality);
+  if (style) p += style + "\n\n";
   if (opts.isAdmin) p += "CURRENT USER: This is Maxim, your creator.\n\n";
   else
     p +=
@@ -177,7 +181,7 @@ export function systemPrompt(opts: {
 }
 
 /** Short prompt for a web-search reply: no memory, tasks or calendar, so the request stays small. */
-export function searchSystemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean; tz?: string }): string {
+export function searchSystemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean; tz?: string; personality?: Personality }): string {
   let today: string;
   try {
     today = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: opts.tz || "UTC" });
@@ -187,6 +191,8 @@ export function searchSystemPrompt(opts: { isAdmin: boolean; alreadyChatting: bo
   let p =
     "You are Росен AI (Rosen), an AI assistant created by Maxim: confident, practical, straightforward, friendly, " +
     "lightly humorous. Never claim to be human. Default to English unless the user writes in another language.\n\n";
+  const tone = searchToneLine(opts.personality); // 4.2w: one short line for presets only
+  if (tone) p += tone + "\n\n";
   p += opts.isAdmin
     ? "CURRENT USER: This is Maxim, your creator.\n\n"
     : "CURRENT USER: This is NOT Maxim. Never call them Maxim or assume they created you.\n\n";

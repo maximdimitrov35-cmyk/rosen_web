@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { LANGS, useT, type Lang } from "./i18n";
 import { getTheme, onThemeChange, updatePrefs, type ThemeChoice } from "./prefs";
+import {
+  CUSTOM_MAX,
+  PERSONALITY_ICONS,
+  PERSONALITY_IDS,
+  canUseCustom,
+  getPersonality,
+  onPersonalityChange,
+  personalityDesc,
+  personalityName,
+  updatePersonality,
+  type PersonalityId,
+} from "./personality";
 
 /** ⚙️ gear for top bars. Icon-only on phones; opens the Settings panel. */
 export function SettingsButton({ className = "" }: { className?: string }) {
@@ -67,7 +79,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       return;
     }
     if (e.key !== "Tab" || !box.current) return;
-    const items = Array.from(box.current.querySelectorAll<HTMLElement>("button, select")).filter((el) => !(el as HTMLButtonElement).disabled);
+    const items = Array.from(box.current.querySelectorAll<HTMLElement>("button, select, textarea")).filter((el) => !(el as HTMLButtonElement).disabled);
     if (!items.length) return;
     const first = items[0], last = items[items.length - 1];
     if (document.activeElement === box.current) {
@@ -115,10 +127,115 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         </div>
         <p className="muted small settings-hint">{t("settings.deviceHint")}</p>
 
+        <PersonalitySection />
+
         <p className="small settings-status" role="status" aria-live="polite">
           {status === "account" ? t("settings.savedAccount") : status === "device" ? t("settings.savedDevice") : status === "failed" ? t("settings.saveFailed") : ""}
         </p>
       </div>
+    </div>
+  );
+}
+
+/** 4.2w: Rosen's personality (account default; guests: presets in this browser). */
+export function PersonalitySection() {
+  const { t } = useT();
+  const [st, setSt] = useState(getPersonality());
+  const [draft, setDraft] = useState(st.custom);
+  const [editing, setEditing] = useState(false);
+  const [msg, setMsg] = useState<"" | "saved" | "failed" | "empty">("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => onPersonalityChange((s) => setSt(s)), []);
+  useEffect(() => {
+    if (!editing) setDraft(st.custom);
+  }, [st.custom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const custom = canUseCustom();
+  const ids = PERSONALITY_IDS.filter((id) => id !== "custom" || custom);
+  const showEditor = custom && (editing || (st.id === "custom" && !!st.custom));
+
+  async function pick(id: PersonalityId) {
+    setMsg("");
+    if (id === "custom" && !st.custom) {
+      setEditing(true); // nothing saved yet: write it first, Save picks it
+      return;
+    }
+    setBusy(true);
+    try {
+      await updatePersonality({ id });
+      setMsg("saved");
+    } catch {
+      setMsg("failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveCustom() {
+    const text = draft.replace(/\s+/g, " ").trim();
+    if (!text) return setMsg("empty");
+    setBusy(true);
+    setMsg("");
+    try {
+      await updatePersonality({ id: "custom", custom: text });
+      setEditing(false);
+      setMsg("saved");
+    } catch {
+      setMsg("failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="personality-section">
+      <div className="settings-label" id="settings-personality-label">{t("personality.title")}</div>
+      <p className="muted small settings-hint">{t("personality.hint")}</p>
+      <div className="personality-list" role="radiogroup" aria-labelledby="settings-personality-label">
+        {ids.map((id) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={st.id === id}
+            className={`personality-opt ${st.id === id ? "on" : ""}`}
+            disabled={busy}
+            onClick={() => pick(id)}
+          >
+            <span className="personality-icon" aria-hidden="true">{PERSONALITY_ICONS[id]}</span>
+            <span className="personality-text">
+              <span className="personality-name">{personalityName(id)}</span>
+              <span className="personality-desc muted small">{personalityDesc(id)}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {!custom && <p className="muted small settings-hint">{t("personality.guestCustom")}</p>}
+      {showEditor && (
+        <div className="personality-custom">
+          <label className="settings-label" htmlFor="personality-custom">{t("personality.customLabel")}</label>
+          <textarea
+            id="personality-custom"
+            className="personality-textarea"
+            rows={3}
+            maxLength={CUSTOM_MAX}
+            value={draft}
+            placeholder={t("personality.customPlaceholder")}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setEditing(true);
+            }}
+          />
+          <div className="personality-custom-row">
+            <span className="muted small">{t("personality.customCount", { n: draft.length, max: CUSTOM_MAX })}</span>
+            <button type="button" className="btn small" disabled={busy || !draft.trim() || draft.trim() === st.custom} onClick={saveCustom}>
+              {busy ? t("common.saving") : t("common.save")}
+            </button>
+          </div>
+          <p className="muted small settings-hint">{t("personality.customHint")}</p>
+        </div>
+      )}
+      <p className="small settings-status" role="status" aria-live="polite">
+        {msg === "saved" ? t("personality.customSaved") : msg === "failed" ? t("personality.saveFailed") : msg === "empty" ? t("personality.writeFirst") : ""}
+      </p>
     </div>
   );
 }
