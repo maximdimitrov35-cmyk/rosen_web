@@ -1075,3 +1075,37 @@ html[data-theme="light"] .md pre code { color: var(--text); }
   .personality-chip { padding: 6px 9px; }
   .personality-chip-name { display: none; }
 }
+
+/* ---- 4.3w Rosen Pro ---- */
+.pro-badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; line-height: 1; border-radius: 999px; padding: 3px 8px; color: var(--accent-2); background: rgba(167,139,250,.12); border: 1px solid rgba(167,139,250,.4); white-space: nowrap; vertical-align: middle; }
+.pro-lock { color: var(--accent-2); margin: 6px 0; }
+.pro-note { margin: 4px 0 6px; }
+.pro-locked { color: var(--muted); }
+.menu button.pro-locked { color: var(--muted); }
+.personality-opt.pro-locked { opacity: .75; }
+.pro-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.pro-section .memory-open { margin: 4px 0 2px; }
+.pro-admin { margin: 8px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chat-item.pinned .chat-title { font-weight: 600; }
+.pin-mark { font-size: 12px; }
+.versions-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; color: var(--muted); }
+.versions { display: inline-flex; align-items: center; gap: 4px; }
+.versions .link { padding: 2px 6px; font-size: 15px; line-height: 1; }
+.versions .link:disabled { opacity: .35; cursor: default; }
+.regen { padding: 2px 0; }
+.memory-page { padding: 16px; max-width: 760px; width: 100%; margin: 0 auto; box-sizing: border-box; overflow-y: auto; }
+.memory-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; }
+.memory-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.memory-pause { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; min-width: 160px; }
+.memory-paused { color: var(--warn-text); }
+.memory-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.memory-item { display: flex; align-items: flex-start; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; }
+.memory-item.unused { opacity: .6; }
+.memory-item.editing { display: block; }
+.memory-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.memory-item .danger { color: var(--danger); }
+.memory-editor { display: flex; flex-direction: column; gap: 6px; }
+.memory-textarea { width: 100%; box-sizing: border-box; resize: vertical; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px; font: inherit; }
+.memory-editor-row { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
+.memory-editor-row > span { margin-right: auto; }
+.memory-add { margin-top: 6px; }

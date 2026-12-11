@@ -119,12 +119,28 @@ export interface ReplyDone {
   searchFailed?: boolean;
   messageId?: string; // id of the saved reply (signed-in chats), for saving interactive state
   notesPermission?: boolean; // 4.0w: the reply is the "Rosen wants to read your Normal notes" card
+  versions?: number; // 4.3w Rosen Pro: how many versions the regenerated reply has now
+  version?: number; // …and which one is shown (0-based)
 }
 
 /** Sends a message (with optional files) and streams Rosen's reply. */
 export async function sendMessage(chatId: string, content: string, files: Upload[], h: StreamHandlers, live: LiveInfo = {}): Promise<ReplyDone> {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return streamPost(`/api/chats/${chatId}/send`, { content, files, tz, ...live }, await headers(), h);
+}
+
+/** 4.3w Rosen Pro: asks Rosen for another version of its latest reply (streams like a normal reply). */
+export async function regenerateMessage(chatId: string, messageId: string, h: StreamHandlers): Promise<ReplyDone> {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return streamPost(`/api/chats/${chatId}/messages/${messageId}/regenerate`, { tz }, await headers(), h);
+}
+
+/** 4.3w: picks which version of a reply is the real one (the one Rosen remembers). */
+export function pickVersion(chatId: string, messageId: string, index: number) {
+  return api<{ ok: true; version: number; versions: number; content: string }>(`/api/chats/${chatId}/messages/${messageId}/version`, {
+    method: "PATCH",
+    body: JSON.stringify({ index }),
+  });
 }
 
 /** 4.0w: answers the notes card (Allow this once / Allow for the whole chat / Deny) and streams Rosen's answer. */

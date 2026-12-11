@@ -6,6 +6,7 @@ import ChatApp from "./ChatApp";
 import { adoptAccountPrefs, setPrefsSaver } from "./prefs";
 import { adoptAccountPersonality, loadGuestPersonality, setPersonalitySaver } from "./personality";
 import { useT } from "./i18n";
+import { setPro, type Limits, type ProInfo } from "./pro";
 
 export interface Me {
   uid: string;
@@ -16,6 +17,9 @@ export interface Me {
   guideSeen?: boolean;
   /** 4.4w: saved app language/theme (missing = not chosen yet). */
   settings?: { language?: string; theme?: string; personality?: string; personalityCustom?: string };
+  /** 4.3w Rosen Pro (the server decides; missing = older server = free). */
+  pro?: ProInfo;
+  limits?: Limits;
   moderation: { blocked: boolean; status: string; reason?: string; expires_at?: string | null; message: string; warnings: number; last_warning?: string | null };
 }
 
@@ -76,6 +80,7 @@ export default function App() {
     setMeError("");
     setPrefsSaver(null);
     setPersonalitySaver(null);
+    setPro(false); // 4.3w: guests and signed-out visitors never have Pro
     if (!user) return loadGuestPersonality(); // 4.2w: guests / signed out use this browser's preset
 
     api<Me>("/api/me")
@@ -86,6 +91,7 @@ export default function App() {
         // 4.2w: the account's personality default + custom text; changes save to the account.
         adoptAccountPersonality(m.settings);
         setPersonalitySaver((change) => api("/api/settings", { method: "PUT", body: JSON.stringify(change) }));
+        setPro(m.pro?.active === true);
         setMe(m);
       })
       .catch((e) => setMeError(e.message));

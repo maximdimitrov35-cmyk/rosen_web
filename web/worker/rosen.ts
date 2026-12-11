@@ -7,7 +7,7 @@ export const HISTORY_LIMIT = 15;
 export const HISTORY_CHAR_BUDGET = 6000;
 export const RECENT_FULL_MESSAGES = 2;
 export const OLD_MESSAGE_CHAR_LIMIT = 600;
-export const MAX_CHATS = 12;
+export const MAX_CHATS = 12; // free; 4.3w Rosen Pro: 25 (see src/pro.ts)
 
 export const RATE_LIMIT_MESSAGE =
   "😮‍💨 Rosen is catching its breath — too many messages in the last minute. Try again in about a minute.";
@@ -108,7 +108,8 @@ export interface HistoryMessage {
 }
 
 /** Recent chat turns within a character budget (newest kept first), same rules as 3.5.5w. */
-export function trimHistory(messages: HistoryMessage[], limit = HISTORY_LIMIT): HistoryMessage[] {
+/** 4.3w: Rosen Pro passes a longer limit and budget (pro.ts: 30 messages / 12,000 characters). */
+export function trimHistory(messages: HistoryMessage[], limit = HISTORY_LIMIT, budget = HISTORY_CHAR_BUDGET): HistoryMessage[] {
   const recent = messages.slice(-limit);
   const kept: HistoryMessage[] = [];
   let used = 0;
@@ -118,7 +119,7 @@ export function trimHistory(messages: HistoryMessage[], limit = HISTORY_LIMIT): 
     if (position >= RECENT_FULL_MESSAGES && content.length > OLD_MESSAGE_CHAR_LIMIT) {
       content = content.slice(0, OLD_MESSAGE_CHAR_LIMIT).trimEnd() + " …[shortened]";
     }
-    if (kept.length && used + content.length > HISTORY_CHAR_BUDGET) {
+    if (kept.length && used + content.length > budget) {
       used = -1;
       return;
     }

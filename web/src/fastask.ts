@@ -7,7 +7,8 @@ export interface FastAskButton {
   prompt: string; // sent to Rosen as a normal message when tapped, ≤ 500 characters
 }
 
-export const MAX_BUTTONS = 8;
+export const MAX_BUTTONS = 8; // free; 4.3w Rosen Pro: 16 (limitsFor(pro).fastask in pro.ts)
+export const MAX_BUTTONS_PRO = 16;
 export const MAX_LABEL = 30;
 export const MAX_PROMPT = 500;
 /** Firestore: one small doc per user holding the whole ordered list (order = array order). */
@@ -36,9 +37,9 @@ export function newButtonId() {
 export type CleanResult = { ok: true; value: FastAskButton[] } | { ok: false; message: string };
 
 /** Validates a whole list (the save replaces the list). Labels are single-line; prompts may have line breaks. */
-export function cleanButtons(input: unknown): CleanResult {
+export function cleanButtons(input: unknown, max = MAX_BUTTONS): CleanResult {
   if (!Array.isArray(input)) return { ok: false, message: "Something went wrong saving your buttons." };
-  if (input.length > MAX_BUTTONS) return { ok: false, message: `You can have up to ${MAX_BUTTONS} FastAsk buttons.` };
+  if (input.length > max) return { ok: false, message: `You can have up to ${max} FastAsk buttons.` };
   const out: FastAskButton[] = [];
   const seen = new Set<string>();
   for (const raw of input) {
@@ -59,10 +60,10 @@ export function cleanButtons(input: unknown): CleanResult {
 }
 
 /** Reading back from Firestore: drop anything broken instead of failing the whole list. */
-export function readButtons(stored: unknown): FastAskButton[] {
+export function readButtons(stored: unknown, max = MAX_BUTTONS): FastAskButton[] {
   if (!Array.isArray(stored)) return [];
   const out: FastAskButton[] = [];
-  for (const b of stored.slice(0, MAX_BUTTONS)) {
+  for (const b of stored.slice(0, max)) {
     const c = cleanButtons([b]);
     if (c.ok && !out.some((x) => x.id === c.value[0].id)) out.push(c.value[0]);
   }

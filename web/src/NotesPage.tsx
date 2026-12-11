@@ -7,7 +7,8 @@ import { marked } from "marked";
 import { ApiError, type VaultCall } from "./api";
 import { Toasts } from "./TasksPage";
 import { useUndoDelete } from "./planner";
-import { MAX_NOTE_BODY, cleanTags, type Note, type NoteSection } from "./notes";
+import { cleanTags, type Note, type NoteSection } from "./notes";
+import { usePro } from "./ProBits";
 import { dateLocale, getLang, t as tr, useT, type TKey } from "./i18n";
 
 // Server messages (from the Worker / notes.ts) shown in the chosen language when they match exactly.
@@ -52,6 +53,7 @@ interface Draft { id: string | null; title: string; body: string; tags: string; 
 
 export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; onMenu: () => void; onLock: () => void }) {
   const { t, locale } = useT();
+  const noteMax = usePro().limits.noteChars; // 4.3w: 60,000 characters with Rosen Pro, 20,000 without
   const [section, setSection] = useState<NoteSection>("normal");
   const [notes, setNotes] = useState<Record<NoteSection, Note[] | null>>({ normal: null, private: null });
   const [error, setError] = useState("");
@@ -194,7 +196,7 @@ export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; o
               value={draft.body}
               onChange={(e) => setDraft({ ...draft, body: e.target.value })}
               placeholder={t("notes.bodyPh")}
-              maxLength={MAX_NOTE_BODY}
+              maxLength={Math.max(noteMax, draft.body.length)}
               aria-label={t("notes.bodyAria")}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter") save();
@@ -218,7 +220,7 @@ export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; o
           <div className="fin-actions">
             <button className="btn primary" onClick={save} disabled={busy}>{busy ? t("common.saving") : t("notes.saveNote")}</button>
             <button className="btn" onClick={() => setDraft(null)} disabled={busy}>{t("common.cancel")}</button>
-            <span className="muted small">{draft.body.length.toLocaleString(locale ?? "en-US")} / {MAX_NOTE_BODY.toLocaleString(locale ?? "en-US")}</span>
+            <span className="muted small">{draft.body.length.toLocaleString(locale ?? "en-US")} / {noteMax.toLocaleString(locale ?? "en-US")}</span>
           </div>
         </div>
       ) : (

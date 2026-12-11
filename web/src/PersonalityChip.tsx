@@ -9,6 +9,7 @@ import {
   personalityName,
   type PersonalityId,
 } from "./personality";
+import { usePro } from "./ProBits";
 
 /**
  * 4.2w: the chip in the chat top bar. Shows the personality this chat uses and lets the user give
@@ -27,6 +28,7 @@ export function PersonalityChip({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const wrap = useRef<HTMLDivElement>(null);
+  const { pro } = usePro(); // 4.3w: ✍️ Custom is Rosen Pro only
   useEffect(() => onPersonalityChange(setAcct), []);
   useEffect(() => {
     if (!open) return;
@@ -39,9 +41,9 @@ export function PersonalityChip({
     };
   }, [open]);
 
-  const current = effectivePersonality(override, acct);
-  const accountId = effectivePersonality(undefined, acct);
-  const options = PERSONALITY_IDS.filter((id) => id !== "custom" || !!acct.custom);
+  const current = effectivePersonality(override, acct, pro);
+  const accountId = effectivePersonality(undefined, acct, pro);
+  const options = PERSONALITY_IDS.filter((id) => id !== "custom" || (pro && !!acct.custom));
 
   async function choose(id: PersonalityId | null) {
     setBusy(true);
@@ -106,7 +108,11 @@ export function PersonalityChip({
               <span aria-hidden="true">{PERSONALITY_ICONS[id]}</span> {personalityName(id)}
             </button>
           ))}
-          {!acct.custom && <div className="muted small personality-menu-note">{t("personality.customMissing")}</div>}
+          {!pro ? (
+            <div className="small personality-menu-note pro-lock">💎 {t("pro.customLocked")} {t("pro.askShort")}</div>
+          ) : (
+            !acct.custom && <div className="muted small personality-menu-note">{t("personality.customMissing")}</div>
+          )}
           {err && <div className="small personality-menu-err" role="alert">{err}</div>}
         </div>
       )}

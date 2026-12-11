@@ -14,5 +14,6 @@ import notes from "./notes";
 import vault from "./vault";
 import blocks from "./blocks";
 import personality from "./personality";
+import pro from "./pro";
 
-export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality };
+export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro };

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import { SettingsButton } from "./Settings";
 import { dateLocale, t, tp, useT, type TKey } from "./i18n";
+import { ProBadge } from "./ProBits";
 
 type Status = "active" | "suspended" | "banned";
 interface AdminUser {
@@ -18,6 +19,7 @@ interface AdminUser {
   last_warning: string | null;
   reason: string | null;
   expires_at: string | null;
+  pro?: boolean; // 4.3w Rosen Pro
 }
 interface LogEntry {
   id: string;
@@ -48,14 +50,17 @@ const FILTER_LABEL: Record<(typeof FILTERS)[number], TKey> = {
   warned: "admin.filterWarned",
   suspended: "admin.filterSuspended",
   banned: "admin.filterBanned",
+  pro: "pro.filterPro",
 };
 const LOG_LABEL: Record<string, TKey> = {
   warning: "admin.logWarning",
   "temporary suspension": "admin.logSuspension",
   "permanent ban": "admin.logBan",
   unban: "admin.logUnban",
+  "pro granted": "pro.logGranted",
+  "pro removed": "pro.logRemoved",
 };
-const FILTERS = ["all", "warned", "suspended", "banned"] as const;
+const FILTERS = ["all", "warned", "suspended", "banned", "pro"] as const;
 const DAY_CHIPS = [1, 3, 7, 14, 30, 90, 180, 365];
 
 const fmt = (iso: string | null) =>
@@ -125,6 +130,7 @@ export default function AdminPage({ onBack, onMenu }: { onBack: () => void; onMe
       if (filter === "warned") return u.warnings > 0;
       if (filter === "suspended") return u.status === "suspended";
       if (filter === "banned") return u.status === "banned";
+      if (filter === "pro") return u.pro === true;
       return true;
     });
   }, [users, q, filter]);
@@ -135,6 +141,7 @@ export default function AdminPage({ onBack, onMenu }: { onBack: () => void; onMe
       warned: users.filter((u) => u.warnings > 0).length,
       suspended: users.filter((u) => u.status === "suspended").length,
       banned: users.filter((u) => u.status === "banned").length,
+      pro: users.filter((u) => u.pro === true).length,
     }),
     [users],
   );
@@ -303,6 +310,7 @@ function UserRow({
         <div className="user-text">
           <div className="user-email">
             {u.email || t("admin.noEmail")} {u.isAdmin && <span className="badge admin">{t("admin.badgeAdmin")}</span>}
+            {u.pro && <> <ProBadge /></>}
           </div>
           <div className="muted small">
             {u.name ? `${u.name} · ` : ""}{t("admin.lastSignIn", { when: ago(u.lastLogin) })}
@@ -317,6 +325,8 @@ function UserRow({
           <div className="muted small">{t("admin.joined", { date: fmt(u.created), last: fmt(u.lastLogin) })}</div>
           {u.reason && <div className="small"><strong>{t("admin.currentReason")}</strong> {u.reason}</div>}
           {u.last_warning && <div className="small"><strong>{t("admin.latestWarning")}</strong> {u.last_warning}</div>}
+
+          <ProToggle u={u} onUpdated={(nu, msg) => { onUpdated(nu, msg); setHistory(null); api<{ log: LogEntry[] }>(`/api/admin/users/${u.uid}/actions`).then((d) => setHistory(d.log)).catch(() => {}); }} />
 
           {locked ? (
             <p className="muted small">{t("admin.adminsLocked")}</p>
@@ -380,6 +390,34 @@ function UserRow({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** 4.3w Rosen Pro: give / remove Pro (admins too, including yourself — it can't lock anyone out). Logged. */
+function ProToggle({ u, onUpdated }: { u: AdminUser; onUpdated: (u: AdminUser, msg: string) => void }) {
+  useT();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function toggle() {
+    setBusy(true);
+    setErr("");
+    try {
+      const data = await api<{ user: AdminUser }>(`/api/admin/users/${u.uid}/pro`, { method: "POST", body: JSON.stringify({ pro: !u.pro }) });
+      onUpdated(data.user, t(data.user.pro ? "pro.adminGranted" : "pro.adminRevoked", { who: u.email || u.uid }));
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="pro-admin">
+      <button type="button" className={`pill ${u.pro ? "on" : ""}`} disabled={busy} onClick={toggle}>
+        {busy ? t("common.saving") : u.pro ? t("pro.adminRevoke") : t("pro.adminGrant")}
+      </button>
+      {u.isAdmin && <span className="muted small"> {t("pro.adminSelf")}</span>}
+      {err && <p className="error small">{err}</p>}
     </div>
   );
 }

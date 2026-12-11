@@ -16,7 +16,11 @@ import {
   DOC_MODEL,
   type Upload,
 } from "./media";
-import { applyAction, listUsers, recentLog, userHistory } from "./admin";
+import { applyAction, listUsers, recentLog, setUserPro, userHistory } from "./admin";
+import { proState, readPro, type ProState } from "./pro";
+import { handleMemory, memoryForChat, MEMORY_DOC } from "./memory";
+import { saveMemoriesFrom } from "./memorysave";
+import { PRO_FIELD_LIST, PRO_LIMITS, pinnedFirst, proInfo, limitsFor } from "../src/pro";
 import {
   createEvent,
   createTask,
@@ -49,12 +53,12 @@ import {
 } from "./hashpass";
 import {
   MAIN_MODEL,
-  MAX_CHATS,
   RATE_LIMIT_MESSAGE,
   TITLE_MODEL,
   searchSystemPrompt,
   systemPrompt,
-  trimHistory,
+  trimHistory as trimHistoryTo,
+  HISTORY_LIMIT,
   type HistoryMessage,
   type NotesContext,
 } from "./rosen";
@@ -157,7 +161,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     let readFailed = false;
     // 4.2w: the personality default and custom text come along in the same read.
     const prof = await db
-      .get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom])
+      .get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST])
       .catch(() => ((readFailed = true), null));
     const guideSeen = readFailed ? true : Number(prof?.data?.guide_seen || 0) >= GUIDE_VERSION;
     const settings = cleanSettings({
@@ -166,7 +170,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       personality: prof?.data?.[ACCOUNT_FIELDS.id],
       personalityCustom: prof?.data?.[ACCOUNT_FIELDS.custom],
     });
-    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, settings, moderation });
+    // 4.3w Rosen Pro: the server's answer is the only one that counts (same read, no extra cost).
+    const pro = proInfo(prof?.data);
+    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, settings, moderation, pro, limits: limitsFor(pro.active) });
   }
   // POST /api/guide/seen — remember the first-time guide was closed. updateMask keeps every other field.
   if (pathname === "/api/guide/seen" && method === "POST") {
@@ -217,6 +223,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     }
     if (fields[ACCOUNT_FIELDS.id] === "custom" && !fields[ACCOUNT_FIELDS.custom] && clearCustom)
       return fail("Write how Росен should talk first.", 400);
+    // 4.3w: ✍️ Custom is a Rosen Pro feature. Choosing it or saving new text needs Pro; clearing is always allowed.
+    if ((fields[ACCOUNT_FIELDS.id] === "custom" || fields[ACCOUNT_FIELDS.custom]) && !(await readPro(db, user.uid)).pro)
+      return fail("Custom personalities are a Rosen Pro feature.", 403, { pro: true });
     // A field listed in the mask but missing from `fields` is deleted (that's how the custom text is cleared).
     const paths = [...Object.keys(fields), ...(clearCustom ? [ACCOUNT_FIELDS.custom] : [])];
     if (!paths.length) return fail("Nothing to save.", 400);
@@ -270,7 +279,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const body = method === "GET" || method === "DELETE" ? {} : ((await request.json().catch(() => ({}))) as Record<string, any>);
     const r = vault[1] === "finance"
       ? await handleFinance(db, user.uid, method, vault[2] || "", url, body)
-      : await handleNotes(db, user.uid, method, vault[2] || "", url, body);
+      : await handleNotes(db, user.uid, method, vault[2] || "", url, body, method === "POST" || method === "PATCH" ? (await readPro(db, user.uid)).limits : undefined);
     return new Response(JSON.stringify(r.body), {
       status: r.status,
       headers: {
@@ -287,7 +296,13 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     if (!user.isAdmin) return fail("You do not have permission to access User Management.", 403);
     if (pathname === "/api/admin/users" && method === "GET") return json({ users: await listUsers(db, env) });
     if (pathname === "/api/admin/log" && method === "GET") return json({ log: await recentLog(db) });
-    const am = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]{1,128})\/(actions|action)$/);
+    const am = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]{1,128})\/(actions|action|pro)$/);
+    // 4.3w: POST /api/admin/users/:uid/pro {pro: true|false, reason?} — grant / remove Rosen Pro (logged).
+    if (am && am[2] === "pro" && method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+      const r = await setUserPro(db, env, user, am[1], body);
+      return r.ok ? json({ user: r.user }) : fail(r.message, r.status);
+    }
     if (am && am[2] === "actions" && method === "GET") return json({ log: await userHistory(db, am[1]) });
     if (am && am[2] === "action" && method === "POST") {
       const body = (await request.json().catch(() => ({}))) as Record<string, any>;
@@ -310,7 +325,24 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         return fail("Something went wrong saving your buttons.");
       }
     }
-    const r = await handleFastAsk(db, user.uid, method, body);
+    const r = await handleFastAsk(db, user.uid, method, body, (await readPro(db, user.uid)).limits.fastask);
+    return json(r.body, r.status);
+  }
+
+  // 4.3w Rosen Pro: 🧠 Memory Manager (list + delete + pause for everyone; add/edit = Pro).
+  const mem = pathname.match(/^\/api\/memory(\/delete|\/paused)?$/);
+  if (mem) {
+    let body: any = {};
+    if (method !== "GET") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 40_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+    }
+    const r = await handleMemory(db, user.uid, method, mem[1] || "", body, await readPro(db, user.uid));
     return json(r.body, r.status);
   }
 
@@ -425,7 +457,21 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return sendMessage(db, env, ctx, user, chatPath, question, [], body.tz, { geo: null, geoState: "", resume: false, notes, answeringPending: true, lang });
   }
 
-  const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send|translate|personality))?$/);
+  // 4.3w Rosen Pro — conversation branching.
+  // POST /api/chats/:id/messages/:mid/regenerate (Pro) · PATCH /api/chats/:id/messages/:mid/version {index} (anyone with versions)
+  const br = pathname.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/messages\/([A-Za-z0-9_-]+)\/(regenerate|version)$/);
+  if (br && br[3] === "regenerate" && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { tz?: string };
+    const pro = await readPro(db, user.uid);
+    if (!pro.pro) return fail("Regenerate is a Rosen Pro feature.", 403, { pro: true });
+    return regenerate(db, env, ctx, user, `${chatsPath}/chats/${br[1]}`, br[2], body.tz, pro, lang);
+  }
+  if (br && br[3] === "version" && method === "PATCH") {
+    const body = (await request.json().catch(() => ({}))) as { index?: unknown };
+    return pickVersion(db, `${chatsPath}/chats/${br[1]}/messages/${br[2]}`, body.index);
+  }
+
+  const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send|translate|personality|pin))?$/);
   if (!m) return fail("Not found", 404);
   const chatId = m[1];
   const sub = m[2];
@@ -438,8 +484,16 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         const title = d.data.title || "New Chat";
         const title_tr = titleFor(title, d.data.title_i18n, lang); // 4.4w fixes: cached title in the app language
         const personality = isPersonalityId(d.data[CHAT_FIELD]) ? d.data[CHAT_FIELD] : undefined; // 4.2w per-chat override
-        return { id: d.id, title, updated_at: d.data.updated_at || null, ...(title_tr ? { title_tr } : {}), ...(personality ? { personality } : {}) };
-      }),
+        const pinned = d.data.pinned === true; // 4.3w Rosen Pro: pinned chats
+        return {
+          id: d.id,
+          title,
+          updated_at: d.data.updated_at || null,
+          ...(title_tr ? { title_tr } : {}),
+          ...(personality ? { personality } : {}),
+          ...(pinned ? { pinned: true, pinned_at: d.data.pinned_at || null } : {}),
+        };
+      }).sort(pinnedFirst),
     });
   }
 
@@ -451,11 +505,14 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // POST /api/chats — new chat (8-chat limit, same as Streamlit)
   if (!chatId && method === "POST") {
-    const count = await db.count(chatsPath, "chats");
-    if (count >= MAX_CHATS) {
+    // 4.3w: 25 chats with Rosen Pro, 12 without. After Pro ends, chats over 12 are kept; new ones wait until under 12.
+    const [count, pro] = await Promise.all([db.count(chatsPath, "chats"), readPro(db, user.uid)]);
+    const maxChats = pro.limits.chats;
+    if (count >= maxChats) {
       return fail(
-        `⚠️ Uncle Росен says: You have reached the maximum limit of ${MAX_CHATS} active chats! Please delete an old or unused conversation before starting a new one.`,
+        `⚠️ Uncle Росен says: You have reached the maximum limit of ${maxChats} active chats! Please delete an old or unused conversation before starting a new one.`,
         409,
+        { limit: maxChats, pro: pro.pro },
       );
     }
     const id = db.newId();
@@ -501,6 +558,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     }
     const value = body?.personality ?? null;
     if (value !== null && !isPersonalityId(value)) return fail("Unknown personality.", 400);
+    if (value === "custom" && !(await readPro(db, user.uid)).pro) return fail("Custom personalities are a Rosen Pro feature.", 403, { pro: true });
     try {
       await db.commit([
         {
@@ -514,6 +572,33 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       return fail("That chat no longer exists.", 404);
     }
     return json({ ok: true, personality: value });
+  }
+
+  // 4.3w Rosen Pro: PUT /api/chats/:id/pin {pinned} — pinning needs Pro (max 5); unpinning always works.
+  // After Pro ends, pins stay (and stay on top) but no new ones can be added.
+  if (sub === "pin" && method === "PUT") {
+    const body = (await request.json().catch(() => ({}))) as { pinned?: unknown };
+    if (typeof body.pinned !== "boolean") return fail("That doesn't look right.");
+    if (body.pinned) {
+      const pro = await readPro(db, user.uid);
+      if (!pro.pro) return fail("Pinned chats are a Rosen Pro feature.", 403, { pro: true });
+      const pins = await db.query(chatsPath, "chats", { where: { field: "pinned", equals: true }, select: ["pinned"], limit: 50 });
+      if (!pins.some((d) => d.id === chatId) && pins.length >= pro.limits.pins) return fail(`You can pin up to ${pro.limits.pins} chats.`, 409);
+    }
+    try {
+      await db.commit([
+        {
+          // Unpin: both fields in the mask, none in fields → removed.
+          update: { name: db.docName(chatPath), fields: toFields(body.pinned ? { pinned: true } : {}) },
+          updateMask: { fieldPaths: ["pinned", "pinned_at"] },
+          currentDocument: { exists: true },
+          updateTransforms: body.pinned ? [serverTime("pinned_at")] : [],
+        },
+      ]);
+    } catch {
+      return fail("That chat no longer exists.", 404);
+    }
+    return json({ ok: true, pinned: body.pinned });
   }
 
   // DELETE /api/chats/:id — delete chat, its messages and their attachments
@@ -534,7 +619,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const docs = await db.query(chatPath, "messages", {
       orderBy: [{ field: "sequence", direction: "ASCENDING" }],
       limit: 500,
-      select: ["role", "content", "type", "sequence", "sources", "attachment_count", "ui_state", "i18n"], // image bytes load separately
+      select: ["role", "content", "type", "sequence", "sources", "attachment_count", "ui_state", "i18n", "versions", "version"], // image bytes load separately
     });
     return json({
       messages: docs.map((d) => ({
@@ -547,6 +632,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         attachments: Number(d.data.attachment_count || 0),
         sources: Array.isArray(d.data.sources) ? d.data.sources : [],
         ui_state: d.data.ui_state && typeof d.data.ui_state === "object" && !Array.isArray(d.data.ui_state) ? d.data.ui_state : {},
+        ...versionInfo(d.data), // 4.3w: ‹ 1/2 › when Rosen's reply has regenerated versions
       })),
     });
   }
@@ -719,27 +805,45 @@ async function sendMessage(
     db.get(chatPath),
     db.query(chatPath, "messages", {
       orderBy: [{ field: "sequence", direction: "DESCENDING" }],
-      limit: 15,
+      limit: HISTORY_LIMIT,
       select: ["role", "content", "sequence", "type"],
     }),
-    lean ? Promise.resolve(null) : db.get(`users/${user.uid}/memory/profile`),
+    lean ? Promise.resolve(null) : db.get(MEMORY_DOC(user.uid), ["items", "paused"]),
     lean ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
     // 4.2w: account personality (two small fields). A failed read just means Classic.
-    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom]).catch(() => null),
+    // 4.3w: the Pro fields come along in the same read (a failed read = free, Classic).
+    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST]).catch(() => null),
   ]);
   if (!chat) return fail("That chat no longer exists.", 404);
+  const pro = proState(account?.data);
+  const lim = pro.limits;
+  if (!lean && lim.history > HISTORY_LIMIT && history.length === HISTORY_LIMIT) {
+    // 4.3w Rosen Pro: longer chats — read the next older messages too (free users never pay for these reads).
+    const lastSeq = Number(history[history.length - 1].data.sequence);
+    if (Number.isInteger(lastSeq)) {
+      const older = await db
+        .query(chatPath, "messages", {
+          orderBy: [{ field: "sequence", direction: "DESCENDING" }],
+          startAfter: [{ integerValue: String(lastSeq) }],
+          limit: lim.history - HISTORY_LIMIT,
+          select: ["role", "content", "sequence", "type"],
+        })
+        .catch(() => []);
+      history.push(...older);
+    }
+  }
   const personality: Personality = resolvePersonality(
     { id: account?.data?.[ACCOUNT_FIELDS.id], custom: account?.data?.[ACCOUNT_FIELDS.custom] },
     chat.data[CHAT_FIELD],
+    pro.pro,
   );
 
   let past: HistoryMessage[] = history
     .reverse()
     .filter((d) => (d.data.role === "user" || d.data.role === "assistant") && d.data.type !== "notes_permission")
     .map((d) => ({ role: d.data.role, content: String(d.data.content || "") }));
-  const memory = (Array.isArray(memoryDoc?.data.items) ? memoryDoc!.data.items : [])
-    .filter((s: unknown) => typeof s === "string" && s.trim())
-    .slice(0, 30);
+  // 4.3w: 30 memories (60 with Pro); none while memory is paused in the Memory Manager.
+  const memory = memoryForChat(memoryDoc?.data, lim.memory);
 
   if (live.resume) past = dropLocationReply(past, content);
   else if (live.answeringPending) {
@@ -770,8 +874,11 @@ async function sendMessage(
   const after = isFirstMessage && !live.resume && !live.answeringPending ? () => generateTitle(db, env, chatPath, content) : undefined;
   // The saved reply's id goes back in the final "done" line, so the browser can save ticks / quiz answers on it.
   const doneExtra: Record<string, unknown> = {};
+  // 4.3w: automatic memory saving after a normal text reply (not weather/search/files/pictures/notes paths).
+  const memoryEligible = !lean && !files.length && !notes && !live.resume && !live.answeringPending && !isImageRequest(content);
   const save = async (full: string, seconds: number | null, image?: string, sources?: Source[]) => {
     if (full.trim() || image) doneExtra.messageId = await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image, sources });
+    if (memoryEligible && full.trim() && !image) ctx.waitUntil(saveMemoriesFrom(db, env, user.uid, content, lim.memory));
   };
   if (weather && !live.geo) {
     // Same reply as Streamlit; it's saved like any other answer.
@@ -796,7 +903,10 @@ async function sendMessage(
     notes,
     personality,
   });
-  return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, { lang: live.lang });
+  return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, {
+    lang: live.lang,
+    hist: lim,
+  });
 }
 
 interface LiveOpts {
@@ -876,9 +986,11 @@ async function answer(
   save: (full: string, seconds: number | null, image?: string, sources?: Source[]) => Promise<void>,
   after?: () => Promise<void>,
   extraDone: Record<string, unknown> = {},
-  opts: { search?: boolean; lang?: WLang } = {},
+  opts: { search?: boolean; lang?: WLang; hist?: { history: number; historyChars: number } } = {},
 ): Promise<Response> {
   const lang = opts.lang || "en";
+  // 4.3w: Rosen Pro sends a longer history (30 messages / 12,000 characters instead of 15 / 6,000).
+  const trimHistory = (m: HistoryMessage[]) => trimHistoryTo(m, opts.hist?.history, opts.hist?.historyChars);
   if (after) ctx.waitUntil(after());
   const started = Date.now();
   const seconds = () => Math.round((Date.now() - started) / 100) / 10;
@@ -970,11 +1082,13 @@ async function streamReply(
   opts: { model?: string; extra?: Record<string, unknown>; lang?: WLang } = {},
 ): Promise<Response> {
   const started = Date.now();
-  const groq = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-    body: JSON.stringify({ model: opts.model || MAIN_MODEL, messages, stream: true, ...(opts.extra || {}) }),
-  });
+  const call = (extra: Record<string, unknown>) =>
+    fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: opts.model || MAIN_MODEL, messages, stream: true, ...extra }),
+    });
+  const groq = await call(opts.extra || {});
 
   if (!groq.ok || !groq.body) {
     const reply = groq.status === 429 ? RATE_LIMIT_MESSAGE : "Rosen couldn't answer this time. Please try again.";
@@ -1123,4 +1237,147 @@ async function generateTitle(db: Firestore, env: Env, chatPath: string, firstMes
   } catch (err) {
     console.error("Title error", err);
   }
+}
+
+// ---------------------------------------------------------------------------
+// 4.3w Rosen Pro helpers
+
+
+
+interface Version {
+  content: string;
+  timing: number | null;
+}
+function readVersions(v: unknown): Version[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((x) => x && typeof x === "object" && typeof (x as any).content === "string")
+    .map((x: any) => ({ content: String(x.content), timing: x.timing == null ? null : Number(x.timing) }))
+    .slice(0, PRO_LIMITS.versions);
+}
+/** {versions: n, version: i} for a message with regenerated versions (nothing for normal messages). */
+function versionInfo(d: Record<string, any>) {
+  const list = readVersions(d.versions);
+  if (list.length < 2) return {};
+  const i = Number(d.version);
+  return { versions: list.length, version: Number.isInteger(i) && i >= 0 && i < list.length ? i : list.length - 1 };
+}
+
+/**
+ * POST /api/chats/:id/messages/:mid/regenerate — Rosen Pro. Only Rosen's latest plain-text reply
+ * (not pictures, file answers, web searches, weather or the notes card). Asks again with the same
+ * history and question, streams the new answer, and stores it as another version on the same message
+ * (max 5). The new version becomes the chosen one (content), so it's what Rosen sees from now on.
+ */
+async function regenerate(
+  db: Firestore,
+  env: Env,
+  ctx: ExecutionContext,
+  user: User,
+  chatPath: string,
+  messageId: string,
+  tz: string | undefined,
+  pro: ProState,
+  lang: WLang,
+) {
+  const lim = pro.limits;
+  const [chat, recent, memoryDoc, planner, account] = await Promise.all([
+    db.get(chatPath),
+    db.query(chatPath, "messages", {
+      orderBy: [{ field: "sequence", direction: "DESCENDING" }],
+      limit: lim.history + 2,
+      select: ["role", "content", "sequence", "type", "sources", "attachment_count", "versions", "version", "timing"],
+    }),
+    db.get(MEMORY_DOC(user.uid), ["items", "paused"]).catch(() => null),
+    plannerContext(db, user.uid, tz).catch(() => ""),
+    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom]).catch(() => null),
+  ]);
+  if (!chat) return fail("That chat no longer exists.", 404);
+  const [latest, question, ...older] = recent;
+  const plainUser = (d: typeof latest | undefined) =>
+    !!d && d.data.role === "user" && (d.data.type || "text") === "text" && !Number(d.data.attachment_count || 0);
+  const q = String(question?.data.content || "");
+  const reply = String(latest?.data.content || "");
+  const ok =
+    latest &&
+    latest.id === messageId &&
+    latest.data.role === "assistant" &&
+    (latest.data.type || "text") === "text" &&
+    !(Array.isArray(latest.data.sources) && latest.data.sources.length) &&
+    !reply.startsWith("Generated image:") &&
+    !isLocationReply(reply) &&
+    plainUser(question) &&
+    older[0]?.data.type !== "notes_permission" && // answered after the notes card: the notes aren't re-read
+    !isNotesRequest(q) &&
+    !isWeatherQuestion(q, false) &&
+    !isSearchQuestion(q, false) &&
+    !isImageRequest(q) &&
+    !imageEditPrompt(q, undefined);
+  if (!ok) return fail("Only Rosen's latest reply can be regenerated.", 409);
+  const versions = readVersions(latest.data.versions);
+  if (!versions.length) versions.push({ content: reply, timing: latest.data.timing == null ? null : Number(latest.data.timing) });
+  if (versions.length >= lim.versions) return fail(`This reply already has ${lim.versions} versions.`, 409);
+
+  const past: HistoryMessage[] = older
+    .reverse()
+    .filter((d) => (d.data.role === "user" || d.data.role === "assistant") && d.data.type !== "notes_permission")
+    .map((d) => ({ role: d.data.role, content: String(d.data.content || "") }));
+  const personality = resolvePersonality(
+    { id: account?.data?.[ACCOUNT_FIELDS.id], custom: account?.data?.[ACCOUNT_FIELDS.custom] },
+    chat.data[CHAT_FIELD],
+    pro.pro,
+  );
+  const system = systemPrompt({
+    isAdmin: user.isAdmin,
+    alreadyChatting: past.some((p) => p.role === "assistant"),
+    memory: memoryForChat(memoryDoc?.data, lim.memory),
+    planner,
+    interactive: { canPlan: true, kinds: interactiveKinds(q, true), tz },
+    personality,
+  });
+  const messages = [{ role: "system", content: system }, ...trimHistoryTo([...past, { role: "user", content: q }], lim.history, lim.historyChars)];
+  const doneExtra: Record<string, unknown> = { messageId };
+  const onDone = async (full: string, seconds: number | null) => {
+    if (!full.trim()) return; // a failed / empty answer is not kept as a version
+    const list = [...versions, { content: full, timing: seconds }].slice(0, lim.versions);
+    await db.commit([
+      {
+        update: {
+          name: db.docName(`${chatPath}/messages/${messageId}`),
+          fields: toFields({ content: full, timing: seconds, versions: list as any, version: list.length - 1, ui_state: {} }),
+        },
+        // i18n in the mask but not in fields → the old cached translation is dropped.
+        updateMask: { fieldPaths: ["content", "timing", "versions", "version", "ui_state", "i18n"] },
+        currentDocument: { exists: true },
+      },
+    ]);
+    doneExtra.versions = list.length;
+    doneExtra.version = list.length - 1;
+  };
+  return streamReply(env, ctx, messages, onDone, undefined, doneExtra, { lang });
+}
+
+/**
+ * PATCH /api/chats/:id/messages/:mid/version {index} — pick which version of a reply is the real one
+ * (it becomes `content`, so Rosen sees it in the history). Works without Pro too: flipping between
+ * versions that already exist costs nothing. Interactive state (ticks, quiz answers) starts fresh.
+ */
+async function pickVersion(db: Firestore, msgPath: string, index: unknown) {
+  const msg = await db.get(msgPath, ["versions", "version"]);
+  if (!msg) return fail("That message no longer exists.", 404);
+  const list = readVersions(msg.data.versions);
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= list.length) return fail("That version doesn't exist.");
+  try {
+    await db.commit([
+      {
+        update: { name: msg.name, fields: toFields({ content: list[i].content, timing: list[i].timing, version: i, ui_state: {} }) },
+        updateMask: { fieldPaths: ["content", "timing", "version", "ui_state", "i18n"] },
+        currentDocument: { updateTime: msg.updateTime },
+      },
+    ]);
+  } catch {
+    return fail("That message no longer exists.", 404);
+  }
+  return json({ ok: true, version: i, versions: list.length, content: list[i].content });
 }

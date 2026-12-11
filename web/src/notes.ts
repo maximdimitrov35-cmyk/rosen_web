@@ -34,10 +34,10 @@ export function cleanTags(v: unknown): string[] {
   return out;
 }
 
-export function cleanNote(body: any): { ok: true; value: Pick<Note, "title" | "body" | "tags" | "pinned"> } | { ok: false; message: string } {
+export function cleanNote(body: any, maxBody = MAX_NOTE_BODY): { ok: true; value: Pick<Note, "title" | "body" | "tags" | "pinned"> } | { ok: false; message: string } {
   const title = clean(body?.title, 120).replace(/[\r\n]+/g, " ").trim();
-  const text = clean(body?.body, MAX_NOTE_BODY + 1);
-  if (text.length > MAX_NOTE_BODY) return { ok: false, message: `Notes can be up to ${MAX_NOTE_BODY.toLocaleString("en-US")} characters.` };
+  const text = clean(body?.body, maxBody + 1);
+  if (text.length > maxBody) return { ok: false, message: `Notes can be up to ${maxBody.toLocaleString("en-US")} characters.` };
   if (!title && !text.trim()) return { ok: false, message: "Write something first." };
   return { ok: true, value: { title, body: text, tags: cleanTags(body?.tags), pinned: body?.pinned === true } };
 }

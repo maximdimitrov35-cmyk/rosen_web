@@ -53,8 +53,9 @@ export interface Personality {
  * Which personality this message uses. Chat override (if set) beats the account default.
  * "custom" without saved custom text falls back to classic.
  */
-export function resolvePersonality(account: { id?: unknown; custom?: unknown }, chatOverride?: unknown): Personality {
-  const custom = cleanCustom(account.custom);
+export function resolvePersonality(account: { id?: unknown; custom?: unknown }, chatOverride?: unknown, allowCustom = true): Personality {
+  // 4.3w: ✍️ Custom is a Rosen Pro feature. Without Pro the saved text is kept but not used (→ Classic).
+  const custom = allowCustom ? cleanCustom(account.custom) : "";
   const pick = isPersonalityId(chatOverride) ? chatOverride : isPersonalityId(account.id) ? account.id : DEFAULT_PERSONALITY;
   if (pick === "custom") return custom ? { id: "custom", custom } : { id: "classic" };
   return { id: pick };

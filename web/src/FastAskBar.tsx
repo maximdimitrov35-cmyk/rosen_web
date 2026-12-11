@@ -1,7 +1,7 @@
 // 4.1w FastAsk: a row of quick-ask chips above the message box + a small manager to make your own.
 // Tapping a chip sends its prompt to Rosen straight away (it never goes into the message box).
 import { useEffect, useRef, useState } from "react";
-import { MAX_BUTTONS, MAX_LABEL, MAX_PROMPT, STARTER_BUTTONS, charLength, cleanButtons, moveButton, newButtonId, type FastAskButton } from "./fastask";
+import { MAX_BUTTONS, MAX_BUTTONS_PRO, MAX_LABEL, MAX_PROMPT, STARTER_BUTTONS, charLength, cleanButtons, moveButton, newButtonId, type FastAskButton } from "./fastask";
 import { t, tp, useT, type TKey } from "./i18n";
 
 export type FastAskLoad = "loading" | "ready" | "error";
@@ -69,7 +69,15 @@ export function FastAskManager({
   onRetry,
   onClose,
   onSignUp,
+  max = MAX_BUTTONS,
+  hidden = 0,
+  pro = false,
 }: {
+  /** 4.3w Rosen Pro: 16 buttons with Pro, 8 without (the server says which). */
+  max?: number;
+  /** Buttons saved on Pro that the free limit doesn't show (kept, never deleted). */
+  hidden?: number;
+  pro?: boolean;
   buttons: FastAskButton[];
   guest: boolean;
   load: FastAskLoad;
@@ -132,7 +140,7 @@ export function FastAskManager({
     const next = draft.id
       ? buttons.map((b) => (b.id === draft.id ? (same(b) ? b : { ...b, label: draft.label, prompt: draft.prompt }) : b))
       : [...buttons, { id: newButtonId(), label: draft.label, prompt: draft.prompt }];
-    const c = cleanButtons(next);
+    const c = cleanButtons(next, max);
     if (!c.ok) return setFormError(fastAskError(c.message));
     setFormError("");
     if (await save(c.value)) setDraft(null);
@@ -153,10 +161,10 @@ export function FastAskManager({
     const next = buttons.slice();
     next.splice(Math.min(undo.index, next.length), 0, undo.button);
     setUndo(null);
-    if (next.length <= MAX_BUTTONS) save(next);
+    if (next.length <= max) save(next);
   }
 
-  const full = buttons.length >= MAX_BUTTONS;
+  const full = buttons.length >= max;
 
   return (
     <div className="fa-scrim" onClick={onClose}>
@@ -223,9 +231,11 @@ export function FastAskManager({
         )}
         {canEdit && !draft && (
           <button type="button" className="btn fa-add" disabled={full} onClick={() => { setFormError(""); setDraft({ id: null, label: "", prompt: "" }); }}>
-            {full ? tp("fastask.full", MAX_BUTTONS) : t("fastask.add")}
+            {full ? tp("fastask.full", max) : t("fastask.add")}
           </button>
         )}
+        {canEdit && !pro && full && <p className="pro-lock small" role="note">💎 {t("pro.fastaskMore", { n: MAX_BUTTONS_PRO })}</p>}
+        {canEdit && hidden > 0 && <p className="muted small">{tp("pro.fastaskHidden", hidden)}</p>}
 
         {saveError && <p className="fa-error small" role="alert">{saveError}</p>}
         {undo && (

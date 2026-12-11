@@ -1,6 +1,7 @@
 // 4.0w Notes API (behind the Hash Pass, checked in index.ts) + the one door Rosen's chat has to notes.
 import { Firestore, serverTime, toFields, type Doc } from "./firestore";
-import { MAX_NOTES, NOTE_COLLECTION, cleanNote, cleanTags, isSection, notesForPrompt, type Note, type NoteSection } from "../src/notes";
+import { MAX_NOTE_BODY, MAX_NOTES, NOTE_COLLECTION, cleanNote, cleanTags, isSection, notesForPrompt, type Note, type NoteSection } from "../src/notes";
+import { MAX_LIMITS } from "../src/pro";
 
 type Reply = { status: number; body: unknown };
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -22,21 +23,28 @@ async function countAll(db: Firestore, uid: string) {
   return a + b;
 }
 
-export async function handleNotes(db: Firestore, uid: string, method: string, path: string, url: URL, body: any): Promise<Reply> {
+/** 4.3w: Pro users get bigger notes and more of them (index.ts passes limitsFor(pro)). */
+export interface NoteLimits {
+  noteChars: number;
+  notes: number;
+}
+const FREE_NOTE_LIMITS: NoteLimits = { noteChars: MAX_NOTE_BODY, notes: MAX_NOTES };
+
+export async function handleNotes(db: Firestore, uid: string, method: string, path: string, url: URL, body: any, limits: NoteLimits = FREE_NOTE_LIMITS): Promise<Reply> {
   const base = `users/${uid}`;
   // GET /api/notes?section=normal|private
   if (path === "" && method === "GET") {
     const section = url.searchParams.get("section");
     if (!isSection(section)) return no("Pick Normal or Private.");
-    const docs = await db.query(base, NOTE_COLLECTION[section], { select: FIELDS, orderBy: [{ field: "updated_at", direction: "DESCENDING" }], limit: MAX_NOTES });
+    const docs = await db.query(base, NOTE_COLLECTION[section], { select: FIELDS, orderBy: [{ field: "updated_at", direction: "DESCENDING" }], limit: MAX_LIMITS.notes } /* 4.3w: list everything, even after Pro ends */);
     return ok({ notes: docs.map((d) => toNote(d, section)) });
   }
   // POST /api/notes {section, title, body, tags, pinned}
   if (path === "" && method === "POST") {
     if (!isSection(body?.section)) return no("Pick Normal or Private.");
-    const c = cleanNote(body);
+    const c = cleanNote(body, limits.noteChars);
     if (!c.ok) return no(c.message);
-    if ((await countAll(db, uid)) >= MAX_NOTES) return no(`You've reached ${MAX_NOTES.toLocaleString("en-US")} notes. Delete some first.`, 409);
+    if ((await countAll(db, uid)) >= limits.notes) return no(`You've reached ${limits.notes.toLocaleString("en-US")} notes. Delete some first.`, 409);
     const id = db.newId();
     await db.commit([
       {
@@ -60,7 +68,10 @@ export async function handleNotes(db: Firestore, uid: string, method: string, pa
       const old = await db.get(docPath);
       if (!old) return no("That note no longer exists.", 404);
       const merged = { ...toNote(old, section), ...body };
-      const c = cleanNote(merged);
+      // 4.3w: a note written on Pro stays editable after Pro ends only if it fits the free size,
+      // unless the body isn't being changed (then it's kept as it is: title / tags / pin / move still work).
+      const keepsBody = !("body" in (body || {})) || body.body === old.data.body;
+      const c = cleanNote(merged, keepsBody ? Math.max(limits.noteChars, String(old.data.body || "").length) : limits.noteChars);
       if (!c.ok) return no(c.message);
       const target: NoteSection = isSection(body?.move_to) ? body.move_to : section;
       if (target !== section) {

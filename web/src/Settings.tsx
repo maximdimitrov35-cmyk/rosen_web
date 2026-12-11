@@ -13,6 +13,8 @@ import {
   updatePersonality,
   type PersonalityId,
 } from "./personality";
+import { ProBadge, usePro } from "./ProBits";
+import { getPro } from "./pro";
 
 /** ⚙️ gear for top bars. Icon-only on phones; opens the Settings panel. */
 export function SettingsButton({ className = "" }: { className?: string }) {
@@ -129,6 +131,8 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
 
         <PersonalitySection />
 
+        {canUseCustom() && <ProSection onClose={onClose} />}
+
         <p className="small settings-status" role="status" aria-live="polite">
           {status === "account" ? t("settings.savedAccount") : status === "device" ? t("settings.savedDevice") : status === "failed" ? t("settings.saveFailed") : ""}
         </p>
@@ -150,11 +154,18 @@ export function PersonalitySection() {
     if (!editing) setDraft(st.custom);
   }, [st.custom]); // eslint-disable-line react-hooks/exhaustive-deps
   const custom = canUseCustom();
+  const { pro } = usePro(); // 4.3w: ✍️ Custom is a Rosen Pro feature (presets stay free)
   const ids = PERSONALITY_IDS.filter((id) => id !== "custom" || custom);
-  const showEditor = custom && (editing || (st.id === "custom" && !!st.custom));
+  const showEditor = custom && pro && (editing || (st.id === "custom" && !!st.custom));
+  const shownId = st.id === "custom" && !pro ? "classic" : st.id;
+  const [locked, setLocked] = useState(false);
 
   async function pick(id: PersonalityId) {
     setMsg("");
+    if (id === "custom" && !getPro()) {
+      setLocked(true); // free: show the Pro note instead (the server would say no too)
+      return;
+    }
     if (id === "custom" && !st.custom) {
       setEditing(true); // nothing saved yet: write it first, Save picks it
       return;
@@ -195,20 +206,25 @@ export function PersonalitySection() {
             key={id}
             type="button"
             role="radio"
-            aria-checked={st.id === id}
-            className={`personality-opt ${st.id === id ? "on" : ""}`}
+            aria-checked={shownId === id}
+            className={`personality-opt ${shownId === id ? "on" : ""} ${id === "custom" && !pro ? "pro-locked" : ""}`}
             disabled={busy}
             onClick={() => pick(id)}
           >
             <span className="personality-icon" aria-hidden="true">{PERSONALITY_ICONS[id]}</span>
             <span className="personality-text">
-              <span className="personality-name">{personalityName(id)}</span>
+              <span className="personality-name">{personalityName(id)}{id === "custom" && !pro && <> <ProBadge /></>}</span>
               <span className="personality-desc muted small">{personalityDesc(id)}</span>
             </span>
           </button>
         ))}
       </div>
       {!custom && <p className="muted small settings-hint">{t("personality.guestCustom")}</p>}
+      {custom && !pro && (locked || !!st.custom) && (
+        <p className="small settings-hint pro-lock" role="note">
+          💎 {st.custom ? t("pro.customKept") : t("pro.customLocked")} {t("pro.askShort")}
+        </p>
+      )}
       {showEditor && (
         <div className="personality-custom">
           <label className="settings-label" htmlFor="personality-custom">{t("personality.customLabel")}</label>
@@ -236,6 +252,32 @@ export function PersonalitySection() {
       <p className="small settings-status" role="status" aria-live="polite">
         {msg === "saved" ? t("personality.customSaved") : msg === "failed" ? t("personality.saveFailed") : msg === "empty" ? t("personality.writeFirst") : ""}
       </p>
+    </div>
+  );
+}
+
+/** 4.3w: Rosen Pro status (signed in only) + the 🧠 Memory Manager entry. No prices, ever. */
+export function ProSection({ onClose }: { onClose?: () => void }) {
+  const { t } = useT();
+  const { pro } = usePro();
+  return (
+    <div className="pro-section">
+      <div className="settings-label">{t("pro.settingsTitle")}</div>
+      <p className="small settings-hint">
+        {pro ? <><ProBadge /> {t("pro.statusOn")}</> : t("pro.statusOff")}
+      </p>
+      {!pro && <p className="muted small settings-hint">{t("pro.perks")} {t("pro.askShort")}</p>}
+      <button
+        type="button"
+        className="btn small memory-open"
+        onClick={() => {
+          window.dispatchEvent(new CustomEvent("rosen:open-memory"));
+          onClose?.();
+        }}
+      >
+        {t("pro.memOpen")}
+      </button>
+      <p className="muted small settings-hint">{t("pro.memOpenHint")}</p>
     </div>
   );
 }

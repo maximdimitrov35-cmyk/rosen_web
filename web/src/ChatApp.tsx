@@ -10,7 +10,9 @@ import {
   api,
   loadSavedAttachments,
   loadSavedImage,
+  pickVersion,
   prepareFile,
+  regenerateMessage,
   saveUiState,
   sendGuestMessage,
   sendMessage,
@@ -38,6 +40,9 @@ import type { PersonalityId } from "./personality";
 import { useChatTranslation, useTitleTranslation, type Tr } from "./useChatTranslation";
 import type { TLang } from "./translateText";
 import { t, useT, type TKey } from "./i18n";
+import MemoryPage from "./MemoryPage";
+import { ProBadge, usePro } from "./ProBits";
+import { FREE_LIMITS, canRegenerate, pinnedFirst } from "./pro";
 
 interface Chat {
   id: string;
@@ -45,7 +50,10 @@ interface Chat {
   updated_at: string | null;
   title_tr?: string; // 4.4w fixes: the title in the app language (cached on the server)
   personality?: PersonalityId; // 4.2w: this chat's own personality (missing = account default)
+  pinned?: boolean; // 4.3w Rosen Pro: pinned at the top of the list
+  pinned_at?: string | null;
 }
+
 /** What to show next to the dots while Rosen works on attached files. */
 function readingLabel(files: Upload[]): string | undefined {
   if (!files.length) return undefined;
@@ -87,9 +95,11 @@ interface Message {
   savedId?: string; // Firestore id of the saved reply (for saving ticks/quiz answers)
   ui?: UiState; // interactive state: checklist ticks, quiz answers, "added" buttons
   tr?: Tr; // 4.4w fixes: cached translation into the app language (from the server)
+  versions?: number; // 4.3w Rosen Pro: regenerated versions of this reply (≥ 2 when present)
+  version?: number; // which version is shown (0-based)
 }
 
-const MAX_CHATS = 12;
+
 const VOICE_MAX_SECONDS = 120;
 const VOICE_MAX_BYTES = 10 * 1024 * 1024;
 const canRecord = () =>
@@ -172,7 +182,20 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault">("chat");
+  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory">("chat");
+  // 4.3w Rosen Pro: limits follow the server's answer in /api/me (guests: free, and no Pro features).
+  const { pro, limits } = usePro();
+  const maxChats = isGuest ? FREE_LIMITS.chats : limits.chats;
+  useEffect(() => {
+    const open = () => {
+      if (isGuest) return;
+      setView("memory");
+      setSidebarOpen(false);
+      setMenuFor(null);
+    };
+    window.addEventListener("rosen:open-memory", open);
+    return () => window.removeEventListener("rosen:open-memory", open);
+  }, [isGuest]);
   const fileRef = useRef<HTMLInputElement>(null);
   // First-time guide: signed in → once per account (server remembers), guests → once per browser.
   const [guideOpen, setGuideOpen] = useState(() => (guest ? !guestGuideSeen() : me.guideSeen === false));
@@ -341,12 +364,14 @@ export default function ChatApp({
   const [faButtons, setFaButtons] = useState<FastAskButton[]>(isGuest ? STARTER_BUTTONS : []);
   const [faLoad, setFaLoad] = useState<FastAskLoad>(isGuest ? "ready" : "loading");
   const [faOpen, setFaOpen] = useState(false);
+  const [faMeta, setFaMeta] = useState<{ limit?: number; hidden: number }>({ hidden: 0 }); // 4.3w: 16 with Pro, 8 without
   const faGood = useRef<FastAskButton[]>(faButtons); // last list the server accepted
   const faChain = useRef<Promise<unknown>>(Promise.resolve()); // saves go out one at a time, in order
   async function loadFastAsk() {
     setFaLoad("loading");
     try {
-      const data = await api<{ buttons: FastAskButton[] }>("/api/fastask");
+      const data = await api<{ buttons: FastAskButton[]; limit?: number; hidden?: number }>("/api/fastask");
+      setFaMeta({ limit: data.limit, hidden: data.hidden || 0 });
       faGood.current = data.buttons;
       setFaButtons(data.buttons);
       setFaLoad("ready");
@@ -356,13 +381,14 @@ export default function ChatApp({
   }
   useEffect(() => {
     if (!isGuest) loadFastAsk();
-  }, []);
+  }, [pro]); // 4.3w: Pro on/off changes how many buttons show
   function saveFastAsk(next: FastAskButton[]): Promise<boolean> {
     if (isGuest) return Promise.resolve(false);
     setFaButtons(next); // show it straight away
     const run = faChain.current.then(async () => {
       try {
-        const data = await api<{ buttons: FastAskButton[] }>("/api/fastask", { method: "PUT", body: JSON.stringify({ buttons: next }) });
+        const data = await api<{ buttons: FastAskButton[]; limit?: number; hidden?: number }>("/api/fastask", { method: "PUT", body: JSON.stringify({ buttons: next }) });
+        setFaMeta({ limit: data.limit, hidden: data.hidden || 0 });
         faGood.current = data.buttons;
         return true;
       } catch (e: any) {
@@ -660,6 +686,56 @@ export default function ChatApp({
     }
   }
 
+  // ---- 4.3w Rosen Pro: pinned chats ----
+  async function setPinned(id: string, pinned: boolean) {
+    setMenuFor(null);
+    if (pinned && !pro) return setError(t("pro.askMaxim"));
+    const before = chats;
+    setChats((cs) => cs.map((c) => (c.id === id ? { ...c, pinned: pinned || undefined, pinned_at: pinned ? new Date().toISOString() : null } : c)));
+    try {
+      await api(`/api/chats/${id}/pin`, { method: "PUT", body: JSON.stringify({ pinned }) });
+    } catch (e: any) {
+      setChats(before);
+      setError(e.message);
+    }
+  }
+
+  // ---- 4.3w Rosen Pro: conversation branching (‹ 1/2 › versions of Rosen's reply) ----
+  async function regenerate(m: Message) {
+    const chatId = activeId;
+    if (!chatId || !m.savedId || sending) return;
+    if (!pro) return setError(t("pro.askMaxim"));
+    const id = m.id;
+    const prev = { content: m.content, ui: m.ui, versions: m.versions, version: m.version };
+    setError("");
+    setSending(true);
+    liveIds.current.add(id); // the new version is already in the user's language
+    setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, content: "", streaming: true, ui: {}, tr: undefined } : x)));
+    try {
+      const done = await regenerateMessage(chatId, m.savedId, replyHandlers(id));
+      setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, streaming: false, versions: done.versions ?? x.versions, version: done.version ?? x.version } : x)));
+    } catch (e: any) {
+      setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, ...prev, streaming: false } : x)));
+      setError(e.message);
+    } finally {
+      setSending(false);
+    }
+  }
+  async function flipVersion(m: Message, dir: -1 | 1) {
+    const chatId = activeId;
+    if (!chatId || !m.savedId || !m.versions || sending) return;
+    const cur = m.version ?? m.versions - 1;
+    const next = cur + dir;
+    if (next < 0 || next >= m.versions) return;
+    try {
+      const r = await pickVersion(chatId, m.savedId, next);
+      liveIds.current.add(m.id);
+      setMessages((ms) => ms.map((x) => (x.id === m.id ? { ...x, content: r.content, version: r.version, versions: r.versions, ui: {}, tr: undefined } : x)));
+    } catch {
+      setError(t("pro.versionFailed"));
+    }
+  }
+
   async function saveRename() {
     if (!renaming) return;
     const title = renaming.title.trim();
@@ -775,12 +851,14 @@ export default function ChatApp({
           </div>
         ) : (
           <>
-        <div className="section-label">{t("chat.chatsLabel")} <span className="count" translate="no" key={`count-${chats.length}`}>{`${chats.length}/${MAX_CHATS}`}</span></div>
+        <div className="section-label">{t("chat.chatsLabel")} <span className="count" translate="no" key={`count-${chats.length}`}>{`${chats.length}/${maxChats}`}</span></div>
+          {!pro && chats.length > maxChats && <p className="muted small pad pro-note">{t("pro.overLimit", { n: maxChats })}</p>}
+          {!pro && chats.length === maxChats && <p className="small pad pro-lock">💎 {t("pro.chatsFull", { n: 25 })}</p>}
           <div className="chat-list">
             {chatsLoading && [0, 1, 2].map((i) => <div key={i} className="skeleton" />)}
             {!chatsLoading && chats.length === 0 && <p className="muted small pad">{t("chat.noChats")}</p>}
-            {chats.map((c) => (
-              <div key={c.id} className={`chat-item ${c.id === activeId ? "active" : ""}`}>
+            {[...chats].sort(pinnedFirst).map((c) => (
+              <div key={c.id} className={`chat-item ${c.id === activeId ? "active" : ""} ${c.pinned ? "pinned" : ""}`}>
                 {renaming?.id === c.id ? (
                   <input
                     className="rename"
@@ -795,6 +873,7 @@ export default function ChatApp({
                   />
                 ) : (
                   <button className="chat-title" onClick={() => openChat(c.id)} title={chatTitle(c)}>
+                    {c.pinned && <span className="pin-mark" aria-label={t("pro.pinned")}>📌 </span>}
                     {chatTitle(c)}
                   </button>
                 )}
@@ -804,6 +883,13 @@ export default function ChatApp({
                 {menuFor === c.id && (
                   <div className="menu">
                     <button onClick={() => { setRenaming({ id: c.id, title: c.title }); setMenuFor(null); }}>{t("chat.rename")}</button>
+                    {c.pinned ? (
+                      <button onClick={() => setPinned(c.id, false)}>{t("pro.unpin")}</button>
+                    ) : pro ? (
+                      <button onClick={() => setPinned(c.id, true)}>{t("pro.pin")}</button>
+                    ) : (
+                      <button className="pro-locked" title={t("pro.askMaxim")} onClick={() => setPinned(c.id, true)}>{t("pro.pinLocked")}</button>
+                    )}
                     {confirmDelete === c.id ? (
                       <button className="danger" onClick={() => doDelete(c.id)}>{t("chat.confirmDelete")}</button>
                     ) : (
@@ -819,7 +905,7 @@ export default function ChatApp({
         <div className="account">
           <div className="avatar">{initials || "?"}</div>
           <div className="account-text">
-            <div className="account-name">{me.name || firstName}</div>
+            <div className="account-name">{me.name || firstName}{pro && !isGuest && <> <ProBadge /></>}</div>
             <div className="account-email">{isGuest ? t("chat.notSignedIn") : me.email}</div>
           </div>
           <button className="link small" onClick={onSignOut}>{isGuest ? t("chat.leave") : t("common.signOut")}</button>
@@ -851,6 +937,8 @@ export default function ChatApp({
           <TasksPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "calendar" && !isGuest ? (
           <CalendarPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
+        ) : view === "memory" && !isGuest ? (
+          <MemoryPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "vault" && !isGuest ? (
           <VaultPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : (
@@ -904,7 +992,7 @@ export default function ChatApp({
             </div>
           )}
           {messagesLoading && <div className="center-inline"><div className="spinner" /></div>}
-          {messages.map((m) => (
+          {messages.map((m, mi) => (
             <div key={m.id} className={`msg ${m.role}`}>
               {m.role === "assistant" && <div className="msg-avatar">Р</div>}
               <div className="bubble">
@@ -937,6 +1025,26 @@ export default function ChatApp({
                   )
                 ) : (
                   <div className="plain">{tx.textFor(m)}</div>
+                )}
+                {!isGuest && m.role === "assistant" && !m.streaming && ((m.versions || 0) > 1 || canRegenerate(messages, mi)) && (
+                  <div className="versions-row">
+                    {(m.versions || 0) > 1 && (
+                      <span className="versions" role="group" aria-label={t("pro.versionPicked", { i: (m.version ?? m.versions! - 1) + 1, n: m.versions! })}>
+                        <button type="button" className="link small" aria-label={t("pro.prevVersion")} disabled={sending || (m.version ?? m.versions! - 1) <= 0} onClick={() => flipVersion(m, -1)}>‹</button>
+                        <span className="small" translate="no">{t("pro.versionOf", { i: (m.version ?? m.versions! - 1) + 1, n: m.versions! })}</span>
+                        <button type="button" className="link small" aria-label={t("pro.nextVersion")} disabled={sending || (m.version ?? m.versions! - 1) >= m.versions! - 1} onClick={() => flipVersion(m, 1)}>›</button>
+                      </span>
+                    )}
+                    {canRegenerate(messages, mi) && (pro ? (
+                      <button type="button" className="link small regen" disabled={sending || (m.versions || 1) >= limits.versions} title={t("pro.regenerateLabel")} aria-label={t("pro.regenerateLabel")} onClick={() => regenerate(m)}>
+                        {t("pro.regenerate")}
+                      </button>
+                    ) : (
+                      <button type="button" className="link small regen pro-locked" title={t("pro.askMaxim")} onClick={() => regenerate(m)}>
+                        {t("pro.regenLocked")}
+                      </button>
+                    ))}
+                  </div>
                 )}
                 {m.sources && m.sources.length > 0 && (
                   <div className="sources">
@@ -1086,6 +1194,9 @@ export default function ChatApp({
           onRetry={loadFastAsk}
           onClose={() => setFaOpen(false)}
           onSignUp={isGuest ? onSignOut : undefined}
+          max={faMeta.limit || (pro ? limits.fastask : FREE_LIMITS.fastask)}
+          hidden={faMeta.hidden}
+          pro={pro}
         />
       )}
     </div>

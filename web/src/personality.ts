@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import { getPro } from "./pro";
 
 /** 4.2w Custom Personalities (browser side). The server re-checks everything. */
 export const PERSONALITY_IDS = ["classic", "friendly", "professional", "funny", "tutor", "short", "custom"] as const;
@@ -45,6 +46,8 @@ export function setPersonalitySaver(f: Saver | null) {
   saver = f;
 }
 export const canUseCustom = () => saver !== null;
+/** 4.3w: ✍️ Custom works only with Rosen Pro (the saved text is kept either way). */
+export const customActive = () => saver !== null && getPro();
 
 /** Guests / signed out: the preset saved in this browser (custom isn't available without an account). */
 export function readGuestPersonality(): PresetId {
@@ -103,7 +106,8 @@ export async function updatePersonality(change: { id?: PersonalityId; custom?: s
 }
 
 /** What a chat actually uses: its own choice, else the account default ("custom" without text → classic). */
-export function effectivePersonality(chatOverride: unknown, s: PersonalityState = state): PersonalityId {
+export function effectivePersonality(chatOverride: unknown, s: PersonalityState = state, pro = getPro()): PersonalityId {
   const pick = isPersonalityId(chatOverride) ? chatOverride : s.id;
-  return pick === "custom" && !s.custom ? "classic" : pick;
+  // 4.3w: without Rosen Pro a saved custom personality is kept but not used (Classic instead), like the server.
+  return pick === "custom" && (!s.custom || !pro) ? "classic" : pick;
 }

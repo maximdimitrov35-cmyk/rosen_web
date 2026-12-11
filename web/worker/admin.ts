@@ -4,6 +4,8 @@
 //   user_moderation/{uid}/actions/*  — one immutable audit entry per action
 import { adminEmails, type User } from "./auth";
 import { Firestore, accessToken, serverTime, toFields, type Env } from "./firestore";
+import { PRO_FIELD_LIST, isProActive } from "../src/pro";
+import { setProFlag } from "./pro";
 
 export const ACTIONS = ["warning", "temporary suspension", "permanent ban", "unban"] as const;
 export type ModAction = (typeof ACTIONS)[number];
@@ -21,6 +23,8 @@ export interface AdminUser {
   last_warning: string | null;
   reason: string | null;
   expires_at: string | null;
+  /** 4.3w: Rosen Pro is on for this account right now. */
+  pro: boolean;
 }
 
 export interface LogEntry {
@@ -45,7 +49,7 @@ function effective(d: Record<string, any>) {
   return status as AdminUser["status"];
 }
 
-function shape(acct: any, mod: Record<string, any>, admins: string[]): AdminUser {
+function shape(acct: any, mod: Record<string, any>, admins: string[], pro = false): AdminUser {
   const email = String(acct.email || "").toLowerCase();
   const status = effective(mod);
   return {
@@ -61,6 +65,7 @@ function shape(acct: any, mod: Record<string, any>, admins: string[]): AdminUser
     last_warning: mod.last_warning || null,
     reason: status === "active" ? null : mod.reason || null,
     expires_at: status === "suspended" ? mod.expires_at || null : null,
+    pro,
   };
 }
 
@@ -87,9 +92,12 @@ export async function listUsers(db: Firestore, env: Env): Promise<AdminUser[]> {
     select: ["status", "warnings", "last_warning", "reason", "expires_at"],
   });
   const byUid = new Map(mods.map((d) => [d.id, d.data]));
+  // 4.3w: who has Rosen Pro (one query, only the Pro fields of users/{uid}).
+  const profiles = await db.query("", "users", { limit: 3000, select: PRO_FIELD_LIST }).catch(() => []);
+  const proUids = new Set(profiles.filter((d) => isProActive(d.data)).map((d) => d.id));
   const admins = adminEmails(env);
   return accounts
-    .map((a) => shape(a, byUid.get(String(a.localId)) || {}, admins))
+    .map((a) => shape(a, byUid.get(String(a.localId)) || {}, admins, proUids.has(String(a.localId))))
     .sort((a, b) => (b.lastLogin || "").localeCompare(a.lastLogin || ""));
 }
 
@@ -217,6 +225,53 @@ export async function applyAction(
     },
   ]);
 
-  const after = (await db.get(path))?.data || {};
-  return { ok: true, user: shape(acct, after, adminEmails(env)) };
+  const [after, prof] = await Promise.all([db.get(path), db.get(`users/${targetUid}`, PRO_FIELD_LIST).catch(() => null)]);
+  return { ok: true, user: shape(acct, after?.data || {}, adminEmails(env), isProActive(prof?.data)) };
+}
+
+/**
+ * 4.3w Rosen Pro: an admin turns Pro on or off for an account (POST /api/admin/users/:uid/pro {pro, reason?}).
+ * Admins may give themselves Pro (Max testing his own account) — unlike moderation, this can't lock anyone out.
+ * Logged like a moderation action ("pro granted" / "pro removed") so it shows in the actions log, and
+ * user_moderation/{uid}.updated_at is bumped so the recent log picks it up. It never touches status.
+ */
+export async function setUserPro(
+  db: Firestore,
+  env: Env,
+  admin: User,
+  targetUid: string,
+  body: { pro?: unknown; reason?: unknown },
+): Promise<{ ok: true; user: AdminUser } | { ok: false; status: number; message: string }> {
+  if (typeof body.pro !== "boolean") return { ok: false, status: 400, message: "Choose Pro on or off." };
+  const reason = String(body.reason || "").trim().slice(0, 500);
+  const acct = await lookup(env, targetUid);
+  if (!acct) return { ok: false, status: 404, message: "That account no longer exists." };
+  const targetEmail = String(acct.email || "");
+  await setProFlag(db, targetUid, { on: body.pro, source: "admin", by: admin.email });
+  const path = `user_moderation/${targetUid}`;
+  await db.commit([
+    {
+      update: { name: db.docName(path), fields: toFields({ uid: targetUid, email: targetEmail }) },
+      updateMask: { fieldPaths: ["uid", "email"] },
+      updateTransforms: [serverTime("updated_at")],
+    },
+    {
+      update: {
+        name: db.docName(`${path}/actions/${db.newId()}`),
+        fields: toFields({
+          action: body.pro ? "pro granted" : "pro removed",
+          reason: reason || (body.pro ? "Rosen Pro turned on by an admin." : "Rosen Pro turned off by an admin."),
+          target_uid: targetUid,
+          target_email: targetEmail,
+          admin_uid: admin.uid,
+          admin_email: admin.email,
+          duration_days: null,
+        }),
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [serverTime("created_at")],
+    },
+  ]);
+  const [mod, prof] = await Promise.all([db.get(path), db.get(`users/${targetUid}`, PRO_FIELD_LIST)]);
+  return { ok: true, user: shape(acct, mod?.data || {}, adminEmails(env), isProActive(prof?.data)) };
 }
