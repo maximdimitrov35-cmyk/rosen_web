@@ -13,7 +13,7 @@ import {
   updatePersonality,
   type PersonalityId,
 } from "./personality";
-import { ProBadge, usePro } from "./ProBits";
+import { GetProButton, ProBadge, openPortal, useBilling, usePro, useUpsell } from "./ProBits";
 import { getPro } from "./pro";
 
 /** ⚙️ gear for top bars. Icon-only on phones; opens the Settings panel. */
@@ -155,6 +155,7 @@ export function PersonalitySection() {
   }, [st.custom]); // eslint-disable-line react-hooks/exhaustive-deps
   const custom = canUseCustom();
   const { pro } = usePro(); // 4.3w: ✍️ Custom is a Rosen Pro feature (presets stay free)
+  const upsell = useUpsell();
   const ids = PERSONALITY_IDS.filter((id) => id !== "custom" || custom);
   const showEditor = custom && pro && (editing || (st.id === "custom" && !!st.custom));
   const shownId = st.id === "custom" && !pro ? "classic" : st.id;
@@ -222,7 +223,7 @@ export function PersonalitySection() {
       {!custom && <p className="muted small settings-hint">{t("personality.guestCustom")}</p>}
       {custom && !pro && (locked || !!st.custom) && (
         <p className="small settings-hint pro-lock" role="note">
-          💎 {st.custom ? t("pro.customKept") : t("pro.customLocked")} {t("pro.askShort")}
+          💎 {st.custom ? t("pro.customKept") : t("pro.customLocked")} {upsell(t("pro.askShort"))} <GetProButton />
         </p>
       )}
       {showEditor && (
@@ -258,15 +259,54 @@ export function PersonalitySection() {
 
 /** 4.3w: Rosen Pro status (signed in only) + the 🧠 Memory Manager entry. No prices, ever. */
 export function ProSection({ onClose }: { onClose?: () => void }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const { pro } = usePro();
+  const billing = useBilling();
+  const upsell = useUpsell();
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [portalErr, setPortalErr] = useState("");
+  // 4.3w payments: renewal / end date of a Stripe subscription (Stripe's period end, not Rosen's grace time).
+  const date = billing.periodEnd ? new Date(billing.periodEnd).toLocaleDateString(locale ?? "en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+  const viaStripe = pro && billing.hasCustomer && billing.status && billing.status !== "canceled";
   return (
     <div className="pro-section">
       <div className="settings-label">{t("pro.settingsTitle")}</div>
       <p className="small settings-hint">
         {pro ? <><ProBadge /> {t("pro.statusOn")}</> : t("pro.statusOff")}
       </p>
-      {!pro && <p className="muted small settings-hint">{t("pro.perks")} {t("pro.askShort")}</p>}
+      {viaStripe && billing.status === "payment_failed" && <p className="small settings-hint error">{t("pro.paymentFailed")}</p>}
+      {viaStripe && date && billing.status !== "payment_failed" && (
+        <p className="muted small settings-hint">{billing.cancelAtPeriodEnd ? t("pro.endsOn", { date }) : t("pro.renewsOn", { date })}</p>
+      )}
+      {pro && !viaStripe && billing.enabled && !billing.hasCustomer && <p className="muted small settings-hint">{t("pro.viaAdmin")}</p>}
+      {billing.enabled && billing.hasCustomer && (
+        <p className="settings-hint">
+          <button
+            type="button"
+            className="btn small manage-sub"
+            disabled={portalBusy}
+            onClick={async () => {
+              setPortalBusy(true);
+              setPortalErr("");
+              try {
+                await openPortal();
+              } catch (e: any) {
+                setPortalErr(e?.status && e?.message ? e.message : t("pro.checkoutFailed"));
+                setPortalBusy(false);
+              }
+            }}
+          >
+            {portalBusy ? t("pro.opening") : t("pro.manage")}
+          </button>
+          {portalErr && <span className="error small" role="alert"> {portalErr}</span>}
+        </p>
+      )}
+      {!pro && (
+        <p className="muted small settings-hint">
+          {t("pro.perks")} {upsell(t("pro.askShort"))}
+        </p>
+      )}
+      {!pro && <GetProButton className="settings-hint get-pro-block" />}
       <button
         type="button"
         className="btn small memory-open"

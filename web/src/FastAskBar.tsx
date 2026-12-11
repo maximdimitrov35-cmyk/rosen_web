@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_BUTTONS, MAX_BUTTONS_PRO, MAX_LABEL, MAX_PROMPT, STARTER_BUTTONS, charLength, cleanButtons, moveButton, newButtonId, type FastAskButton } from "./fastask";
 import { t, tp, useT, type TKey } from "./i18n";
+import { ProLock } from "./ProBits";
 
 export type FastAskLoad = "loading" | "ready" | "error";
 
@@ -234,7 +235,7 @@ export function FastAskManager({
             {full ? tp("fastask.full", max) : t("fastask.add")}
           </button>
         )}
-        {canEdit && !pro && full && <p className="pro-lock small" role="note">💎 {t("pro.fastaskMore", { n: MAX_BUTTONS_PRO })}</p>}
+        {canEdit && !pro && full && <ProLock text={t("pro.fastaskMore", { n: MAX_BUTTONS_PRO })} />}
         {canEdit && hidden > 0 && <p className="muted small">{tp("pro.fastaskHidden", hidden)}</p>}
 
         {saveError && <p className="fa-error small" role="alert">{saveError}</p>}

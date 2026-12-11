@@ -11,6 +11,8 @@ export interface Config {
   authDomain: string;
   projectId: string;
   configured: boolean;
+  /** 4.3w: Stripe payments are set up on the Worker (missing = older server = off). */
+  payments?: boolean;
 }
 
 let app: FirebaseApp | null = null;

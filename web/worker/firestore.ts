@@ -14,6 +14,11 @@ export interface Env {
   GROQ_API_KEY: string;
   GOOGLE_API_KEY?: string;
   FIREBASE_SERVICE_ACCOUNT: string;
+  // 4.3w Rosen Pro payments (Stripe). Missing = payments off; the app keeps the "ask Maxim" text.
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PRICE_ID?: string;
+  APP_URL?: string;
 }
 
 type Json = null | boolean | number | string | Date | Bytes | Json[] | { [k: string]: Json };

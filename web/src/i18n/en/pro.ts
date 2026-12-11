@@ -63,6 +63,21 @@ const pro = {
   logGranted: "💎 Pro given",
   logRemoved: "Pro removed",
   filterPro: "💎 Pro",
+  // 4.3w payments (Stripe). Never a price: Stripe's own page shows it.
+  getPro: "💎 Get Rosen Pro",
+  opening: "Opening the payment page…",
+  signInForPro: "Sign in to get Rosen Pro.",
+  manage: "Manage subscription",
+  renewsOn: "Renews on {date}.",
+  endsOn: "Pro ends on {date}. You can turn renewal back on in Manage subscription.",
+  paymentFailed: "Your last payment didn't go through. Update your card in Manage subscription to keep Pro.",
+  viaAdmin: "Given by an admin.",
+  checkoutFailed: "Couldn't open the payment page. Try again.",
+  toastThanks: "🎉 Thanks! Rosen Pro is switching on…",
+  toastOn: "💎 Rosen Pro is on. Enjoy!",
+  toastSlow: "Payment received. Pro can take a minute to switch on — refresh in a bit.",
+  toastCancel: "Checkout cancelled. Nothing was charged.",
+  testMode: "Test mode: no real money is taken.",
 } as const;
 
 export default pro;

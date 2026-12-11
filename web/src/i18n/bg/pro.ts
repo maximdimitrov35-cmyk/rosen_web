@@ -57,6 +57,21 @@ const pro: Shape<typeof en> = {
   logGranted: "💎 Дадено Pro",
   logRemoved: "Махнато Pro",
   filterPro: "💎 Pro",
+  // 4.3w payments (Stripe). Never a price: Stripe's own page shows it.
+  getPro: "💎 Вземи Rosen Pro",
+  opening: "Отваряме страницата за плащане…",
+  signInForPro: "Влез, за да вземеш Rosen Pro.",
+  manage: "Управлявай абонамента",
+  renewsOn: "Подновява се на {date}.",
+  endsOn: "Pro свършва на {date}. Можеш пак да включиш подновяването от „Управлявай абонамента“.",
+  paymentFailed: "Последното плащане не мина. Обнови картата си от „Управлявай абонамента“, за да запазиш Pro.",
+  viaAdmin: "Дадено от админ.",
+  checkoutFailed: "Страницата за плащане не се отвори. Опитай пак.",
+  toastThanks: "🎉 Благодаря! Rosen Pro се включва…",
+  toastOn: "💎 Rosen Pro е включен. Приятно ползване!",
+  toastSlow: "Плащането е получено. Pro може да се включи след минута — презареди след малко.",
+  toastCancel: "Плащането е отказано. Нищо не е таксувано.",
+  testMode: "Тестов режим: не се вземат истински пари.",
 };
 
 export default pro;

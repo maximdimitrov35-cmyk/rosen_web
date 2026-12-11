@@ -2,9 +2,8 @@
 //
 // Who can turn Pro on:
 //   • an admin, from 🛡️ Moderation (POST /api/admin/users/:uid/pro) — source "admin"
-//   • later: Stripe. Not wired yet (Max's Stripe account is waiting for verification).
-//     The hook is setProFlag(db, uid, { on, source: "stripe", expiresAt }) — see the Stripe notes at
-//     the bottom of this file. No Stripe keys or routes exist in this build.
+//   • Stripe: worker/stripe.ts (Checkout + Customer Portal + signed webhook) writes the same fields with
+//     source "stripe" and an expiry (paid period end + 2 days). An active admin grant always wins.
 import { Firestore, serverTime, toFields } from "./firestore";
 import { PRO_FIELDS, PRO_FIELD_LIST, isProActive, limitsFor, type Limits, type ProSource } from "../src/pro";
 
@@ -51,16 +50,4 @@ export async function setProFlag(
   ]);
 }
 
-/*
- * ── Stripe (later) ────────────────────────────────────────────────────────────────────────────────
- * When Max's Stripe account is verified (under 18: a guardian must own it), the plan is:
- *   1. POST /api/pro/checkout (signed in) → creates a Stripe Checkout Session (mode "subscription")
- *      with client_reference_id = uid, and returns its URL. Secret: STRIPE_SECRET_KEY (wrangler secret).
- *   2. POST /api/stripe/webhook (public) → verify the Stripe-Signature header with STRIPE_WEBHOOK_SECRET,
- *      then on checkout.session.completed / customer.subscription.updated call
- *        setProFlag(db, uid, { on: true, source: "stripe", expiresAt: new Date(current_period_end * 1000) })
- *      and on customer.subscription.deleted call setProFlag(db, uid, { on: false, source: "stripe" }).
- *   3. Keep stripe_customer_id on users/{uid} so the webhook can map customer → uid.
- * Because expiresAt is stored, a missed renewal webhook ends Pro on its own at the period end.
- * Nothing here states a price; the price lives only in Stripe.
- */
+// Stripe payments live in worker/stripe.ts (4.3w). Nothing in Rosen states a price; it lives only in Stripe.

@@ -130,3 +130,40 @@ export function onProChange(f: (pro: boolean) => void) {
   listeners.add(f);
   return () => void listeners.delete(f);
 }
+
+// ---------------------------------------------------------------------------
+// 4.3w Rosen Pro payments (Stripe). The browser only shows a button and opens Stripe's own pages;
+// the Worker creates the sessions and the webhook turns Pro on. No prices here, ever.
+
+export interface BillingInfo {
+  /** Stripe keys are set up on the Worker. false = keep the old "ask Maxim" wording. */
+  enabled: boolean;
+  /** This browser is a guest (or signed out): "sign in to get Rosen Pro". */
+  guest?: boolean;
+  hasCustomer?: boolean;
+  status?: string | null;
+  cancelAtPeriodEnd?: boolean;
+  periodEnd?: string | null;
+  /** Stripe test keys: show "no real money" next to the button. */
+  testMode?: boolean;
+}
+
+let billing: BillingInfo = { enabled: false };
+const billingListeners = new Set<(b: BillingInfo) => void>();
+export const getBilling = () => billing;
+export function setBilling(b: BillingInfo) {
+  billing = b;
+  billingListeners.forEach((f) => f(b));
+}
+export function onBillingChange(f: (b: BillingInfo) => void) {
+  billingListeners.add(f);
+  return () => void billingListeners.delete(f);
+}
+
+/** "… — ask Maxim for access." in any of the 4 languages (with the dash or a full stop before it). */
+const ASK_RE = /\s*[—.]?\s*(ask Maxim for access|поискай достъп от Максим|demande l'accès à Maxim|попроси доступ у Максима)\.?/gi;
+/** With payments on, drops the "ask Maxim" part of an upsell text (the 💎 Get Rosen Pro button replaces it). */
+export function stripAskMaxim(text: string): string {
+  const out = text.replace(ASK_RE, ".").replace(/\.\s*\./g, ".").replace(/^\s*\.\s*/, "").trim();
+  return out === "." ? "" : out;
+}

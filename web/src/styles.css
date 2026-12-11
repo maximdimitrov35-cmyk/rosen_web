@@ -1202,3 +1202,13 @@ html[data-theme="light"] .md pre code { color: var(--text); }
 .share-add input { flex: 1; min-width: 160px; }
 .share-add input, .share-row select, .share-add select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font: inherit; }
 .note-card.shared { border-style: dashed; }
+
+/* 4.3w Rosen Pro payments (Stripe) */
+.get-pro-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 6px; vertical-align: middle; }
+.get-pro-block { display: flex; margin: 6px 0 2px; margin-left: 0; }
+.btn.get-pro { color: var(--accent-2); border-color: rgba(167,139,250,.55); background: rgba(167,139,250,.12); font-weight: 700; white-space: nowrap; }
+.btn.get-pro:hover:not(:disabled) { background: rgba(167,139,250,.22); }
+.get-pro-test { font-size: 11px; }
+.pro-signin { margin-left: 6px; color: var(--muted); }
+.pro-section .manage-sub { margin: 2px 0; }
+.toast.pro-return .pro-return-text { white-space: normal; overflow: visible; }

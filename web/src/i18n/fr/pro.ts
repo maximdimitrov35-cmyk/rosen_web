@@ -57,6 +57,21 @@ const pro: Shape<typeof en> = {
   logGranted: "💎 Pro donné",
   logRemoved: "Pro retiré",
   filterPro: "💎 Pro",
+  // 4.3w payments (Stripe). Never a price: Stripe's own page shows it.
+  getPro: "💎 Prendre Rosen Pro",
+  opening: "Ouverture de la page de paiement…",
+  signInForPro: "Connecte-toi pour prendre Rosen Pro.",
+  manage: "Gérer l'abonnement",
+  renewsOn: "Renouvelé le {date}.",
+  endsOn: "Pro se termine le {date}. Tu peux réactiver le renouvellement dans Gérer l'abonnement.",
+  paymentFailed: "Ton dernier paiement n'est pas passé. Mets à jour ta carte dans Gérer l'abonnement pour garder Pro.",
+  viaAdmin: "Donné par un admin.",
+  checkoutFailed: "Impossible d'ouvrir la page de paiement. Réessaie.",
+  toastThanks: "🎉 Merci ! Rosen Pro s'active…",
+  toastOn: "💎 Rosen Pro est activé. Profite !",
+  toastSlow: "Paiement reçu. Pro peut mettre une minute à s'activer — actualise dans un instant.",
+  toastCancel: "Paiement annulé. Rien n'a été débité.",
+  testMode: "Mode test : aucun vrai argent n'est pris.",
 };
 
 export default pro;

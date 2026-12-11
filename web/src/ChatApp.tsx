@@ -41,7 +41,7 @@ import { useChatTranslation, useTitleTranslation, type Tr } from "./useChatTrans
 import type { TLang } from "./translateText";
 import { t, useT, type TKey } from "./i18n";
 import MemoryPage from "./MemoryPage";
-import { ProBadge, usePro } from "./ProBits";
+import { ProBadge, ProLock, usePro, useUpsell } from "./ProBits";
 import { FREE_LIMITS, canRegenerate, pinnedFirst } from "./pro";
 import ProjectsPage from "./ProjectsPage";
 import AutomationsPage from "./AutomationsPage"; // 4.3w Pro Phase 3: 🤖 Automations
@@ -168,6 +168,7 @@ export default function ChatApp({
   onGuestUpdate?: (g: Guest | null) => void;
 }) {
   const { t, tp, lang } = useT();
+  const upsell = useUpsell(); // 4.3w payments: drops "ask Maxim" when the 💎 Get Rosen Pro button exists
   const isGuest = Boolean(guest);
   const showTitle = (title?: string) => (title === DEFAULT_TITLE ? t("chat.newChatTitle") : title);
   /** 4.4w fixes: a chat's title in the app language when a translation is cached. */
@@ -468,7 +469,7 @@ export default function ChatApp({
   async function moveChat(chatId: string, to: string | null) {
     setMenuFor(null);
     setMovePickFor(null);
-    if (to && !pro) return setError(t("pro.askMaxim"));
+    if (to && !pro) return setError(upsell(t("pro.askMaxim")));
     const before = chats;
     setChats((cs) => cs.map((c) => (c.id === chatId ? { ...c, project_id: to } : c)));
     try {
@@ -820,7 +821,7 @@ export default function ChatApp({
   // ---- 4.3w Rosen Pro: pinned chats ----
   async function setPinned(id: string, pinned: boolean) {
     setMenuFor(null);
-    if (pinned && !pro) return setError(t("pro.askMaxim"));
+    if (pinned && !pro) return setError(upsell(t("pro.askMaxim")));
     const before = chats;
     setChats((cs) => cs.map((c) => (c.id === id ? { ...c, pinned: pinned || undefined, pinned_at: pinned ? new Date().toISOString() : null } : c)));
     try {
@@ -835,7 +836,7 @@ export default function ChatApp({
   async function regenerate(m: Message) {
     const chatId = activeId;
     if (!chatId || !m.savedId || sending) return;
-    if (!pro) return setError(t("pro.askMaxim"));
+    if (!pro) return setError(upsell(t("pro.askMaxim")));
     const id = m.id;
     const prev = { content: m.content, ui: m.ui, versions: m.versions, version: m.version };
     setError("");
@@ -995,7 +996,7 @@ export default function ChatApp({
           <>
         <div className="section-label">{t("chat.chatsLabel")} <span className="count" translate="no" key={`count-${chats.length}`}>{`${chats.length}/${maxChats}`}</span></div>
           {!pro && chats.length > maxChats && <p className="muted small pad pro-note">{t("pro.overLimit", { n: maxChats })}</p>}
-          {!pro && chats.length === maxChats && <p className="small pad pro-lock">💎 {t("pro.chatsFull", { n: 25 })}</p>}
+          {!pro && chats.length === maxChats && <ProLock className="pad" text={t("pro.chatsFull", { n: 25 })} />}
           <div className="chat-list">
             {chatsLoading && [0, 1, 2].map((i) => <div key={i} className="skeleton" />)}
             {!chatsLoading && chats.length === 0 && <p className="muted small pad">{t("chat.noChats")}</p>}
@@ -1032,12 +1033,12 @@ export default function ChatApp({
                     ) : pro ? (
                       <button onClick={() => setPinned(c.id, true)}>{t("pro.pin")}</button>
                     ) : (
-                      <button className="pro-locked" title={t("pro.askMaxim")} onClick={() => setPinned(c.id, true)}>{t("pro.pinLocked")}</button>
+                      <button className="pro-locked" title={upsell(t("pro.askMaxim"))} onClick={() => setPinned(c.id, true)}>{t("pro.pinLocked")}</button>
                     )}
                     {projectOf(c.project_id) ? (
                       <button onClick={() => moveChat(c.id, null)}>{t("projects.moveOut")}</button>
                     ) : !pro ? (
-                      <button className="pro-locked" title={t("pro.askMaxim")} onClick={() => moveChat(c.id, "x")}>{t("projects.moveLocked")}</button>
+                      <button className="pro-locked" title={upsell(t("pro.askMaxim"))} onClick={() => moveChat(c.id, "x")}>{t("projects.moveLocked")}</button>
                     ) : movePickFor === c.id ? (
                       <div className="move-pick" role="group" aria-label={t("projects.movePick")}>
                         <div className="muted small">{projects.length ? t("projects.movePick") : t("projects.noProjectsYet")}</div>
@@ -1222,7 +1223,7 @@ export default function ChatApp({
                         {t("pro.regenerate")}
                       </button>
                     ) : (
-                      <button type="button" className="link small regen pro-locked" title={t("pro.askMaxim")} onClick={() => regenerate(m)}>
+                      <button type="button" className="link small regen pro-locked" title={upsell(t("pro.askMaxim"))} onClick={() => regenerate(m)}>
                         {t("pro.regenLocked")}
                       </button>
                     ))}

@@ -41,6 +41,7 @@ import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type Pro
 import { handleTemplates } from "./templates";
 import { handleAutomations, runDueAutomations } from "./automations";
 import { handleShares } from "./shares";
+import { STRIPE_FIELDS, STRIPE_FIELD_LIST, StripeError, billingInfo, createCheckout, createPortal, handleWebhook, paymentsEnabled } from "./stripe";
 import { PROJECT_LIMITS, isProjectId } from "../src/projects";
 import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
@@ -143,8 +144,12 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       authDomain: env.FIREBASE_AUTH_DOMAIN || (env.FIREBASE_PROJECT_ID ? `${env.FIREBASE_PROJECT_ID}.firebaseapp.com` : ""),
       projectId: env.FIREBASE_PROJECT_ID,
       configured: Boolean(env.FIREBASE_API_KEY && env.FIREBASE_PROJECT_ID && env.FIREBASE_SERVICE_ACCOUNT && env.GROQ_API_KEY),
+      payments: paymentsEnabled(env), // 4.3w: Stripe is set up (guests see "sign in to get Rosen Pro")
     });
   }
+
+  // 4.3w Rosen Pro payments: Stripe's webhook. Public — the Stripe-Signature check is the gate.
+  if (pathname === "/api/stripe/webhook" && method === "POST") return handleWebhook(request, env);
 
   // Public: account creation, password codes and guest mode (no sign-in needed).
   if (method === "POST" && /^\/api\/(signup|reset|guest)\//.test(pathname)) {
@@ -176,7 +181,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     let readFailed = false;
     // 4.2w: the personality default and custom text come along in the same read.
     const prof = await db
-      .get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST])
+      .get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ...STRIPE_FIELD_LIST])
       .catch(() => ((readFailed = true), null));
     const guideSeen = readFailed ? true : Number(prof?.data?.guide_seen || 0) >= GUIDE_VERSION;
     const settings = cleanSettings({
@@ -187,7 +192,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     });
     // 4.3w Rosen Pro: the server's answer is the only one that counts (same read, no extra cost).
     const pro = proInfo(prof?.data);
-    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, settings, moderation, pro, limits: limitsFor(pro.active) });
+    // Stripe billing summary (no ids, no prices) from the same read.
+    const billing = billingInfo(env, prof?.data);
+    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, settings, moderation, pro, limits: limitsFor(pro.active), billing });
   }
   // POST /api/guide/seen — remember the first-time guide was closed. updateMask keeps every other field.
   if (pathname === "/api/guide/seen" && method === "POST") {
@@ -201,6 +208,25 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return json({ ok: true });
   }
   if (moderation.blocked) return fail(moderation.message, 403, { moderation });
+
+  // 4.3w Rosen Pro payments: POST /api/stripe/checkout → Stripe Checkout URL; POST /api/stripe/portal → Customer Portal URL.
+  // Signed-in, not banned/suspended (checked just above). Rosen never sends or shows a price.
+  if ((pathname === "/api/stripe/checkout" || pathname === "/api/stripe/portal") && method === "POST") {
+    if (!paymentsEnabled(env)) return fail("Payments aren't set up yet.", 503);
+    const doc = await db.get(`users/${user.uid}`, [...PRO_FIELD_LIST, ...STRIPE_FIELD_LIST]).catch(() => null);
+    const customer = doc?.data?.[STRIPE_FIELDS.customer] ? String(doc.data[STRIPE_FIELDS.customer]) : null;
+    try {
+      if (pathname === "/api/stripe/checkout") {
+        if (proInfo(doc?.data).active) return fail("You already have Rosen Pro.", 409);
+        return json({ url: await createCheckout(env, { uid: user.uid, email: user.email }, customer, lang) });
+      }
+      if (!customer) return fail("There's no subscription to manage yet.", 400);
+      return json({ url: await createPortal(env, customer) });
+    } catch (e) {
+      if (e instanceof StripeError) return fail("Couldn't reach the payment page. Try again in a moment.", 502);
+      throw e;
+    }
+  }
 
   // 4.4w Languages and Light Mode: PUT /api/settings {language?, theme?} — saved on users/{uid}
   // as ui_language / ui_theme. updateMask touches only the fields sent; every other field is kept.

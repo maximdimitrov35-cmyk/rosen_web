@@ -2,6 +2,7 @@
 // the 📁 Projects sidebar section, the project chip in the top bar and the project command chips.
 import { useState } from "react";
 import { useT } from "./i18n";
+import { GetProButton, useUpsell } from "./ProBits";
 import { PROJECT_LIMITS, type Project, type ProjectCommand } from "./projects";
 
 /** Sidebar section. Pro: list + "＋ New project". Free with no projects: one locked row.
@@ -20,6 +21,7 @@ export function ProjectsSection({
   onCreate: (name: string) => Promise<string | null>; // null = made, else an error message
 }) {
   const { t } = useT();
+  const upsell = useUpsell(); // 4.3w payments
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
@@ -41,10 +43,10 @@ export function ProjectsSection({
   if (!pro && projects.length === 0)
     return (
       <div className="projects-box">
-        <button type="button" className="btn new-chat nav-btn updlog-btn projects-locked pro-locked" title={t("pro.askMaxim")} onClick={() => setErr(err ? "" : t("pro.askMaxim"))}>
+        <button type="button" className="btn new-chat nav-btn updlog-btn projects-locked pro-locked" title={upsell(t("pro.askMaxim"))} onClick={() => setErr(err ? "" : upsell(t("pro.askMaxim")))}>
           {t("projects.locked")}
         </button>
-        {err && <p className="muted small pad">{t("projects.perks")} {err}</p>}
+        {err && <p className="muted small pad">{t("projects.perks")} {err} <GetProButton /></p>}
       </div>
     );
 

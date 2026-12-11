@@ -24,5 +24,6 @@
   // never in this file. keep_vars stops a deploy from wiping them.
   //   Text:   FIREBASE_PROJECT_ID, FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, ROSEN_ADMIN_EMAILS
   //   Secret: GROQ_API_KEY, FIREBASE_SERVICE_ACCOUNT
+  //   4.3w Rosen Pro payments — Text: STRIPE_PRICE_ID (APP_URL optional); Secret: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
   "keep_vars": true
 }

@@ -6,7 +6,8 @@ import ChatApp from "./ChatApp";
 import { adoptAccountPrefs, setPrefsSaver } from "./prefs";
 import { adoptAccountPersonality, loadGuestPersonality, setPersonalitySaver } from "./personality";
 import { useT } from "./i18n";
-import { setPro, type Limits, type ProInfo } from "./pro";
+import { setBilling, setPro, type BillingInfo, type Limits, type ProInfo } from "./pro";
+import { ProReturnToast, readProReturn, type ProReturn } from "./ProReturn";
 
 export interface Me {
   uid: string;
@@ -20,6 +21,8 @@ export interface Me {
   /** 4.3w Rosen Pro (the server decides; missing = older server = free). */
   pro?: ProInfo;
   limits?: Limits;
+  /** 4.3w payments (Stripe): no ids, no prices. Missing = older server = payments off. */
+  billing?: BillingInfo;
   moderation: { blocked: boolean; status: string; reason?: string; expires_at?: string | null; message: string; warnings: number; last_warning?: string | null };
 }
 
@@ -64,6 +67,11 @@ export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
   const [meError, setMeError] = useState("");
+  // 4.3w payments: back from Stripe (?pro=success|cancel|portal). Read once, then removed from the address bar.
+  const [proReturn, setProReturn] = useState<ProReturn | null>(() => readProReturn());
+  const [proToast, setProToast] = useState<"thanks" | "on" | "slow" | "cancel" | "">(() =>
+    proReturn === "success" ? "thanks" : proReturn === "cancel" ? "cancel" : "",
+  );
 
   useEffect(() => {
     loadConfig()
@@ -81,6 +89,7 @@ export default function App() {
     setPrefsSaver(null);
     setPersonalitySaver(null);
     setPro(false); // 4.3w: guests and signed-out visitors never have Pro
+    setBilling({ enabled: config?.payments === true, guest: true });
     if (!user) return loadGuestPersonality(); // 4.2w: guests / signed out use this browser's preset
 
     api<Me>("/api/me")
@@ -92,10 +101,28 @@ export default function App() {
         adoptAccountPersonality(m.settings);
         setPersonalitySaver((change) => api("/api/settings", { method: "PUT", body: JSON.stringify(change) }));
         setPro(m.pro?.active === true);
+        setBilling({ ...(m.billing || { enabled: false }), guest: false });
         setMe(m);
+        // Back from Checkout: the webhook may land a moment after Stripe redirects, so re-check /api/me a few times.
+        if (proReturn === "success" || proReturn === "portal") void waitForPro(proReturn, m.pro?.active === true);
       })
       .catch((e) => setMeError(e.message));
-  }, [user]);
+  }, [user, config?.payments]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function waitForPro(kind: ProReturn, already: boolean) {
+    setProReturn(null);
+    if (kind === "success" && already) return setProToast("on");
+    for (let i = 0; i < (kind === "success" ? 6 : 1); i++) {
+      await new Promise((r) => setTimeout(r, kind === "success" ? 2500 : 0));
+      const m = await api<Me>("/api/me").catch(() => null);
+      if (!m) continue;
+      setPro(m.pro?.active === true);
+      setBilling({ ...(m.billing || { enabled: false }), guest: false });
+      if (kind === "success" && m.pro?.active) return setProToast("on");
+    }
+    if (kind === "success") setProToast("slow");
+  }
+  const toast = proToast ? <ProReturnToast kind={proToast} onClose={() => setProToast("")} /> : null;
 
   if (configError) return <Center>{t("app.loadFailed")}</Center>;
   if (!config || user === undefined) return <Center><div className="spinner" /></Center>;
@@ -140,7 +167,12 @@ export default function App() {
     );
   }
 
-  return <ChatApp me={me} onSignOut={() => signOut(auth!)} />;
+  return (
+    <>
+      <ChatApp me={me} onSignOut={() => signOut(auth!)} />
+      {toast}
+    </>
+  );
 }
 
 function Center({ children }: { children: React.ReactNode }) {
