@@ -37,6 +37,11 @@ import { interactiveKinds, isNotesRequest, isSearchQuestion, isWeatherQuestion }
 import { handleFinance } from "./finance";
 import { handleNotes, normalNotesForChat } from "./notes";
 import { handleFastAsk } from "./fastask";
+import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type ProjectContext } from "./projects";
+import { handleTemplates } from "./templates";
+import { handleAutomations, runDueAutomations } from "./automations";
+import { handleShares } from "./shares";
+import { PROJECT_LIMITS, isProjectId } from "../src/projects";
 import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { isLocationReply, localizeResponse, reqLang, wt, type WLang } from "./i18n";
@@ -114,6 +119,16 @@ export default {
       console.error("API error", err);
       return localizeResponse(fail("Something went wrong on Rosen's side. Please try again.", 500), lang);
     }
+  },
+  // 4.3w Rosen Pro Phase 3: 🤖 Automations. wrangler.jsonc "triggers.crons" runs this every 15 minutes (UTC).
+  // Each run handles at most 3 due jobs (see worker/automations.ts for every limit).
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(
+      runDueAutomations(env, Date.now()).then(
+        (r) => r.picked && console.log("automations", JSON.stringify(r)),
+        (err) => console.error("automations tick failed", String(err)),
+      ),
+    );
   },
 } satisfies ExportedHandler<Env>;
 
@@ -277,8 +292,11 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const fresh = await requireUnlocked(db, env, user.uid, request.headers.get("x-hash-pass") || "");
     if (!fresh) return fail("Hash Pass locked. Enter it again.", 401, { locked: true });
     const body = method === "GET" || method === "DELETE" ? {} : ((await request.json().catch(() => ({}))) as Record<string, any>);
+    const sharing = vault[1] === "notes" && /^\/(shares|shared)(\/|$)/.test(vault[2] || "");
     const r = vault[1] === "finance"
       ? await handleFinance(db, user.uid, method, vault[2] || "", url, body)
+      : sharing
+      ? await handleShares(db, env, { uid: user.uid, email: user.email }, method, vault[2] || "", body) // 4.3w Phase 3: 👥 Shared Notes
       : await handleNotes(db, user.uid, method, vault[2] || "", url, body, method === "POST" || method === "PATCH" ? (await readPro(db, user.uid)).limits : undefined);
     return new Response(JSON.stringify(r.body), {
       status: r.status,
@@ -346,6 +364,58 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return json(r.body, r.status);
   }
 
+  // 4.3w Rosen Pro Phase 2: 📁 Project Spaces (list/delete for everyone; create/edit = Pro). See worker/projects.ts.
+  const proj = pathname.match(/^\/api\/projects(\/.*)?$/);
+  if (proj) {
+    let body: any = {};
+    if (method !== "GET" && method !== "DELETE") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 40_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+    }
+    const r = await handleProjects(db, user.uid, method, proj[1] || "", body, (await readPro(db, user.uid)).pro);
+    return json(r.body, r.status);
+  }
+
+  // 4.3w Rosen Pro Phase 2: 🧩 Templates (GET for everyone signed in; saving = Pro). See worker/templates.ts.
+  if (pathname === "/api/templates") {
+    if (method !== "GET" && method !== "PUT") return fail("Not found", 404);
+    let body: any = {};
+    if (method === "PUT") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 60_000) return fail("That's too much for templates.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("Something went wrong saving your templates.");
+      }
+    }
+    const r = await handleTemplates(db, user.uid, method, body, (await readPro(db, user.uid)).pro);
+    return json(r.body, r.status);
+  }
+
+  // 4.3w Rosen Pro Phase 3: 🤖 Automations (list/pause/delete for everyone; create/edit/resume = Pro). See worker/automations.ts.
+  const auto = pathname.match(/^\/api\/automations(\/[^/]*)?$/);
+  if (auto) {
+    let body: any = {};
+    if (method === "POST" || method === "PATCH") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 8_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
+    }
+    const r = await handleAutomations(db, { uid: user.uid, email: user.email }, method, auto[1] || "", body, (await readPro(db, user.uid)).pro, lang);
+    return json(r.body, r.status);
+  }
+
   // Danger Zone: delete ALL of the signed-in user's calendar events (their own only).
   if (pathname === "/api/events/all" && method === "DELETE") {
     return json({ ok: true, deleted: await deleteAllEvents(db, user.uid) });
@@ -358,6 +428,11 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const reply = (r: { ok: true; data: any } | { ok: false; status: number; message: string }) =>
       r.ok ? json({ [kind === "tasks" ? "task" : "event"]: r.data }) : fail(r.message, r.status);
     const body = method === "POST" || method === "PATCH" ? ((await request.json().catch(() => ({}))) as Record<string, any>) : {};
+    // 4.3w Pro Phase 2: putting a task INTO a project needs Pro and an existing project; taking it out always works.
+    if (kind === "tasks" && body.project_id) {
+      if (!(await readPro(db, user.uid)).pro) return fail("Projects are a Rosen Pro feature.", 403, { pro: true });
+      if (!(await projectExists(db, user.uid, body.project_id))) return fail("That project no longer exists.", 404);
+    }
     if (kind === "tasks") {
       if (!id && method === "GET") return json({ tasks: await listTasks(db, user.uid) });
       if (!id && method === "POST") return reply(await createTask(db, user.uid, body));
@@ -471,7 +546,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return pickVersion(db, `${chatsPath}/chats/${br[1]}/messages/${br[2]}`, body.index);
   }
 
-  const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send|translate|personality|pin))?$/);
+  const m = pathname.match(/^\/api\/chats(?:\/([A-Za-z0-9_-]+))?(?:\/(messages|send|translate|personality|pin|project|read))?$/);
   if (!m) return fail("Not found", 404);
   const chatId = m[1];
   const sub = m[2];
@@ -485,6 +560,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         const title_tr = titleFor(title, d.data.title_i18n, lang); // 4.4w fixes: cached title in the app language
         const personality = isPersonalityId(d.data[CHAT_FIELD]) ? d.data[CHAT_FIELD] : undefined; // 4.2w per-chat override
         const pinned = d.data.pinned === true; // 4.3w Rosen Pro: pinned chats
+        const project_id = isProjectId(d.data.project_id) ? d.data.project_id : undefined; // 4.3w Pro Phase 2: 📁 project
+        const unread = d.data.unread === true; // 4.3w Pro Phase 3: a new 🤖 automation result arrived
+        const automations = d.data.automations === true; // the 🤖 Automations chat
         return {
           id: d.id,
           title,
@@ -492,6 +570,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
           ...(title_tr ? { title_tr } : {}),
           ...(personality ? { personality } : {}),
           ...(pinned ? { pinned: true, pinned_at: d.data.pinned_at || null } : {}),
+          ...(project_id ? { project_id } : {}),
+          ...(unread ? { unread: true } : {}),
+          ...(automations ? { automations: true } : {}),
         };
       }).sort(pinnedFirst),
     });
@@ -505,8 +586,14 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // POST /api/chats — new chat (8-chat limit, same as Streamlit)
   if (!chatId && method === "POST") {
+    // 4.3w Pro Phase 2: {project_id} starts the chat inside a project (Pro + the project must exist).
+    const body = (await request.json().catch(() => ({}))) as { project_id?: unknown };
+    const projectId = body && body.project_id ? body.project_id : null;
+    if (projectId !== null && !isProjectId(projectId)) return fail("That project no longer exists.", 404);
     // 4.3w: 25 chats with Rosen Pro, 12 without. After Pro ends, chats over 12 are kept; new ones wait until under 12.
     const [count, pro] = await Promise.all([db.count(chatsPath, "chats"), readPro(db, user.uid)]);
+    if (projectId && !pro.pro) return fail("Projects are a Rosen Pro feature.", 403, { pro: true });
+    if (projectId && !(await projectExists(db, user.uid, projectId))) return fail("That project no longer exists.", 404);
     const maxChats = pro.limits.chats;
     if (count >= maxChats) {
       return fail(
@@ -518,12 +605,15 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const id = db.newId();
     await db.commit([
       {
-        update: { name: db.docName(`${chatsPath}/chats/${id}`), fields: toFields({ title: "New Chat", next_sequence: 0 }) },
+        update: {
+          name: db.docName(`${chatsPath}/chats/${id}`),
+          fields: toFields({ title: "New Chat", next_sequence: 0, ...(projectId ? { project_id: projectId as string } : {}) }),
+        },
         currentDocument: { exists: false },
         updateTransforms: [serverTime("created_at"), serverTime("updated_at")],
       },
     ]);
-    return json({ id, title: "New Chat" });
+    return json({ id, title: "New Chat", ...(projectId ? { project_id: projectId } : {}) });
   }
 
   if (!chatId) return fail("Not found", 404);
@@ -599,6 +689,49 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       return fail("That chat no longer exists.", 404);
     }
     return json({ ok: true, pinned: body.pinned });
+  }
+
+  // 4.3w Pro Phase 2: PUT /api/chats/:id/project {project_id: pid | null} — move a chat into a project (Pro, project
+  // must exist) or out of it (always allowed, also after Pro ends). The chat keeps its messages either way.
+  if (sub === "project" && method === "PUT") {
+    const raw = await request.text();
+    if (raw.length > 300) return fail("That's too much.", 413);
+    let body: any;
+    try {
+      body = JSON.parse(raw || "{}");
+    } catch {
+      return fail("That doesn't look right.");
+    }
+    const value = body?.project_id ?? null;
+    if (value !== null && !isProjectId(value)) return fail("That project no longer exists.", 404);
+    if (value) {
+      if (!(await readPro(db, user.uid)).pro) return fail("Projects are a Rosen Pro feature.", 403, { pro: true });
+      if (!(await projectExists(db, user.uid, value))) return fail("That project no longer exists.", 404);
+    }
+    try {
+      await db.commit([
+        {
+          update: { name: db.docName(chatPath), fields: toFields(value ? { project_id: value } : {}) },
+          updateMask: { fieldPaths: ["project_id"] },
+          currentDocument: { exists: true },
+        },
+      ]);
+    } catch {
+      return fail("That chat no longer exists.", 404);
+    }
+    return json({ ok: true, project_id: value });
+  }
+
+  // 4.3w Pro Phase 3: PUT /api/chats/:id/read — the user opened a chat with a new 🤖 automation result (clears the dot).
+  if (sub === "read" && method === "PUT") {
+    try {
+      await db.commit([
+        { update: { name: db.docName(chatPath), fields: toFields({}) }, updateMask: { fieldPaths: ["unread"] }, currentDocument: { exists: true } },
+      ]);
+    } catch {
+      return fail("That chat no longer exists.", 404);
+    }
+    return json({ ok: true });
   }
 
   // DELETE /api/chats/:id — delete chat, its messages and their attachments
@@ -870,6 +1003,12 @@ async function sendMessage(
       return ndjson([{ t: text }, { done: true, seconds: 0, messageId, notesPermission: true }]);
     }
   }
+  // 4.3w Pro Phase 2: a chat inside a 📁 project gets the project's instructions (+ memory, open tasks and notes on
+  // normal replies; instructions only on weather; nothing on web searches). Kept after Pro ends (read-only project).
+  const project: ProjectContext | null =
+    !searching && isProjectId(chat.data.project_id)
+      ? await projectContextFor(db, user.uid, chat.data.project_id, { lean: weather, memoryPaused: memoryDoc?.data?.paused === true })
+      : null;
   const isFirstMessage = isFirstMessageOf(past);
   const after = isFirstMessage && !live.resume && !live.answeringPending ? () => generateTitle(db, env, chatPath, content) : undefined;
   // The saved reply's id goes back in the final "done" line, so the browser can save ticks / quiz answers on it.
@@ -878,7 +1017,9 @@ async function sendMessage(
   const memoryEligible = !lean && !files.length && !notes && !live.resume && !live.answeringPending && !isImageRequest(content);
   const save = async (full: string, seconds: number | null, image?: string, sources?: Source[]) => {
     if (full.trim() || image) doneExtra.messageId = await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image, sources });
-    if (memoryEligible && full.trim() && !image) ctx.waitUntil(saveMemoriesFrom(db, env, user.uid, content, lim.memory));
+    // 4.3w Pro Phase 2: in a project chat (with Pro) new memories go to the project's own memory list.
+    const target = project && pro.pro ? { projectPath: PROJECT_DOC(user.uid, project.id), limit: PROJECT_LIMITS.memory } : undefined;
+    if (memoryEligible && full.trim() && !image) ctx.waitUntil(saveMemoriesFrom(db, env, user.uid, content, lim.memory, target));
   };
   if (weather && !live.geo) {
     // Same reply as Streamlit; it's saved like any other answer.
@@ -902,6 +1043,7 @@ async function sendMessage(
     interactive: weather ? undefined : { canPlan: true, kinds: interactiveKinds(content, true), tz },
     notes,
     personality,
+    project,
   });
   return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, {
     lang: live.lang,
@@ -1327,6 +1469,9 @@ async function regenerate(
     chat.data[CHAT_FIELD],
     pro.pro,
   );
+  const project = isProjectId(chat.data.project_id)
+    ? await projectContextFor(db, user.uid, chat.data.project_id, { memoryPaused: memoryDoc?.data?.paused === true })
+    : null; // 4.3w Pro Phase 2: same project context as the original reply
   const system = systemPrompt({
     isAdmin: user.isAdmin,
     alreadyChatting: past.some((p) => p.role === "assistant"),
@@ -1334,6 +1479,7 @@ async function regenerate(
     planner,
     interactive: { canPlan: true, kinds: interactiveKinds(q, true), tz },
     personality,
+    project,
   });
   const messages = [{ role: "system", content: system }, ...trimHistoryTo([...past, { role: "user", content: q }], lim.history, lim.historyChars)];
   const doneExtra: Record<string, unknown> = { messageId };

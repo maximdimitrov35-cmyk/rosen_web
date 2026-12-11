@@ -1,0 +1,340 @@
+// 4.3w Rosen Pro Phase 3 — 🤖 Automations page. Everyone (signed in) can see, pause and delete their jobs;
+// creating, editing and resuming are Rosen Pro. The Worker checks every rule again (worker/automations.ts).
+import { useEffect, useState } from "react";
+import { api } from "./api";
+import { SettingsButton } from "./Settings";
+import { useT, type TKey } from "./i18n";
+import { ProBadge, ProLock, usePro } from "./ProBits";
+import { AUTOMATION_LIMITS as L, cleanAutomation, nextRun, type AutoKind, type Automation, type RepeatType } from "./automations";
+
+interface ListData {
+  automations: Automation[];
+  limit: number;
+  pro: boolean;
+  runsPerDay: number;
+}
+interface Draft {
+  id: string | null;
+  kind: AutoKind;
+  title: string;
+  prompt: string;
+  type: RepeatType;
+  times: string[];
+  days: number[];
+  date: string;
+  city: string;
+  search: boolean;
+  chat_id: string;
+}
+
+export const browserTz = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+};
+const todayIn = (tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+export function fmtWhen(iso: string | null, locale?: string) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function draftFrom(a: Automation | null, kind: AutoKind, t: (k: TKey) => string): Draft {
+  if (a)
+    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "" };
+  const tz = browserTz();
+  if (kind === "briefing") return { id: null, kind, title: t("automations.briefingName"), prompt: "", type: "daily", times: ["07:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "" };
+  if (kind === "weekly") return { id: null, kind, title: t("automations.weeklyName"), prompt: "", type: "weekly", times: ["18:00"], days: [0], date: todayIn(tz), city: "", search: false, chat_id: "" };
+  return { id: null, kind, title: "", prompt: "", type: "daily", times: ["08:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "" };
+}
+
+export function bodyFrom(d: Draft, tz: string, link?: Automation["link"]) {
+  return {
+    kind: d.kind,
+    title: d.title,
+    prompt: d.prompt,
+    schedule: { type: d.type, times: d.times, days: d.type === "weekly" ? d.days : [], date: d.type === "once" ? d.date : null },
+    tz,
+    city: d.city.trim(),
+    search: d.kind === "custom" && d.search,
+    chat_id: d.chat_id || null,
+    ...(link ? { link } : {}),
+  };
+}
+
+export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id: string; title: string }[]; onBack: () => void; onMenu: () => void }) {
+  const { t, locale } = useT();
+  const { pro } = usePro();
+  const [data, setData] = useState<ListData | null>(null);
+  const [loadErr, setLoadErr] = useState(false);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+
+  async function load() {
+    setLoadErr(false);
+    try {
+      setData(await api<ListData>("/api/automations"));
+    } catch {
+      setLoadErr(true);
+    }
+  }
+  useEffect(() => {
+    load();
+  }, [pro]);
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setErr("");
+    try {
+      await fn();
+    } catch (e: any) {
+      setErr(String(e?.message || "") || t("automations.saveFailed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const replace = (a: Automation) => setData((d) => (d ? { ...d, automations: d.automations.some((x) => x.id === a.id) ? d.automations.map((x) => (x.id === a.id ? a : x)) : [...d.automations, a] } : d));
+
+  const save = () =>
+    run(async () => {
+      if (!draft) return;
+      const old = data?.automations.find((a) => a.id === draft.id);
+      const tz = old?.tz || browserTz();
+      const body = bodyFrom(draft, tz, old?.link);
+      // No early check here: the Worker checks everything and answers in the app language.
+      const r = draft.id
+        ? await api<{ automation: Automation }>(`/api/automations/${draft.id}`, { method: "PATCH", body: JSON.stringify(body) })
+        : await api<{ automation: Automation }>("/api/automations", { method: "POST", body: JSON.stringify(body) });
+      replace(r.automation);
+      setDraft(null);
+    });
+  const setEnabled = (a: Automation, enabled: boolean) =>
+    run(async () => {
+      const r = await api<{ automation: Automation }>(`/api/automations/${a.id}`, { method: "PATCH", body: JSON.stringify({ enabled }) });
+      replace(r.automation);
+    });
+  const remove = (a: Automation) =>
+    run(async () => {
+      if (typeof window !== "undefined" && !window.confirm(t("automations.deleteConfirm", { name: a.title }))) return;
+      await api(`/api/automations/${a.id}`, { method: "DELETE" });
+      setData((d) => (d ? { ...d, automations: d.automations.filter((x) => x.id !== a.id) } : d));
+    });
+
+  const canEdit = pro && data?.pro !== false;
+  const full = !!data && data.automations.length >= data.limit;
+
+  return (
+    <>
+      <header className="topbar">
+        <button className="menu-btn" aria-label={t("common.openMenu")} onClick={onMenu}>☰</button>
+        <div className="topbar-title">
+          <div className="title">{t("automations.title")}</div>
+          <div className="subtitle">{t("automations.hint")}</div>
+        </div>
+        <SettingsButton />
+        <button className="btn small-btn" onClick={onBack}>{t("common.backToChat")}</button>
+      </header>
+      <div className="memory-page auto-page">
+        {loadErr && (
+          <div className="memory-card">
+            <p className="small">{t("automations.loadFailed")}</p>
+            <button type="button" className="btn" onClick={load}>{t("common.retry")}</button>
+          </div>
+        )}
+        {!data && !loadErr && <div className="skeleton" aria-label={t("automations.loading")} />}
+        {data && (
+          <>
+            <div className="memory-card memory-top">
+              <span className="muted small auto-limits">{t("automations.limitsNote", { jobs: data.limit, runs: data.runsPerDay })}</span>
+              <span className="muted small" translate="no">{`${data.automations.length}/${data.limit}`}</span>
+              {pro && <ProBadge />}
+            </div>
+            {!canEdit && <ProLock text={data.automations.length ? t("automations.keptLocked") : t("automations.locked")} />}
+            {data.automations.length === 0 && !draft && <p className="muted small">{t("automations.empty")}</p>}
+            <ul className="auto-list">
+              {data.automations.map((a) =>
+                draft?.id === a.id ? (
+                  <li key={a.id} className="memory-card">
+                    <Editor draft={draft} setDraft={setDraft} chats={chats} busy={busy} onSave={save} onCancel={() => setDraft(null)} tz={a.tz} />
+                  </li>
+                ) : (
+                  <li key={a.id} className={`auto-item memory-card ${a.enabled && a.status === "active" ? "" : "off"}`}>
+                    <div className="auto-row">
+                      <span className="auto-name">
+                        {a.kind === "briefing" ? "☀️ " : a.kind === "weekly" ? "📊 " : "✨ "}
+                        {a.title}
+                      </span>
+                      {!a.enabled && <span className="auto-status">{t("automations.statusPaused")}</span>}
+                      {a.enabled && a.status === "done" && <span className="auto-status">{t("automations.statusDone")}</span>}
+                      {a.enabled && a.status === "missed" && <span className="auto-status warn">{t("automations.statusMissed")}</span>}
+                    </div>
+                    <div className="muted small">
+                      {scheduleText(a, t)}
+                      {a.link && <> · {t("automations.linked")}</>}
+                      {a.city && <> · ☁️ {a.city.name}</>}
+                      {a.search && <> · 🔎</>}
+                    </div>
+                    {a.enabled && a.next_run_at && <div className="small">{t("automations.next", { when: fmtWhen(a.next_run_at, locale) })}</div>}
+                    {a.last_status && <div className="muted small">{lastText(a.last_status, t)}{a.last_run_at ? ` ${t("automations.lastRun", { when: fmtWhen(a.last_run_at, locale) })}` : ""}</div>}
+                    <div className="auto-actions">
+                      {a.enabled ? (
+                        <button type="button" className="link small" disabled={busy} onClick={() => setEnabled(a, false)}>{t("automations.pause")}</button>
+                      ) : (
+                        canEdit && a.status !== "done" && <button type="button" className="link small" disabled={busy} onClick={() => setEnabled(a, true)}>{t("automations.resume")}</button>
+                      )}
+                      {canEdit && !a.link && (
+                        <button type="button" className="link small" disabled={busy} aria-label={t("automations.editLabel", { name: a.title })} onClick={() => setDraft(draftFrom(a, a.kind, t))}>{t("common.edit")}</button>
+                      )}
+                      <button type="button" className="link small danger" disabled={busy} aria-label={t("automations.deleteLabel", { name: a.title })} onClick={() => remove(a)}>{t("common.delete")}</button>
+                    </div>
+                  </li>
+                ),
+              )}
+            </ul>
+            {canEdit && draft && draft.id === null && (
+              <div className="memory-card">
+                <Editor draft={draft} setDraft={setDraft} chats={chats} busy={busy} onSave={save} onCancel={() => setDraft(null)} tz={browserTz()} />
+              </div>
+            )}
+            {canEdit && !draft && (
+              full ? (
+                <p className="muted small">{t("automations.full", { n: data.limit })}</p>
+              ) : (
+                <div className="auto-presets" role="group" aria-label={t("automations.newTitle")}>
+                  <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "briefing", t))}>{t("automations.presetBriefing")}</button>
+                  <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "weekly", t))}>{t("automations.presetWeekly")}</button>
+                  <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "custom", t))}>{t("automations.presetCustom")}</button>
+                </div>
+              )
+            )}
+            {err && <p className="error small" role="alert">{err}</p>}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+const DAY_KEYS = ["automations.day0", "automations.day1", "automations.day2", "automations.day3", "automations.day4", "automations.day5", "automations.day6"] as const;
+
+function scheduleText(a: Automation, t: (k: TKey, v?: Record<string, string | number>) => string) {
+  const s = a.schedule;
+  const times = s.times.join(", ");
+  if (s.type === "once") return `${t("automations.once")} · ${s.date || ""} ${times}`;
+  if (s.type === "weekly") return `${t("automations.weekly")} · ${s.days.map((d) => t(DAY_KEYS[d])).join(", ")} ${times}`;
+  return `${t("automations.daily")} · ${times}`;
+}
+function lastText(status: string, t: (k: TKey) => string) {
+  const key = `automations.last_${status}` as TKey;
+  const known = ["ok", "busy", "daily_cap", "paused_pro", "paused_moderation", "gone", "error", "missed"];
+  return t(known.includes(status) ? key : "automations.last_error");
+}
+
+function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz }: { draft: Draft; setDraft: (d: Draft) => void; chats: { id: string; title: string }[]; busy: boolean; onSave: () => void; onCancel: () => void; tz: string }) {
+  const { t, locale } = useT();
+  const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
+  const custom = draft.kind === "custom";
+  const next = (() => {
+    const c = cleanAutomation(bodyFrom(draft, tz));
+    if (!c.ok) return null;
+    const n = nextRun(c.value.schedule, tz, Date.now());
+    return n ? new Date(n).toISOString() : null;
+  })();
+  return (
+    <div className="auto-editor">
+      <div className="section-label">{draft.id ? t("automations.editTitle") : t("automations.newTitle")}</div>
+      {draft.kind !== "custom" && <p className="muted small">{draft.kind === "briefing" ? t("automations.briefingAbout") : t("automations.weeklyAbout")}</p>}
+      <label className="auto-field">
+        {t("automations.nameLabel")}
+        <input value={draft.title} maxLength={L.title} placeholder={t("automations.namePh")} onChange={(e) => set({ title: e.target.value })} />
+      </label>
+      <label className="auto-field">
+        {custom ? t("automations.promptLabel") : t("automations.extraLabel")}
+        <textarea className="memory-textarea" rows={custom ? 3 : 2} maxLength={L.prompt} value={draft.prompt} placeholder={custom ? t("automations.promptPh") : ""} onChange={(e) => set({ prompt: e.target.value })} />
+      </label>
+      {draft.kind === "custom" && (
+        <label className="auto-field">
+          {t("automations.repeatLabel")}
+          <select value={draft.type} onChange={(e) => set({ type: e.target.value as RepeatType, times: draft.times.slice(0, e.target.value === "once" ? 1 : L.timesPerJob) })}>
+            <option value="once">{t("automations.once")}</option>
+            <option value="daily">{t("automations.daily")}</option>
+            <option value="weekly">{t("automations.weekly")}</option>
+          </select>
+        </label>
+      )}
+      {draft.type === "once" && (
+        <label className="auto-field">
+          {t("automations.dateLabel")}
+          <input type="date" value={draft.date} onChange={(e) => set({ date: e.target.value })} />
+        </label>
+      )}
+      {draft.type === "weekly" && (
+        <div className="auto-field">
+          {t("automations.daysLabel")}
+          <div className="auto-days" role="group" aria-label={t("automations.daysLabel")}>
+            {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+              const on = draft.days.includes(d);
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  className={`chip${on ? " on" : ""}`}
+                  aria-pressed={on}
+                  onClick={() => set({ days: draft.kind === "weekly" ? [d] : on ? draft.days.filter((x) => x !== d) : [...draft.days, d].sort() })}
+                >
+                  {t(DAY_KEYS[d])}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      <div className="auto-field">
+        {t("automations.timesLabel")}
+        <div className="auto-times">
+          {draft.times.map((tm, i) => (
+            <span key={i} className="auto-time">
+              <input type="time" value={tm} onChange={(e) => set({ times: draft.times.map((x, j) => (j === i ? e.target.value : x)) })} />
+              {draft.times.length > 1 && (
+                <button type="button" className="link small" aria-label={t("automations.removeTime", { time: tm })} onClick={() => set({ times: draft.times.filter((_, j) => j !== i) })}>✕</button>
+              )}
+            </span>
+          ))}
+          {custom && draft.type !== "once" && draft.times.length < L.timesPerJob && (
+            <button type="button" className="link small" onClick={() => set({ times: [...draft.times, "20:00"] })}>{t("automations.addTime")}</button>
+          )}
+        </div>
+        <span className="muted small">{t("automations.tzNote", { tz })}</span>
+      </div>
+      {draft.kind !== "weekly" && (
+        <label className="auto-field">
+          {t("automations.cityLabel")}
+          <input value={draft.city} maxLength={L.city} placeholder={t("automations.cityPh")} onChange={(e) => set({ city: e.target.value })} />
+        </label>
+      )}
+      {custom && (
+        <label className="auto-check">
+          <input type="checkbox" checked={draft.search} onChange={(e) => set({ search: e.target.checked })} /> {t("automations.searchLabel")}
+        </label>
+      )}
+      <label className="auto-field">
+        {t("automations.chatLabel")}
+        <select value={draft.chat_id} onChange={(e) => set({ chat_id: e.target.value })}>
+          <option value="">{t("automations.chatAuto")}</option>
+          {chats.map((c) => (
+            <option key={c.id} value={c.id}>{c.title}</option>
+          ))}
+        </select>
+      </label>
+      {next && <p className="small">{t("automations.next", { when: fmtWhen(next, locale) })}</p>}
+      <div className="memory-editor-row">
+        <button type="button" className="btn primary" disabled={busy} onClick={onSave}>{busy ? t("common.saving") : t("common.save")}</button>
+        <button type="button" className="link small" onClick={onCancel}>{t("common.cancel")}</button>
+      </div>
+    </div>
+  );
+}

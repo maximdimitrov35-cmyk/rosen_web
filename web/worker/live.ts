@@ -47,7 +47,7 @@ const cAndF = (c: unknown) => {
 };
 
 /** Open-Meteo forecast (free, no key). Cloudflare caches it 10 minutes per rounded location. */
-async function fetchWeather(geo: Geo): Promise<any> {
+export async function fetchWeather(geo: Geo): Promise<any> {
   const params = new URLSearchParams({
     latitude: String(geo.lat),
     longitude: String(geo.lon),
@@ -111,4 +111,43 @@ export function maskSecrets(text: string): string {
     .replace(/gsk_[A-Za-z0-9]+/g, "gsk_…")
     .replace(/(key=|Bearer\s+)[^&\s"']+/gi, "$1…")
     .slice(0, 300);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// 4.3w Pro Phase 3 (🤖 Automations): weather for a city the user TYPED into an automation.
+// Browser location is never saved, so scheduled jobs only get weather from a typed city, turned into
+// coordinates once (when the job is saved) with Open-Meteo's free geocoding API (no key).
+
+/** "Sofia" → {name: "Sofia, Bulgaria", lat, lon}, or null when nothing matches / the service is down. */
+export async function geocodeCity(name: string, lang = "en"): Promise<{ name: string; lat: number; lon: number } | null> {
+  const q = String(name || "").trim().slice(0, 80);
+  if (!q) return null;
+  const params = new URLSearchParams({ name: q, count: "1", language: lang, format: "json" });
+  try {
+    const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { signal: AbortSignal.timeout(6000) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as any;
+    const r = data?.results?.[0];
+    const geo = cleanGeo({ lat: r?.latitude, lon: r?.longitude });
+    if (!r || !geo) return null;
+    const label = [r.name, r.admin1 && r.admin1 !== r.name ? r.admin1 : "", r.country].filter(Boolean).join(", ").slice(0, 120);
+    return { name: label || q, ...geo };
+  } catch {
+    return null;
+  }
+}
+
+/** One short line for a briefing: "Sofia: partly cloudy, high 8°C / 46°F, low 1°C / 34°F, rain 20%". Null when it fails. */
+export async function weatherLine(city: { name: string; lat: number; lon: number }): Promise<string | null> {
+  try {
+    const d = await fetchWeather({ lat: city.lat, lon: city.lon });
+    const day = d?.daily || {};
+    if (!Array.isArray(day.time) || !day.time.length) return null;
+    return (
+      `${city.name}: ${WMO[day.weather_code?.[0]] || "unknown"}, high ${cAndF(day.temperature_2m_max?.[0])}, ` +
+      `low ${cAndF(day.temperature_2m_min?.[0])}, rain ${day.precipitation_probability_max?.[0] ?? "?"}%`
+    );
+  } catch {
+    return null;
+  }
 }

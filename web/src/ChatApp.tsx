@@ -43,6 +43,12 @@ import { t, useT, type TKey } from "./i18n";
 import MemoryPage from "./MemoryPage";
 import { ProBadge, usePro } from "./ProBits";
 import { FREE_LIMITS, canRegenerate, pinnedFirst } from "./pro";
+import ProjectsPage from "./ProjectsPage";
+import AutomationsPage from "./AutomationsPage"; // 4.3w Pro Phase 3: 🤖 Automations
+import { ProjectChip, ProjectCommandsBar, ProjectsSection } from "./ProjectBits";
+import type { Project, ProjectCommand } from "./projects";
+import { TemplatesDialog, type TemplatesLoad } from "./TemplatesDialog";
+import type { Template } from "./templates";
 
 interface Chat {
   id: string;
@@ -52,6 +58,9 @@ interface Chat {
   personality?: PersonalityId; // 4.2w: this chat's own personality (missing = account default)
   pinned?: boolean; // 4.3w Rosen Pro: pinned at the top of the list
   pinned_at?: string | null;
+  project_id?: string | null; // 4.3w Pro Phase 2: the 📁 project this chat is in (missing = none)
+  unread?: boolean; // 4.3w Pro Phase 3: a new 🤖 automation result arrived (dot in the list)
+  automations?: boolean; // the 🤖 Automations chat
 }
 
 /** What to show next to the dots while Rosen works on attached files. */
@@ -182,7 +191,7 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory">("chat");
+  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory" | "project" | "automations">("chat");
   // 4.3w Rosen Pro: limits follow the server's answer in /api/me (guests: free, and no Pro features).
   const { pro, limits } = usePro();
   const maxChats = isGuest ? FREE_LIMITS.chats : limits.chats;
@@ -360,6 +369,21 @@ export default function ChatApp({
     if (!isGuest) refreshChats();
   }, []);
 
+  // 4.3w Pro Phase 3: 🤖 automation results arrive while the app is closed or in the background.
+  // Coming back to the tab (or leaving the Automations page, which may create the 🤖 chat) reloads the list,
+  // so the unread dots show up. One small request, no polling.
+  const prevView = useRef(view);
+  useEffect(() => {
+    if (!isGuest && prevView.current === "automations" && view !== "automations") refreshChats();
+    prevView.current = view;
+  }, [view]);
+  useEffect(() => {
+    if (isGuest) return;
+    const onVis = () => document.visibilityState === "visible" && refreshChats();
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
   // ---- 4.1w FastAsk: quick-ask buttons. Signed in → saved to the account; guests → the starter buttons. ----
   const [faButtons, setFaButtons] = useState<FastAskButton[]>(isGuest ? STARTER_BUTTONS : []);
   const [faLoad, setFaLoad] = useState<FastAskLoad>(isGuest ? "ready" : "loading");
@@ -403,6 +427,100 @@ export default function ChatApp({
   function askFast(b: FastAskButton) {
     if (sending || preparing) return;
     send(b.prompt, { fastAsk: true });
+  }
+
+  // ---- 4.3w Rosen Pro Phase 2: 📁 Project Spaces. The Worker checks Pro on every change. ----
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState<string | null>(null); // project page that is open (view "project")
+  const [newChatProject, setNewChatProject] = useState<string | null>(null); // next new chat goes into this project
+  const [movePickFor, setMovePickFor] = useState<string | null>(null); // chat whose "Move to project" list is open
+  async function loadProjects() {
+    try {
+      setProjects((await api<{ projects: Project[] }>("/api/projects")).projects || []);
+    } catch {
+      /* the sidebar just shows no projects */
+    }
+  }
+  useEffect(() => {
+    if (!isGuest) loadProjects();
+  }, [pro]);
+  const projectOf = (id?: string | null) => (id ? projects.find((p) => p.id === id) : undefined);
+  function openProject(id: string) {
+    setProjectId(id);
+    setView("project");
+    setSidebarOpen(false);
+    setMenuFor(null);
+  }
+  async function createProject(name: string): Promise<string | null> {
+    try {
+      const r = await api<{ project: Project }>("/api/projects", { method: "POST", body: JSON.stringify({ name }) });
+      setProjects((ps) => [...ps, r.project]);
+      openProject(r.project.id);
+      return null;
+    } catch (e: any) {
+      return e?.message || t("projects.saveFailed");
+    }
+  }
+  function newChatInProject(id: string) {
+    newChat();
+    setNewChatProject(id);
+  }
+  async function moveChat(chatId: string, to: string | null) {
+    setMenuFor(null);
+    setMovePickFor(null);
+    if (to && !pro) return setError(t("pro.askMaxim"));
+    const before = chats;
+    setChats((cs) => cs.map((c) => (c.id === chatId ? { ...c, project_id: to } : c)));
+    try {
+      await api(`/api/chats/${chatId}/project`, { method: "PUT", body: JSON.stringify({ project_id: to }) });
+    } catch (e: any) {
+      setChats(before);
+      setError(e.message);
+    }
+  }
+  function projectDeleted(id: string) {
+    setProjects((ps) => ps.filter((p) => p.id !== id));
+    setChats((cs) => cs.map((c) => (c.project_id === id ? { ...c, project_id: null } : c)));
+    if (newChatProject === id) setNewChatProject(null);
+    setProjectId(null);
+    setView("chat");
+  }
+
+  // ---- 4.3w Rosen Pro Phase 2: 🧩 Templates (signed-in only; using and editing need Pro) ----
+  const [tplList, setTplList] = useState<Template[]>([]);
+  const [tplCustom, setTplCustom] = useState(false);
+  const [tplLoad, setTplLoad] = useState<TemplatesLoad>("idle");
+  const [tplOpen, setTplOpen] = useState<{ start: string | null } | null>(null);
+  async function loadTemplates(force = false) {
+    if (isGuest || (!force && (tplLoad === "ready" || tplLoad === "loading"))) return;
+    setTplLoad("loading");
+    try {
+      const r = await api<{ templates: Template[]; custom?: boolean }>("/api/templates");
+      setTplList(r.templates || []);
+      setTplCustom(Boolean(r.custom));
+      setTplLoad("ready");
+    } catch {
+      setTplLoad("error");
+    }
+  }
+  async function saveTemplates(next: Template[]): Promise<string | null> {
+    try {
+      const r = await api<{ templates: Template[] }>("/api/templates", { method: "PUT", body: JSON.stringify({ templates: next }) });
+      setTplList(r.templates);
+      setTplCustom(true);
+      return null;
+    } catch (e: any) {
+      return e?.message || t("templates.saveFailed");
+    }
+  }
+  function openTemplates(start: string | null = null) {
+    loadTemplates();
+    setTplOpen({ start });
+  }
+  function runCommand(c: ProjectCommand) {
+    if (sending || preparing) return;
+    if (c.template_id) return openTemplates(c.template_id);
+    send(c.prompt, { fastAsk: true });
   }
 
   // Scroll to the bottom only when a message is added or a reply is streaming in.
@@ -450,10 +568,16 @@ export default function ChatApp({
 
   async function openChat(id: string) {
     setView("chat");
+    setNewChatProject(null);
     setActiveId(id);
     setSidebarOpen(false);
     setMenuFor(null);
     setError("");
+    // 4.3w Pro Phase 3: opening a chat with a new 🤖 automation result clears its dot.
+    if (chats.some((c) => c.id === id && c.unread)) {
+      setChats((cs) => cs.map((c) => (c.id === id ? { ...c, unread: undefined } : c)));
+      api(`/api/chats/${id}/read`, { method: "PUT" }).catch(() => {});
+    }
     setMessagesLoading(true);
     setMessages([]);
     try {
@@ -471,6 +595,7 @@ export default function ChatApp({
   function newChat() {
     if (isGuest && sending) return;
     setView("chat");
+    setNewChatProject(null);
     setActiveId(null);
     setMessages([]);
     setError("");
@@ -600,10 +725,16 @@ export default function ChatApp({
     let chatId = activeId;
     try {
       if (!chatId) {
-        const created = await api<{ id: string; title: string }>("/api/chats", { method: "POST" });
+        // 4.3w Pro Phase 2: a chat started from a project page goes into that project (the Worker checks Pro).
+        const inProject = newChatProject;
+        const created = await api<{ id: string; title: string }>(
+          "/api/chats",
+          inProject ? { method: "POST", body: JSON.stringify({ project_id: inProject }) } : { method: "POST" },
+        );
         chatId = created.id;
         setActiveId(chatId);
-        setChats((c) => [{ id: created.id, title: "New Chat", updated_at: new Date().toISOString() }, ...c]);
+        setNewChatProject(null);
+        setChats((c) => [{ id: created.id, title: "New Chat", updated_at: new Date().toISOString(), ...(inProject ? { project_id: inProject } : {}) }, ...c]);
       }
       const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
       const replyId = `a-${Date.now()}`;
@@ -801,6 +932,17 @@ export default function ChatApp({
             {t("chat.vault")}
           </button>
         )}
+        {!isGuest && (
+          <button
+            className={`btn new-chat nav-btn updlog-btn auto-btn ${view === "automations" ? "on" : ""}`}
+            onClick={() => { setView("automations"); setSidebarOpen(false); setMenuFor(null); }}
+          >
+            {t("automations.nav")}
+          </button>
+        )}
+        {!isGuest && (
+          <ProjectsSection projects={projects} pro={pro} activeProjectId={view === "project" ? projectId : null} onOpen={openProject} onCreate={createProject} />
+        )}
         <div className="quick-links">
           <button className="quick-toggle" onClick={() => setLinksOpen((o) => !o)} aria-expanded={linksOpen}>
             <span>{t("chat.quickLinks")}</span>
@@ -858,7 +1000,7 @@ export default function ChatApp({
             {chatsLoading && [0, 1, 2].map((i) => <div key={i} className="skeleton" />)}
             {!chatsLoading && chats.length === 0 && <p className="muted small pad">{t("chat.noChats")}</p>}
             {[...chats].sort(pinnedFirst).map((c) => (
-              <div key={c.id} className={`chat-item ${c.id === activeId ? "active" : ""} ${c.pinned ? "pinned" : ""}`}>
+              <div key={c.id} className={`chat-item ${c.id === activeId ? "active" : ""} ${c.pinned ? "pinned" : ""} ${c.unread ? "unread" : ""}`}>
                 {renaming?.id === c.id ? (
                   <input
                     className="rename"
@@ -874,10 +1016,12 @@ export default function ChatApp({
                 ) : (
                   <button className="chat-title" onClick={() => openChat(c.id)} title={chatTitle(c)}>
                     {c.pinned && <span className="pin-mark" aria-label={t("pro.pinned")}>📌 </span>}
+                    {projectOf(c.project_id) && <span className="project-mark" title={projectOf(c.project_id)!.name}>{projectOf(c.project_id)!.emoji} </span>}
                     {chatTitle(c)}
+                    {c.unread && c.id !== activeId && <span className="unread-dot" role="img" aria-label={t("automations.unread")} title={t("automations.unread")} />}
                   </button>
                 )}
-                <button className="kebab" aria-label={t("chat.chatOptions")} onClick={() => setMenuFor(menuFor === c.id ? null : c.id)}>
+                <button className="kebab" aria-label={t("chat.chatOptions")} onClick={() => { setMenuFor(menuFor === c.id ? null : c.id); setMovePickFor(null); }}>
                   ⋮
                 </button>
                 {menuFor === c.id && (
@@ -889,6 +1033,20 @@ export default function ChatApp({
                       <button onClick={() => setPinned(c.id, true)}>{t("pro.pin")}</button>
                     ) : (
                       <button className="pro-locked" title={t("pro.askMaxim")} onClick={() => setPinned(c.id, true)}>{t("pro.pinLocked")}</button>
+                    )}
+                    {projectOf(c.project_id) ? (
+                      <button onClick={() => moveChat(c.id, null)}>{t("projects.moveOut")}</button>
+                    ) : !pro ? (
+                      <button className="pro-locked" title={t("pro.askMaxim")} onClick={() => moveChat(c.id, "x")}>{t("projects.moveLocked")}</button>
+                    ) : movePickFor === c.id ? (
+                      <div className="move-pick" role="group" aria-label={t("projects.movePick")}>
+                        <div className="muted small">{projects.length ? t("projects.movePick") : t("projects.noProjectsYet")}</div>
+                        {projects.map((p) => (
+                          <button key={p.id} onClick={() => moveChat(c.id, p.id)}>{p.emoji} {p.name}</button>
+                        ))}
+                      </div>
+                    ) : (
+                      <button onClick={() => setMovePickFor(c.id)}>{t("projects.moveTo")}</button>
                     )}
                     {confirmDelete === c.id ? (
                       <button className="danger" onClick={() => doDelete(c.id)}>{t("chat.confirmDelete")}</button>
@@ -939,8 +1097,29 @@ export default function ChatApp({
           <CalendarPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "memory" && !isGuest ? (
           <MemoryPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
+        ) : view === "automations" && !isGuest ? (
+          <AutomationsPage
+            chats={chats.filter((c) => !c.automations).map((c) => ({ id: c.id, title: chatTitle(c) || "" }))}
+            onBack={() => setView("chat")}
+            onMenu={() => setSidebarOpen(true)}
+          />
         ) : view === "vault" && !isGuest ? (
           <VaultPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
+        ) : view === "project" && !isGuest && projectOf(projectId) ? (
+          <ProjectsPage
+            project={projectOf(projectId)!}
+            pro={pro}
+            chats={chats.filter((c) => c.project_id === projectId).map((c) => ({ id: c.id, title: chatTitle(c) || "" }))}
+            templates={tplList}
+            onNeedTemplates={() => loadTemplates()}
+            onBack={() => setView("chat")}
+            onMenu={() => setSidebarOpen(true)}
+            onOpenChat={openChat}
+            onNewChat={newChatInProject}
+            onRemoveChat={(id) => moveChat(id, null)}
+            onChanged={(np) => setProjects((ps) => ps.map((p) => (p.id === np.id ? np : p)))}
+            onDeleted={projectDeleted}
+          />
         ) : (
         <>
         {dragging && <div className="drop-overlay">{t("chat.dropFiles")}</div>}
@@ -960,6 +1139,9 @@ export default function ChatApp({
               )}
             </div>
           </div>
+          {!isGuest && projectOf(activeId ? activeChat?.project_id : newChatProject) && (
+            <ProjectChip project={projectOf(activeId ? activeChat?.project_id : newChatProject)!} onOpen={() => openProject(projectOf(activeId ? activeChat?.project_id : newChatProject)!.id)} />
+          )}
           {!isGuest && activeId && <PersonalityChip override={activeChat?.personality} onChange={setChatPersonality} />}
           <div className="model-pill"><span className="dot small" /> gpt-oss-120b</div>
           <SettingsButton />
@@ -982,7 +1164,7 @@ export default function ChatApp({
           {!activeId && messages.length === 0 && (
             <div className="hero">
               <div className="eyebrow">{t("chat.eyebrow")}</div>
-              <h1>{isGuest ? t("chat.heroGuest") : t("chat.hero", { name: firstName })}</h1>
+              <h1>{isGuest ? t("chat.heroGuest") : projectOf(newChatProject) ? t("projects.newChatHero", { project: `${projectOf(newChatProject)!.emoji} ${projectOf(newChatProject)!.name}` }) : t("chat.hero", { name: firstName })}</h1>
               <p className="muted">{isGuest ? t("chat.heroSubGuest") : t("chat.heroSub")}</p>
               <div className="suggestions">
                 {SUGGESTIONS.map((k) => (
@@ -1063,6 +1245,9 @@ export default function ChatApp({
 
         <div className="composer-wrap">
           {error && <div className="error-bar">{error}</div>}
+          {!isGuest && projectOf(activeId ? activeChat?.project_id : newChatProject) && (
+            <ProjectCommandsBar commands={projectOf(activeId ? activeChat?.project_id : newChatProject)!.commands} disabled={sending || preparing > 0} onRun={runCommand} />
+          )}
           {(faButtons.length > 0 || (!isGuest && faLoad !== "loading")) && (
             <FastAskBar buttons={faButtons} disabled={sending || preparing > 0} onAsk={askFast} onManage={() => setFaOpen(true)} />
           )}
@@ -1106,6 +1291,11 @@ export default function ChatApp({
                 e.target.value = "";
               }}
             />
+            {!isGuest && (
+              <button type="button" className="attach tpl-btn" aria-label={t("templates.buttonLabel")} title={t("templates.buttonLabel")} onClick={() => openTemplates()} disabled={sending}>
+                {t("templates.button")}
+              </button>
+            )}
             <button className="attach" aria-label={t("chat.attachFiles")} title={t("chat.attachTitle")} onClick={() => fileRef.current?.click()} disabled={sending}>
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48" />
@@ -1185,6 +1375,19 @@ export default function ChatApp({
         </div>
       )}
       {guideOpen && <Guide guest={isGuest} onClose={closeGuide} />}
+      {tplOpen && !isGuest && (
+        <TemplatesDialog
+          templates={tplList}
+          custom={tplCustom}
+          load={tplLoad === "idle" ? "loading" : tplLoad}
+          pro={pro}
+          startWith={tplOpen.start}
+          onUse={(text) => send(text, { fastAsk: true })}
+          onSave={saveTemplates}
+          onRetry={() => loadTemplates(true)}
+          onClose={() => setTplOpen(null)}
+        />
+      )}
       {faOpen && (
         <FastAskManager
           buttons={faButtons}

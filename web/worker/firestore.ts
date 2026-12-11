@@ -133,13 +133,18 @@ export class Firestore {
       orderBy?: { field: string; direction: "ASCENDING" | "DESCENDING" }[];
       limit?: number;
       select?: string[];
-      where?: { field: string; equals: Json }; // one equality filter
+      where?: { field: string; equals: Json } | { field: string; op: "LESS_THAN_OR_EQUAL" | "ARRAY_CONTAINS"; value: Json }; // one filter
       startAfter?: any[]; // raw Firestore values matching orderBy (cursor paging)
     } = {},
   ): Promise<Doc[]> {
     const structuredQuery: any = { from: [{ collectionId }] };
     if (opts.select) structuredQuery.select = { fields: opts.select.map((fieldPath) => ({ fieldPath })) };
-    if (opts.where) structuredQuery.where = { fieldFilter: { field: { fieldPath: opts.where.field }, op: "EQUAL", value: toValue(opts.where.equals) } };
+    if (opts.where) {
+      // 4.3w Phase 3: also `<=` (due automations) and array-contains (notes shared with me). Both use Firestore's
+      // automatic single-field indexes, so no custom index is needed.
+      const w = opts.where as any;
+      structuredQuery.where = { fieldFilter: { field: { fieldPath: w.field }, op: "op" in w ? w.op : "EQUAL", value: toValue("op" in w ? w.value : w.equals) } };
+    }
     if (opts.orderBy) structuredQuery.orderBy = opts.orderBy.map((o) => ({ field: { fieldPath: o.field }, direction: o.direction }));
     if (opts.startAfter) structuredQuery.startAt = { values: opts.startAfter, before: false };
     if (opts.limit) structuredQuery.limit = opts.limit;

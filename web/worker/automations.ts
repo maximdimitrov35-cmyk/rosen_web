@@ -1,0 +1,493 @@
+// 4.3w Rosen Pro Phase 3 — 🤖 Automations (scheduled tasks, daily briefings, weekly reports).
+//
+// Storage: ONE top-level collection `automations/{id}` (not under users/{uid}) so the cron can find due jobs
+// with a single query:  where due_at <= now  orderBy due_at  limit 3.
+// That's a range filter + order on the SAME single field, which Firestore's automatic single-field index
+// covers, so Max doesn't need to create any index. A job that shouldn't run (paused by the user, finished,
+// missed) simply has no `due_at` field, and documents without the field never match the query.
+// Listing a user's jobs is `where uid == …` (automatic index too).
+//
+// Routes (signed-in, after the moderation check in index.ts; the Worker reads users/{uid}.pro itself):
+//   GET    /api/automations          everyone → { automations, limit, pro, runsPerDay }
+//   POST   /api/automations          Pro      → { automation }   (max 5 per user)
+//   PATCH  /api/automations/:id      pausing ({enabled:false}) = everyone; resuming / editing = Pro
+//   DELETE /api/automations/:id      everyone
+// The cron (`scheduled()` in index.ts, every 15 minutes) calls runDueAutomations().
+import { Firestore, serverTime, toFields, type Doc, type Env } from "./firestore";
+import { adminEmails } from "./auth";
+import { proState } from "./pro";
+import { PRO_FIELD_LIST } from "../src/pro";
+import { MEMORY_DOC, memoryForChat } from "./memory";
+import { plannerContext } from "./planner";
+import { systemPrompt, searchSystemPrompt } from "./rosen";
+import { runSearch, SearchError, type Source } from "./search";
+import { geocodeCity, weatherContext, weatherLine } from "./live";
+import {
+  AUTOMATION_LIMITS as L,
+  cleanAutomation,
+  computeBriefing,
+  computeWeekly,
+  isAutomationId,
+  localParts,
+  nextRun,
+  type AutoCity,
+  type Automation,
+  type BLang,
+  type PlainEvent,
+  type PlainTask,
+  type Schedule,
+} from "../src/automations";
+
+export const AUTOMATIONS = "automations";
+export const AUTO_MODEL = "openai/gpt-oss-20b";
+export const AUTOMATIONS_CHAT_TITLE = "🤖 Automations";
+const CHAT_TITLES: Record<BLang, string> = { en: "🤖 Automations", bg: "🤖 Автоматизации", fr: "🤖 Automatisations", ru: "🤖 Автоматизации" };
+
+type Reply = { status: number; body: unknown };
+const ok = (body: unknown): Reply => ({ status: 200, body });
+const no = (message: string, status = 400, extra: Record<string, unknown> = {}): Reply => ({ status, body: { error: message, ...extra } });
+const isLang = (v: unknown): v is BLang => v === "en" || v === "bg" || v === "fr" || v === "ru";
+
+export function jobOut(d: Doc): Automation {
+  const x = d.data;
+  const s = (x.schedule || {}) as Schedule;
+  const city = x.city && typeof x.city === "object" && Number.isFinite(x.city.lat) ? (x.city as AutoCity) : null;
+  return {
+    id: d.id,
+    kind: x.kind === "briefing" || x.kind === "weekly" ? x.kind : "custom",
+    title: String(x.title || ""),
+    prompt: String(x.prompt || ""),
+    schedule: { type: s.type || "daily", times: Array.isArray(s.times) ? s.times.map(String) : [], days: Array.isArray(s.days) ? s.days.map(Number) : [], date: s.date || null },
+    tz: String(x.tz || "UTC"),
+    city: city ? { name: String(city.name || ""), lat: Number(city.lat), lon: Number(city.lon) } : null,
+    search: x.search === true,
+    chat_id: typeof x.chat_id === "string" && x.chat_id ? x.chat_id : null,
+    link: x.link && typeof x.link === "object" && x.link.id ? { kind: x.link.kind === "task" ? "task" : "event", id: String(x.link.id) } : null,
+    enabled: x.enabled !== false,
+    status: ["active", "paused", "done", "missed"].includes(x.status) ? x.status : "active",
+    next_run_at: typeof x.next_run_at === "string" ? x.next_run_at : null,
+    last_run_at: typeof x.last_run_at === "string" ? x.last_run_at : null,
+    last_status: typeof x.last_status === "string" ? x.last_status : null,
+  };
+}
+
+export async function listJobs(db: Firestore, uid: string): Promise<Doc[]> {
+  return db.query("", AUTOMATIONS, { where: { field: "uid", equals: uid }, limit: 50 });
+}
+
+/** The user's 🤖 Automations chat (made on first need). Doesn't need a free chat slot; it counts like any chat afterwards. */
+export async function ensureAutomationsChat(db: Firestore, uid: string): Promise<string> {
+  const found = await db.query(`users/${uid}`, "chats", { where: { field: "automations", equals: true }, select: ["title"], limit: 1 });
+  if (found.length) return found[0].id;
+  const id = db.newId();
+  await db.commit([
+    {
+      update: {
+        name: db.docName(`users/${uid}/chats/${id}`),
+        fields: toFields({ title: AUTOMATIONS_CHAT_TITLE, title_i18n: { src: AUTOMATIONS_CHAT_TITLE, ...CHAT_TITLES }, next_sequence: 0, automations: true }),
+      },
+      currentDocument: { exists: false },
+      updateTransforms: [serverTime("created_at"), serverTime("updated_at")],
+    },
+  ]);
+  return id;
+}
+
+async function chatExists(db: Firestore, uid: string, id: string) {
+  return Boolean(await db.get(`users/${uid}/chats/${id}`, ["title"]).catch(() => null));
+}
+async function linkExists(db: Firestore, uid: string, link: { kind: string; id: string }) {
+  const col = link.kind === "task" ? "tasks" : "calendar_events";
+  return Boolean(await db.get(`users/${uid}/${col}/${link.id}`, ["__name__"]).catch(() => null));
+}
+
+/** Fields to (re)write from a cleaned input. due_at/next_run_at are set by the caller. */
+async function fieldsFrom(input: ReturnType<typeof cleanAutomation> & { ok: true }, oldCity: AutoCity | null, lang: BLang): Promise<Record<string, any> | string> {
+  const v = input.value;
+  let city: AutoCity | null = null;
+  if (v.city) {
+    // Same typed name as before → keep the coordinates (no extra geocoding call).
+    if (oldCity && (oldCity.name === v.city || oldCity.name.split(",")[0].trim().toLowerCase() === v.city.toLowerCase())) city = oldCity;
+    else {
+      city = await geocodeCity(v.city, lang);
+      if (!city) return "Couldn't find that city. Try another spelling.";
+    }
+  }
+  return {
+    kind: v.kind,
+    title: v.title,
+    prompt: v.prompt,
+    schedule: v.schedule as any,
+    tz: v.tz,
+    city: city as any,
+    search: v.search,
+    chat_id: v.chat_id,
+    link: v.link as any,
+  };
+}
+
+export async function handleAutomations(
+  db: Firestore,
+  user: { uid: string; email: string },
+  method: string,
+  sub: string,
+  body: any,
+  pro: boolean,
+  lang: BLang = "en",
+  now = Date.now(),
+): Promise<Reply> {
+  const uid = user.uid;
+  if (sub === "" && method === "GET") {
+    const docs = await listJobs(db, uid);
+    return ok({ automations: docs.map(jobOut).sort((a, b) => a.title.localeCompare(b.title)), limit: L.jobs, pro, runsPerDay: L.runsPerDay });
+  }
+  if (sub === "" && method === "POST") {
+    if (!pro) return no("Automations are a Rosen Pro feature.", 403, { pro: true });
+    const c = cleanAutomation(body);
+    if (!c.ok) return no(c.message);
+    const existing = await listJobs(db, uid);
+    if (existing.length >= L.jobs) return no(`You can have up to ${L.jobs} automations.`, 409);
+    if (c.value.chat_id && !(await chatExists(db, uid, c.value.chat_id))) return no("That chat no longer exists.", 404);
+    if (c.value.link && !(await linkExists(db, uid, c.value.link))) return no("That calendar item no longer exists.", 404);
+    const next = nextRun(c.value.schedule, c.value.tz, now);
+    if (next === null) return no("That time has already passed.");
+    const f = await fieldsFrom(c, null, lang);
+    if (typeof f === "string") return no(f);
+    if (!c.value.chat_id) await ensureAutomationsChat(db, uid);
+    const id = db.newId();
+    const fields = { ...f, uid, email: String(user.email || "").toLowerCase(), enabled: true, status: "active", attempts: 0, due_at: new Date(next), next_run_at: new Date(next).toISOString(), last_status: null, last_run_at: null };
+    await db.commit([
+      { update: { name: db.docName(`${AUTOMATIONS}/${id}`), fields: toFields(fields as any) }, currentDocument: { exists: false }, updateTransforms: [serverTime("created_at"), serverTime("updated_at")] },
+    ]);
+    const doc = await db.get(`${AUTOMATIONS}/${id}`);
+    return ok({ automation: doc ? jobOut(doc) : null });
+  }
+  const m = sub.match(/^\/([A-Za-z0-9_-]{1,64})$/);
+  if (!m || !isAutomationId(m[1])) return no("Not found", 404);
+  const path = `${AUTOMATIONS}/${m[1]}`;
+  const doc = await db.get(path);
+  if (!doc || doc.data.uid !== uid) return no("That automation no longer exists.", 404);
+  if (method === "DELETE") {
+    await db.commit([{ delete: doc.name }]);
+    return ok({ ok: true });
+  }
+  if (method !== "PATCH") return no("Not found", 404);
+  const keys = Object.keys(body || {});
+  // Pause: always allowed (also without Pro). It just leaves the queue; nothing is deleted.
+  if (keys.length === 1 && body.enabled === false) {
+    await db.commit([
+      {
+        update: { name: doc.name, fields: toFields({ enabled: false, status: "paused" }) },
+        updateMask: { fieldPaths: ["enabled", "status", "due_at"] }, // due_at in the mask but not in fields → removed
+        currentDocument: { exists: true },
+        updateTransforms: [serverTime("updated_at")],
+      },
+    ]);
+    return ok({ automation: jobOut((await db.get(path))!) });
+  }
+  if (!pro) return no("Automations are a Rosen Pro feature.", 403, { pro: true });
+  const old = jobOut(doc);
+  let fields: Record<string, any> = {};
+  let schedule = old.schedule;
+  let tz = old.tz;
+  if (keys.length === 1 && body.enabled === true) {
+    // Resume as it was.
+  } else {
+    const c = cleanAutomation({ ...old, city: old.city?.name || "", ...body });
+    if (!c.ok) return no(c.message);
+    if (c.value.chat_id && c.value.chat_id !== old.chat_id && !(await chatExists(db, uid, c.value.chat_id))) return no("That chat no longer exists.", 404);
+    if (c.value.link && c.value.link.id !== old.link?.id && !(await linkExists(db, uid, c.value.link))) return no("That calendar item no longer exists.", 404);
+    const f = await fieldsFrom(c, old.city, lang);
+    if (typeof f === "string") return no(f);
+    fields = f;
+    schedule = c.value.schedule;
+    tz = c.value.tz;
+    if (!c.value.chat_id) await ensureAutomationsChat(db, uid);
+  }
+  const next = nextRun(schedule, tz, now);
+  if (next === null) return no("That time has already passed.");
+  fields = { ...fields, enabled: true, status: "active", attempts: 0, due_at: new Date(next), next_run_at: new Date(next).toISOString() };
+  await db.commit([
+    { update: { name: doc.name, fields: toFields(fields as any) }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: { exists: true }, updateTransforms: [serverTime("updated_at")] },
+  ]);
+  return ok({ automation: jobOut((await db.get(path))!) });
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The cron side.
+
+export interface TickResult {
+  picked: number;
+  results: { id: string; outcome: string }[];
+  busy: boolean;
+}
+
+type Groq = { text: string } | { busy: true } | { error: string };
+
+async function groqText(env: Env, messages: { role: string; content: string }[], maxTokens: number): Promise<Groq> {
+  try {
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: AUTO_MODEL, messages, stream: false, reasoning_effort: "low", max_completion_tokens: maxTokens, temperature: 0.7 }),
+    });
+    if (res.status === 429) return { busy: true };
+    if (!res.ok) return { error: `Groq ${res.status}` };
+    const data = (await res.json().catch(() => null)) as any;
+    const text = String(data?.choices?.[0]?.message?.content || "").trim();
+    return text ? { text } : { error: "empty answer" };
+  } catch (err) {
+    return { error: String(err).slice(0, 120) };
+  }
+}
+
+/** Saves Rosen's result as an assistant message and marks the chat unread (same shape as index.ts saveMessage). */
+async function postMessage(db: Firestore, chatPath: string, content: string, jobId: string, sources: Source[] = []) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const chat = await db.get(chatPath);
+    if (!chat) throw new Error("Chat not found");
+    const sequence = Number(chat.data.next_sequence || 0);
+    try {
+      await db.commit([
+        {
+          update: {
+            name: db.docName(`${chatPath}/messages/${db.newId()}`),
+            fields: toFields({ role: "assistant", content, sequence, type: "text", image: null, timing: null, sources: sources.map((s) => ({ url: s.url, title: s.title })), attachment_count: 0, automation_id: jobId }),
+          },
+          currentDocument: { exists: false },
+          updateTransforms: [serverTime("created_at")],
+        },
+        {
+          update: { name: chat.name, fields: toFields({ next_sequence: sequence + 1, unread: true }) },
+          updateMask: { fieldPaths: ["next_sequence", "unread"] },
+          currentDocument: { updateTime: chat.updateTime },
+          updateTransforms: [serverTime("updated_at")],
+        },
+      ]);
+      return;
+    } catch (err) {
+      if (attempt === 2) throw err;
+    }
+  }
+}
+
+function moderationBlocked(d: Record<string, any> | undefined, now: number): boolean {
+  const status = String(d?.status || "active").toLowerCase();
+  if (status === "banned") return true;
+  if (status === "suspended") {
+    const exp = d?.expires_at ? Date.parse(d.expires_at) : NaN;
+    return !(Number.isFinite(exp) && exp <= now); // an expired suspension is lifted by the next sign-in; here it just doesn't block
+  }
+  return false;
+}
+
+const AUTOMATION_NOTE =
+  "AUTOMATION: This reply was requested by a scheduled automation the user set up earlier; nobody is waiting live. " +
+  "Do exactly what the automation asks, write the result directly (no greeting, no questions back), keep it short and useful. " +
+  "Don't use interactive blocks.";
+
+/** Writes the end state of one run: next occurrence back in the queue, or out of the queue when finished. */
+async function finish(db: Firestore, job: Doc, j: Automation, occurrence: number, now: number, lastStatus: string, ran: boolean, usage?: { uid: string; day: string; runs: number }) {
+  const next = j.schedule.type === "once" ? null : nextRun(j.schedule, j.tz, Math.max(now, occurrence));
+  const fields: Record<string, any> = {
+    last_status: lastStatus,
+    attempts: 0,
+    next_run_at: next ? new Date(next).toISOString() : null,
+    status: next ? "active" : lastStatus === "ok" ? "done" : "missed",
+  };
+  if (next) fields.due_at = new Date(next);
+  if (ran) fields.last_run_at = new Date(now).toISOString();
+  await db.commit([
+    {
+      update: { name: job.name, fields: toFields(fields as any) },
+      updateMask: { fieldPaths: [...Object.keys(fields), ...(next ? [] : ["due_at"])] },
+      currentDocument: { exists: true },
+      updateTransforms: [serverTime("updated_at")],
+    },
+    // The per-user daily run counter rides in the same commit (one request instead of two).
+    ...(usage
+      ? [{ update: { name: db.docName(`users/${usage.uid}`), fields: toFields({ auto_day: usage.day, auto_runs: usage.runs }) }, updateMask: { fieldPaths: ["auto_day", "auto_runs"] } }]
+      : []),
+  ]);
+}
+
+/** One due job. Returns the outcome (ok | busy | missed | paused_pro | paused_moderation | daily_cap | gone | taken | error). */
+export async function runOne(db: Firestore, env: Env, job: Doc, now: number): Promise<string> {
+  const j = jobOut(job);
+  const uid = String(job.data.uid || "");
+  const occurrence = Date.parse(j.next_run_at || job.data.due_at || "") || now;
+  const attempts = Number(job.data.attempts || 0);
+  // Claim it first (another cron run can't pick it up for 10 minutes). The try counter goes up now, so a run
+  // that crashes halfway is also given up after 3 tries.
+  try {
+    await db.commit([
+      {
+        update: { name: job.name, fields: toFields({ due_at: new Date(now + L.leaseMinutes * 60_000), attempts: attempts + 1 }) },
+        updateMask: { fieldPaths: ["due_at", "attempts"] },
+        currentDocument: { updateTime: job.updateTime },
+      },
+    ]);
+  } catch {
+    return "taken";
+  }
+  const claimed = job;
+  if (!uid || j.enabled === false || attempts >= L.maxAttempts) {
+    await finish(db, claimed, j, occurrence, now, "missed", false);
+    return "missed";
+  }
+  if (now - occurrence > L.staleHours * 3600_000) {
+    await finish(db, claimed, j, occurrence, now, "missed", false);
+    return "missed";
+  }
+  const [account, moderation] = await Promise.all([
+    db.get(`users/${uid}`, [...PRO_FIELD_LIST, "ui_language", "auto_day", "auto_runs"]).catch(() => null),
+    db.get(`user_moderation/${uid}`).catch(() => null),
+  ]);
+  if (moderationBlocked(moderation?.data, now)) {
+    await finish(db, claimed, j, occurrence, now, "paused_moderation", false);
+    return "paused_moderation";
+  }
+  if (!proState(account?.data).pro) {
+    await finish(db, claimed, j, occurrence, now, "paused_pro", false);
+    return "paused_pro";
+  }
+  const day = localParts(now, j.tz).ymd;
+  const runsToday = account?.data?.auto_day === day ? Number(account?.data?.auto_runs || 0) : 0;
+  if (runsToday >= L.runsPerDay) {
+    await finish(db, claimed, j, occurrence, now, "daily_cap", false);
+    return "daily_cap";
+  }
+  if (j.link && !(await linkExists(db, uid, j.link))) {
+    await finish(db, claimed, j, occurrence, now, "gone", false);
+    return "gone";
+  }
+  const lang: BLang = isLang(account?.data?.ui_language) ? account!.data.ui_language : "en";
+  const lastTry = attempts + 1 >= L.maxAttempts;
+
+  let content = "";
+  let sources: Source[] = [];
+  let outcome: "ok" | "busy" | "error" = "ok";
+  if (j.kind === "briefing" || j.kind === "weekly") {
+    const r = await briefingFor(db, env, uid, j, now, lang, lastTry);
+    if ("busy" in r) outcome = "busy";
+    else content = r.text;
+  } else {
+    const isAdmin = adminEmails(env).includes(String(job.data.email || "").toLowerCase());
+    const r = await customFor(db, env, uid, j, isAdmin);
+    if ("busy" in r) outcome = "busy";
+    else if ("error" in r) {
+      outcome = "error";
+      console.error("Automation failed", job.id, r.error);
+    } else {
+      content = r.text;
+      sources = r.sources;
+    }
+  }
+
+  if (outcome === "busy") {
+    // Groq's shared allowance is used up right now: try again next tick, give up after 3 ticks.
+    if (lastTry) {
+      await finish(db, claimed, j, occurrence, now, "busy", false);
+      return "missed";
+    }
+    await db.commit([
+      { update: { name: claimed.name, fields: toFields({ due_at: new Date(now), last_status: "busy" }) }, updateMask: { fieldPaths: ["due_at", "last_status"] } },
+    ]);
+    return "busy";
+  }
+  if (outcome === "error") {
+    await finish(db, claimed, j, occurrence, now, "error", false);
+    return "error";
+  }
+
+  const heading = j.kind === "custom" ? `🤖 **${j.title.replace(/\*/g, "")}**\n\n` : "";
+  // The chosen chat, or the 🤖 Automations chat (also when the chosen chat was deleted meanwhile).
+  const target = j.chat_id || (await ensureAutomationsChat(db, uid));
+  try {
+    await postMessage(db, `users/${uid}/chats/${target}`, heading + content, job.id, sources);
+  } catch (err) {
+    if (!j.chat_id || !String(err).includes("Chat not found")) throw err;
+    await postMessage(db, `users/${uid}/chats/${await ensureAutomationsChat(db, uid)}`, heading + content, job.id, sources);
+  }
+  await finish(db, claimed, j, occurrence, now, "ok", true, { uid, day, runs: runsToday + 1 });
+  return "ok";
+}
+
+async function customFor(db: Firestore, env: Env, uid: string, j: Automation, isAdmin: boolean): Promise<{ text: string; sources: Source[] } | { busy: true } | { error: string }> {
+  if (j.search) {
+    try {
+      const system = searchSystemPrompt({ isAdmin, alreadyChatting: true, tz: j.tz }) + "\n\n" + AUTOMATION_NOTE;
+      const r = await runSearch(env, [{ role: "system", content: system }, { role: "user", content: j.prompt }]);
+      return { text: r.text, sources: r.sources };
+    } catch (err) {
+      if (err instanceof SearchError && err.rateLimited) return { busy: true };
+      return { error: err instanceof SearchError ? err.detail : String(err).slice(0, 120) };
+    }
+  }
+  const [memoryDoc, planner, live] = await Promise.all([
+    db.get(MEMORY_DOC(uid), ["items", "paused"]).catch(() => null),
+    plannerContext(db, uid, j.tz).catch(() => ""),
+    j.city ? weatherContext({ lat: j.city.lat, lon: j.city.lon }, j.prompt).then((w) => w.replace("the user's approximate location (from their browser)", j.city!.name)) : Promise.resolve(undefined),
+  ]);
+  const system = systemPrompt({ isAdmin, alreadyChatting: true, memory: memoryForChat(memoryDoc?.data, 30), planner, live }) + "\n\n" + AUTOMATION_NOTE;
+  const r = await groqText(env, [{ role: "system", content: system }, { role: "user", content: j.prompt }], 1200);
+  return "text" in r ? { text: r.text, sources: [] } : r;
+}
+
+const SUMMARY_LANG: Record<BLang, string> = { en: "English", bg: "Bulgarian", fr: "French", ru: "Russian" };
+
+/** Briefing / weekly report: lists made by code, plus 1–2 sentences from gpt-oss-20b. If Groq is busy on the last try, it's sent without the summary. */
+async function briefingFor(db: Firestore, env: Env, uid: string, j: Automation, now: number, lang: BLang, lastTry: boolean): Promise<{ text: string } | { busy: true }> {
+  const [taskDocs, eventDocs, weather] = await Promise.all([
+    db.query(`users/${uid}`, "tasks", { limit: 300, select: ["text", "done", "deadline", "has_time", "done_at"] }).catch(() => [] as Doc[]),
+    db.query(`users/${uid}`, "calendar_events", { limit: 400, select: ["title", "all_day", "start", "end", "start_date", "end_date", "repeat"] }).catch(() => [] as Doc[]),
+    j.kind === "briefing" && j.city ? weatherLine(j.city) : Promise.resolve(undefined),
+  ]);
+  const tasks: PlainTask[] = taskDocs.map((d) => ({ text: String(d.data.text || ""), done: Boolean(d.data.done), deadline: typeof d.data.deadline === "string" ? d.data.deadline : null, has_time: d.data.has_time !== false, done_at: typeof d.data.done_at === "string" ? d.data.done_at : null }));
+  const events: PlainEvent[] = eventDocs.map((d) => ({ title: String(d.data.title || ""), all_day: Boolean(d.data.all_day), start: typeof d.data.start === "string" ? d.data.start : null, start_date: d.data.start_date || null, end_date: d.data.end_date || null, repeat: String(d.data.repeat || "none") }));
+  const facts = j.kind === "briefing" ? computeBriefing(tasks, events, j.tz, now, lang, j.city ? weather ?? null : undefined) : computeWeekly(tasks, events, j.tz, now, lang);
+  const extra = j.prompt ? `\nThe user also asked: ${j.prompt}` : "";
+  const r = await groqText(
+    env,
+    [
+      {
+        role: "system",
+        content:
+          `You are Росен AI, a friendly, practical assistant. Write ONE or TWO short sentences in ${SUMMARY_LANG[lang]} that sum up the user's ` +
+          `${j.kind === "briefing" ? "day ahead" : "past week and the week ahead"} from the facts below: encouraging, specific, no greeting, no list, no Markdown headings. ` +
+          "Never invent tasks or events.",
+      },
+      { role: "user", content: facts.text.slice(0, 3000) + extra },
+    ],
+    350,
+  );
+  if ("busy" in r && !lastTry) return { busy: true };
+  const summary = "text" in r ? r.text.replace(/\[\[/g, "[ [").slice(0, 600) : "";
+  return { text: (summary ? summary + "\n\n" : "") + facts.text };
+}
+
+/** Called by the cron every 15 minutes. At most 3 jobs per run (stays well under the free plan's 50 subrequests). */
+export async function runDueAutomations(env: Env, now = Date.now()): Promise<TickResult> {
+  const db = new Firestore(env);
+  const due = await db.query("", AUTOMATIONS, {
+    where: { field: "due_at", op: "LESS_THAN_OR_EQUAL", value: new Date(now) },
+    orderBy: [{ field: "due_at", direction: "ASCENDING" }],
+    limit: L.perTick,
+  });
+  const out: TickResult = { picked: due.length, results: [], busy: false };
+  for (const job of due) {
+    let outcome = "error";
+    try {
+      outcome = await runOne(db, env, job, now);
+    } catch (err) {
+      console.error("Automation run failed", job.id, String(err));
+    }
+    out.results.push({ id: job.id, outcome });
+    if (outcome === "busy") {
+      out.busy = true; // Groq is out of breath: leave the rest for the next tick
+      break;
+    }
+  }
+  return out;
+}
+

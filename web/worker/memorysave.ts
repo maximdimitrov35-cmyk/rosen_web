@@ -8,6 +8,7 @@
 import { Firestore, toFields, type Env } from "./firestore";
 import { MEMORY_DOC, readMemoryItems } from "./memory";
 import { MEMORY_ITEM_MAX } from "../src/pro";
+import { readProjectMemory } from "../src/projects";
 import { TITLE_MODEL } from "./rosen";
 
 /** Most messages skip the AI call entirely: only first-person "about me" statements go through. */
@@ -79,20 +80,38 @@ const SYSTEM =
   "anything about other people's private data, one-off requests, questions, or anything already in the existing list. " +
   'If nothing is worth remembering, return {"add":[]}. Keep the language the user wrote in.';
 
+/**
+ * 4.3w Pro Phase 2: in a project chat (Pro), new memories go to the PROJECT's memory list instead
+ * (users/{uid}/projects/{pid}.memory, max 30). The account's "Pause memory" still stops it, and facts already
+ * in the account memory aren't copied into the project.
+ */
+export interface ProjectMemoryTarget {
+  projectPath: string; // users/{uid}/projects/{pid}
+  limit: number;
+}
+
 export async function saveMemoriesFrom(
   db: Firestore,
   env: Env,
   uid: string,
   userMessage: string,
   limit: number,
+  project?: ProjectMemoryTarget,
 ): Promise<string[]> {
   try {
     if (!mightHaveMemory(userMessage)) return [];
-    const path = MEMORY_DOC(uid);
-    const doc = await db.get(path, ["items", "paused"]);
-    if (doc?.data.paused === true) return [];
-    const items = readMemoryItems(doc?.data.items);
+    const accountDoc = await db.get(MEMORY_DOC(uid), ["items", "paused"]);
+    if (accountDoc?.data.paused === true) return [];
+    const accountItems = readMemoryItems(accountDoc?.data.items);
+    const projectDoc = project ? await db.get(project.projectPath, ["memory"]) : null;
+    if (project && !projectDoc) return []; // project deleted meanwhile
+    const doc = project ? projectDoc : accountDoc;
+    const path = project ? project.projectPath : MEMORY_DOC(uid);
+    const field = project ? "memory" : "items";
+    const items = project ? readProjectMemory(projectDoc!.data.memory) : accountItems;
+    if (project) limit = project.limit;
     if (items.length >= limit) return []; // full: never evict
+    const known = project ? [...accountItems, ...items] : items; // what the model sees as "already remembered"
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
@@ -100,7 +119,7 @@ export async function saveMemoriesFrom(
         model: TITLE_MODEL,
         messages: [
           { role: "system", content: SYSTEM },
-          { role: "user", content: "Existing memories:\n" + items.map((m) => "- " + m).join("\n") + "\n\nUser message:\n" + userMessage.slice(0, 2000) },
+          { role: "user", content: "Existing memories:\n" + known.map((m) => "- " + m).join("\n") + "\n\nUser message:\n" + userMessage.slice(0, 2000) },
         ],
         temperature: 0,
         max_tokens: 300,
@@ -116,14 +135,14 @@ export async function saveMemoriesFrom(
     } catch {
       return [];
     }
-    const add = cleanCandidates(parsed?.add, items, limit - items.length);
+    const add = cleanCandidates(parsed?.add, known, limit - items.length);
     if (!add.length) return [];
     const next = [...items, ...add];
     // Only write if the doc didn't change meanwhile (Memory Manager edit on another device wins).
     await db.commit([
       {
-        update: { name: db.docName(path), fields: toFields({ items: next }) },
-        updateMask: { fieldPaths: ["items"] },
+        update: { name: db.docName(path), fields: toFields({ [field]: next }) },
+        updateMask: { fieldPaths: [field] },
         ...(doc ? { currentDocument: { updateTime: doc.updateTime } } : { currentDocument: { exists: false } }),
       },
     ]);

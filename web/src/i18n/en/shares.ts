@@ -1,0 +1,33 @@
+// 4.3w Rosen Pro Phase 3
+const ns = {
+  sharedTab: "👥 Shared with me",
+  share: "👥 Share",
+  shareLabel: "Share {name}",
+  dialogTitle: "Share “{name}”",
+  dialogHint: "People you add open this note in their own 🗒️ Notes, after entering their own Hash Pass. Their Rosen can't read it.",
+  emailLabel: "Their Rosen account email",
+  emailPh: "name@example.com",
+  permView: "View only",
+  permEdit: "Can edit",
+  add: "Add",
+  remove: "Remove",
+  removeLabel: "Remove {email}",
+  permLabel: "Access for {email}",
+  people: "{n}/{total} people",
+  nobody: "Not shared with anyone yet.",
+  locked: "Sharing notes is a Rosen Pro feature — ask Maxim for access.",
+  keptNote: "Without Rosen Pro your shares stay as they are. You can still remove people.",
+  privateNever: "Private notes can never be shared.",
+  explain: "Notes other Rosen users shared with you. Rosen's AI can't read these.",
+  empty: "Nobody has shared a note with you yet.",
+  from: "From {email}",
+  leave: "Leave",
+  leaveLabel: "Stop seeing {name}",
+  leaveConfirm: "Stop seeing “{name}”? The owner can share it again.",
+  loadFailed: "Couldn't load shared notes.",
+  saveFailed: "Couldn't save that change. Try again.",
+  close: "Close",
+  sharedMark: "Shared",
+} as const;
+
+export default ns;

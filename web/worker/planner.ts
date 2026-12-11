@@ -31,6 +31,7 @@ export function taskOut(d: Doc) {
     has_time: d.data.has_time === false ? false : true, // Streamlit tasks always have a time
     priority: (PRIORITIES as readonly string[]).includes(p) ? p : "none",
     created_at: d.data.created_at || null,
+    project_id: typeof d.data.project_id === "string" && d.data.project_id ? d.data.project_id : null, // 4.3w Pro: 📁 project
   };
 }
 
@@ -57,7 +58,18 @@ function taskFields(body: Record<string, any>, partial: boolean): Record<string,
     if (!(PRIORITIES as readonly string[]).includes(p)) return "Unknown priority.";
     f.priority = p;
   }
-  if (!partial || "done" in body) f.done = Boolean(body.done);
+  if (!partial || "done" in body) {
+    f.done = Boolean(body.done);
+    // 4.3w Pro Phase 3: when it was ticked, for the 📊 Weekly report ("done in the last 7 days"). Streamlit ignores it.
+    f.done_at = f.done ? new Date() : null;
+  }
+  // 4.3w Pro Phase 2: the project a task belongs to. index.ts checks Pro + that the project exists first;
+  // null/"" takes it out of its project. Only written when sent, so older tasks never get the field.
+  if ("project_id" in body) {
+    const pid = body.project_id;
+    if (pid !== null && pid !== "" && !(typeof pid === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(pid))) return "Unknown project.";
+    f.project_id = pid || null;
+  }
   return f;
 }
 

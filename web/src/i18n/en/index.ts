@@ -15,5 +15,9 @@ import vault from "./vault";
 import blocks from "./blocks";
 import personality from "./personality";
 import pro from "./pro";
+import projects from "./projects";
+import templates from "./templates";
+import automations from "./automations";
+import shares from "./shares";
 
-export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro };
+export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro, projects, templates, automations, shares };

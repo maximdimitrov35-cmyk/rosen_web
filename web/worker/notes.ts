@@ -2,6 +2,7 @@
 import { Firestore, serverTime, toFields, type Doc } from "./firestore";
 import { MAX_NOTE_BODY, MAX_NOTES, NOTE_COLLECTION, cleanNote, cleanTags, isSection, notesForPrompt, type Note, type NoteSection } from "../src/notes";
 import { MAX_LIMITS } from "../src/pro";
+import { shareCleanupWrite } from "./shares";
 
 type Reply = { status: number; body: unknown };
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -61,7 +62,8 @@ export async function handleNotes(db: Firestore, uid: string, method: string, pa
     const section = m[1] as NoteSection;
     const docPath = `${base}/${NOTE_COLLECTION[section]}/${m[2]}`;
     if (method === "DELETE") {
-      await db.commit([{ delete: db.docName(docPath) }]);
+      // 4.3w Phase 3: a deleted Normal note stops being shared too.
+      await db.commit([{ delete: db.docName(docPath) }, ...(section === "normal" ? [shareCleanupWrite(db, uid, m[2])] : [])]);
       return ok({ ok: true });
     }
     if (method === "PATCH") {
@@ -83,6 +85,8 @@ export async function handleNotes(db: Firestore, uid: string, method: string, pa
             updateTransforms: [serverTime("updated_at")],
           },
           { delete: old.name, currentDocument: { exists: true } },
+          // 4.3w Phase 3: Private notes are never shared, so moving one to Private ends its shares.
+          ...(section === "normal" ? [shareCleanupWrite(db, uid, m[2])] : []),
         ]);
       } else {
         await db.commit([

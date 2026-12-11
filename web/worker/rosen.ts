@@ -1,5 +1,6 @@
 // Rosen's personality and prompt rules, carried over from the Streamlit app (v3.9w).
 import { personalityBlock, searchToneLine, type Personality } from "./personality";
+import { projectDetailsBlock, projectInstructionsBlock, type ProjectContext } from "./projects";
 
 export const MAIN_MODEL = "openai/gpt-oss-120b";
 export const TITLE_MODEL = "openai/gpt-oss-20b";
@@ -157,10 +158,13 @@ export function systemPrompt(opts: {
   interactive?: { canPlan: boolean; quiz?: boolean; kinds?: string[]; tz?: string }; // 5.0w interactive chat blocks
   notes?: NotesContext; // 4.0w: Normal notes, only after the user tapped Allow (or a "denied" note)
   personality?: Personality; // 4.2w: chosen style; goes before the core rules so they always win ("classic" adds nothing)
+  project?: ProjectContext | null; // 4.3w Pro Phase 2: project chats (instructions before the core rules; memory/tasks/notes after the planner)
 }): string {
   let p = ROSEN_PERSONALITY + "\n\n";
   const style = personalityBlock(opts.personality);
   if (style) p += style + "\n\n";
+  const projectRules = projectInstructionsBlock(opts.project);
+  if (projectRules) p += projectRules + "\n\n";
   if (opts.isAdmin) p += "CURRENT USER: This is Maxim, your creator.\n\n";
   else
     p +=
@@ -175,6 +179,8 @@ export function systemPrompt(opts: {
     p += "PERSONAL MEMORY FOR THE CURRENT SIGNED-IN USER:\n" + opts.memory.map((m) => `- ${m}`).join("\n") + "\n\n";
   }
   if (opts.planner) p += opts.planner + "\n\n";
+  const projectInfo = projectDetailsBlock(opts.project);
+  if (projectInfo) p += projectInfo + "\n\n";
   if (opts.notes) p += notesPrompt(opts.notes) + "\n\n";
   p += (opts.live || LIVE_INFO_PROMPT) + "\n\n" + IMAGE_RULE_PROMPT;
   if (opts.interactive) p += "\n\n" + interactivePrompt(opts.interactive);

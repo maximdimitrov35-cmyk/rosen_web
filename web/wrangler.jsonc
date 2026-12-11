@@ -17,6 +17,9 @@
   // Workers AI (image generation, used in a later phase).
   "ai": { "binding": "AI" },
   "observability": { "enabled": true },
+  // 4.3w Rosen Pro Phase 3: 🤖 Automations. Every 15 minutes (UTC) the Worker's scheduled() handler runs up to
+  // 3 due jobs. `wrangler deploy` (also the default deploy command of Workers Builds) applies this list.
+  "triggers": { "crons": ["*/15 * * * *"] },
   // Settings live in the Cloudflare dashboard (Settings > Variables and Secrets),
   // never in this file. keep_vars stops a deploy from wiping them.
   //   Text:   FIREBASE_PROJECT_ID, FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, ROSEN_ADMIN_EMAILS

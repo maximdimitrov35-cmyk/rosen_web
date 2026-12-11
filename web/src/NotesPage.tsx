@@ -9,6 +9,7 @@ import { Toasts } from "./TasksPage";
 import { useUndoDelete } from "./planner";
 import { cleanTags, type Note, type NoteSection } from "./notes";
 import { usePro } from "./ProBits";
+import { ShareDialog, SharedWithMe } from "./ShareBits"; // 4.3w Pro Phase 3: 👥 Shared Notes
 import { dateLocale, getLang, t as tr, useT, type TKey } from "./i18n";
 
 // Server messages (from the Worker / notes.ts) shown in the chosen language when they match exactly.
@@ -55,6 +56,8 @@ export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; o
   const { t, locale } = useT();
   const noteMax = usePro().limits.noteChars; // 4.3w: 60,000 characters with Rosen Pro, 20,000 without
   const [section, setSection] = useState<NoteSection>("normal");
+  const [sharedTab, setSharedTab] = useState(false); // 4.3w Phase 3: "👥 Shared with me"
+  const [sharing, setSharing] = useState<Note | null>(null); // note whose Share dialog is open
   const [notes, setNotes] = useState<Record<NoteSection, Note[] | null>>({ normal: null, private: null });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -79,8 +82,8 @@ export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; o
     [call],
   );
   useEffect(() => {
-    if (notes[section] === null) load(section);
-  }, [section, notes, load]);
+    if (!sharedTab && notes[section] === null) load(section);
+  }, [section, notes, load, sharedTab]);
 
   const undo = useUndoDelete((key, keepalive) => {
     const [s, id] = key.split(":") as [NoteSection, string];
@@ -161,13 +164,18 @@ export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; o
         </div>
         <div className="fin-tabs" role="tablist" aria-label={t("notes.sections")}>
           {(["normal", "private"] as NoteSection[]).map((s) => (
-            <button key={s} role="tab" aria-selected={section === s} className={`fin-tab${section === s ? " active" : ""}`} onClick={() => { setSection(s); setTag(""); setDraft(null); }}>
+            <button key={s} role="tab" aria-selected={!sharedTab && section === s} className={`fin-tab${!sharedTab && section === s ? " active" : ""}`} onClick={() => { setSection(s); setSharedTab(false); setTag(""); setDraft(null); }}>
               {s === "normal" ? t("notes.tabNormal") : t("notes.tabPrivate")}
             </button>
           ))}
+          <button role="tab" aria-selected={sharedTab} className={`fin-tab${sharedTab ? " active" : ""}`} onClick={() => { setSharedTab(true); setDraft(null); }}>
+            {t("shares.sharedTab")}
+          </button>
         </div>
         <p className="muted small notes-explain">
-          {section === "normal"
+          {sharedTab
+            ? t("shares.explain")
+            : section === "normal"
             ? t("notes.explainNormal")
             : t("notes.explainPrivate")}
         </p>
@@ -177,7 +185,9 @@ export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; o
         {error && <p className="error small">{error}</p>}
       </div>
 
-      {draft ? (
+      {sharedTab ? (
+        <SharedWithMe call={call} />
+      ) : draft ? (
         <div className="fin-card note-editor">
           <input className="note-title-input" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder={t("notes.titlePh")} maxLength={120} aria-label={t("notes.titlePh")} />
           <div className="note-toolbar" role="toolbar" aria-label={t("notes.formatting")}>
@@ -263,6 +273,9 @@ export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; o
                   {n.tags.length > 0 && <div className="note-card-tags">{n.tags.map((tg) => <span key={tg} className="fin-cat">#{tg}</span>)}</div>}
                   <div className="fin-row-btns">
                     <button className="btn small-btn" onClick={() => edit(n)}>{t("common.edit")}</button>
+                    {n.section === "normal" && (
+                      <button className="btn small-btn" aria-label={t("shares.shareLabel", { name: n.title || t("notes.untitled") })} onClick={() => setSharing(n)}>{t("shares.share")}</button>
+                    )}
                     <button className="btn small-btn danger" onClick={() => undo.schedule(`${n.section}:${n.id}`, n.title || t("notes.untitled"))}>{t("common.delete")}</button>
                   </div>
                 </article>
@@ -271,6 +284,7 @@ export default function NotesPage({ call, onMenu, onLock }: { call: VaultCall; o
           )}
         </>
       )}
+      {sharing && <ShareDialog call={call} noteId={sharing.id} name={sharing.title || t("notes.untitled")} onClose={() => setSharing(null)} />}
       <Toasts toasts={undo.toasts} onUndo={undo.undo} noun="Note" text={t("notes.toastNote")} />
     </div>
   );

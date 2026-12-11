@@ -1,6 +1,6 @@
 // Rosen 5.0w Phase 4 — "📅 Calendar" page. Fully custom: no Google Calendar sync.
 // Events: users/{uid}/calendar_events. Tasks with due dates show up as tickable chips.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Toasts } from "./TasksPage";
 import {
   removeAllEvents,
@@ -37,6 +37,14 @@ import {
 } from "./planner";
 import { SettingsButton } from "./Settings";
 import { t as tr, useT, type TKey } from "./i18n";
+import { api } from "./api";
+import { ProLock, usePro } from "./ProBits";
+import { browserTz } from "./AutomationsPage";
+import type { Automation } from "./automations";
+
+// 4.3w Pro Phase 3: ids of events/tasks that have a 🤖 Rosen automation (shown as a small robot mark).
+const RobotCtx = createContext<Set<string>>(new Set());
+const RobotMark = ({ id }: { id: string }) => (useContext(RobotCtx).has(id) ? <span className="robot-mark" role="img" aria-label={tr("automations.scheduledMark")} title={tr("automations.scheduledMark")}>🤖</span> : null);
 
 type View = "month" | "week" | "day";
 const HOUR = 48; // px per hour in week/day view
@@ -147,6 +155,36 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
     setTimeout(() => setError(""), 5000);
   };
   const [danger, setDanger] = useState<null | "ask" | "working">(null);
+  // 4.3w Pro Phase 3: 🤖 automations linked to calendar items
+  const { pro } = usePro();
+  const [autos, setAutos] = useState<Automation[]>([]);
+  useEffect(() => {
+    api<{ automations: Automation[] }>("/api/automations").then((r) => setAutos(r.automations || [])).catch(() => {});
+  }, []);
+  const robotIds = useMemo(() => new Set(autos.filter((a) => a.link && a.enabled && a.status === "active").map((a) => a.link!.id)), [autos]);
+  async function scheduleRosen(occ: Occurrence, prompt: string): Promise<string | null> {
+    const tz = browserTz();
+    const local = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(occ.start);
+    const g = (k: string) => local.find((x) => x.type === k)?.value || "";
+    const body = {
+      kind: "custom",
+      title: Array.from(occ.ev.title || "📅").slice(0, 60).join(""),
+      prompt,
+      schedule: { type: "once", times: [`${g("hour")}:${g("minute")}`], days: [], date: `${g("year")}-${g("month")}-${g("day")}` },
+      tz,
+      city: "",
+      search: false,
+      chat_id: null,
+      link: { kind: "event", id: occ.ev.id },
+    };
+    try {
+      const r = await api<{ automation: Automation }>("/api/automations", { method: "POST", body: JSON.stringify(body) });
+      setAutos((l) => [...l, r.automation]);
+      return null;
+    } catch (e: any) {
+      return e?.message || tr("automations.saveFailed");
+    }
+  }
   const [dangerText, setDangerText] = useState("");
   async function wipeAll() {
     setDanger("working");
@@ -301,7 +339,7 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
         : fmtDay(cursor, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
   return (
-    <>
+    <RobotCtx.Provider value={robotIds}>
       <header className="topbar">
         <button className="menu-btn" aria-label={tr("common.openMenu")} onClick={onMenu}>☰</button>
         <div className="topbar-title">
@@ -398,6 +436,9 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
           occ={preview.occ}
           rect={preview.rect}
           mobile={mobile}
+          pro={pro}
+          scheduled={robotIds.has(preview.occ.ev.id)}
+          onSchedule={(prompt) => scheduleRosen(preview.occ, prompt)}
           onClose={() => setPreview(null)}
           onEdit={() => { setDraft(draftFrom(preview.occ.ev)); setPreview(null); }}
           onDelete={() => deleteEvent(preview.occ.ev)}
@@ -414,7 +455,7 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
         />
       )}
       <Toasts toasts={del.toasts} onUndo={del.undo} noun="Event" text={tr("calendar.eventDeleted")} />
-    </>
+    </RobotCtx.Provider>
   );
 }
 
@@ -430,6 +471,7 @@ function TaskChip({ t, onToggle, compact }: { t: Task; onToggle: (t: Task) => vo
     >
       <span className={`mini-check ${t.done ? "on" : ""}`} aria-hidden="true">{t.done ? "✓" : ""}</span>
       <span className="chip-text">{time}{t.text}</span>
+      <RobotMark id={t.id} />
     </button>
   );
 }
@@ -446,6 +488,7 @@ function EventPill({ o, onPreview }: { o: Occurrence; onPreview: (o: Occurrence,
       {!o.allDay && <span className="ev-dot" />}
       {!o.allDay && <span className="ev-time">{fmtTime(o.start).replace(":00", "")}</span>}
       <span className="chip-text">{o.ev.title}</span>
+      <RobotMark id={o.ev.id} />
     </button>
   );
 }
@@ -543,7 +586,7 @@ export function MonthView({
             <button key={o.key} className="agenda-item" style={{ ["--c" as any]: COLOR_HEX[o.ev.color] }} onClick={(e) => onPreview(o, e.currentTarget)}>
               <span className="agenda-bar" />
               <span className="agenda-time">{o.allDay ? tr("calendar.allDay") : fmtTime(o.start)}</span>
-              <span className="agenda-title">{o.ev.title}{o.ev.location && <span className="muted"> · {o.ev.location}</span>}</span>
+              <span className="agenda-title"><RobotMark id={o.ev.id} />{o.ev.title}{o.ev.location && <span className="muted"> · {o.ev.location}</span>}</span>
             </button>
           ))}
           {(tasksByDay.get(selKey) || []).map((t) => <TaskChip key={t.id} t={t} onToggle={onToggleTask} />)}
@@ -742,7 +785,7 @@ export function TimeGrid({
                       onClick={(ev) => ev.stopPropagation()}
                       title={p.o.ev.title}
                     >
-                      <div className="tg-ev-title">{p.o.ev.title}</div>
+                      <div className="tg-ev-title"><RobotMark id={p.o.ev.id} />{p.o.ev.title}</div>
                       <div className="tg-ev-time">{fmtTime(s)} – {fmtTime(e)}{p.o.ev.repeat !== "none" ? " ↻" : ""}</div>
                       {p.o.ev.location && height >= 60 && <div className="tg-ev-time">{p.o.ev.location}</div>}
                       <div className="tg-resize" onPointerDown={(ev) => down(ev, p.o, "resize", di)} />
@@ -760,7 +803,7 @@ export function TimeGrid({
 
 // ---------------------------------------------------------------- Preview card
 export function Preview({
-  occ, rect, mobile, onClose, onEdit, onDelete,
+  occ, rect, mobile, onClose, onEdit, onDelete, pro = false, scheduled = false, onSchedule,
 }: {
   occ: Occurrence;
   rect: DOMRect;
@@ -768,6 +811,9 @@ export function Preview({
   onClose: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  pro?: boolean; // 4.3w Pro Phase 3: "🤖 Schedule Rosen" (once, at the event's start)
+  scheduled?: boolean;
+  onSchedule?: (prompt: string) => Promise<string | null>;
 }) {
   const W = 320;
   let style: React.CSSProperties = {};
@@ -795,12 +841,49 @@ export function Preview({
         {ev.repeat !== "none" && <div className="pop-line muted">↻ {REPEAT_LABEL[ev.repeat]}</div>}
         {ev.location && <div className="pop-line">📍 {ev.location}</div>}
         {ev.notes && <div className="pop-notes">{ev.notes}</div>}
+        {onSchedule && <ScheduleRosen occ={occ} pro={pro} scheduled={scheduled} onSchedule={onSchedule} />}
         <div className="pop-actions">
           <button className="btn small-btn" onClick={onEdit}>{tr("calendar.editBtn")}</button>
           <button className="btn small-btn danger-text" onClick={onDelete}>{tr(ev.repeat !== "none" ? "calendar.deleteAllBtn" : "calendar.deleteBtn")}</button>
         </div>
       </div>
     </>
+  );
+}
+
+/** 4.3w Pro Phase 3: a one-off 🤖 automation at the event's start (posts into the 🤖 Automations chat). */
+function ScheduleRosen({ occ, pro, scheduled, onSchedule }: { occ: Occurrence; pro: boolean; scheduled: boolean; onSchedule: (prompt: string) => Promise<string | null> }) {
+  const { t: tr } = useT();
+  const [open, setOpen] = useState(false);
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  if (scheduled) return <div className="pop-line robot-line">{tr("automations.scheduled")}</div>;
+  if (occ.allDay || occ.start.getTime() <= Date.now()) return null; // needs a start time in the future
+  if (!pro) return <ProLock className="pop-line" text={tr("automations.locked")} />;
+  if (!open) return <button className="btn small-btn robot-btn" onClick={() => setOpen(true)}>{tr("automations.scheduleRosen")}</button>;
+  return (
+    <div className="robot-box">
+      <p className="muted small">{tr("automations.scheduleHint", { name: occ.ev.title })}</p>
+      <textarea className="memory-textarea" rows={2} maxLength={1000} autoFocus value={prompt} placeholder={tr("automations.schedulePh")} aria-label={tr("automations.promptLabel")} onChange={(e) => setPrompt(e.target.value)} />
+      {err && <p className="error small" role="alert">{err}</p>}
+      <div className="pop-actions">
+        <button
+          className="btn small-btn primary"
+          disabled={busy || !prompt.trim()}
+          onClick={async () => {
+            setBusy(true);
+            setErr("");
+            const e = await onSchedule(prompt.trim());
+            setBusy(false);
+            if (e) setErr(e);
+          }}
+        >
+          {busy ? tr("common.saving") : tr("common.save")}
+        </button>
+        <button className="btn small-btn" onClick={() => setOpen(false)}>{tr("common.cancel")}</button>
+      </div>
+    </div>
   );
 }
 
