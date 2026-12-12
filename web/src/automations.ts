@@ -41,6 +41,8 @@ export interface Automation {
   next_run_at: string | null;
   last_run_at: string | null;
   last_status: string | null; // ok | missed | busy | paused_pro | paused_moderation | daily_cap | error | gone
+  email_result: boolean; // 📧 "Also email me the result" (off by default)
+  last_email_status: string | null; // sent | failed | cap_user | cap_global | no_email (null = email off / never tried)
 }
 
 /** Cost protection. All of these are enforced by the Worker; Max can change them here. */
@@ -56,6 +58,9 @@ export const AUTOMATION_LIMITS = {
   maxAttempts: 3, // Groq busy (429) → retry on the next tick, give up after 3 ticks (marked missed)
   staleHours: 3, // a run more than 3 hours late is skipped (marked missed) instead of arriving at a silly time
   leaseMinutes: 10, // a job being run is hidden from other cron runs for 10 minutes
+  runNowCooldownSeconds: 60, // ▶️ Run now: once a minute per automation (runs still count toward runsPerDay)
+  emailsPerUserPerDay: 6, // 📧 result emails per user per local day (= runsPerDay)
+  emailsPerDayTotal: 300, // 📧 result emails for the whole app per UTC day (Gmail ≈ 500/day, shared with sign-in codes)
 } as const;
 
 export const AUTOMATION_KINDS: AutoKind[] = ["custom", "briefing", "weekly"];
@@ -138,6 +143,7 @@ export interface AutomationInput {
   search: boolean;
   chat_id: string | null;
   link: AutoLink | null;
+  email_result: boolean;
 }
 
 /** Checks everything the user can send. The Worker also checks that the next run is in the future. */
@@ -177,6 +183,7 @@ export function cleanAutomation(body: any): Clean<AutomationInput> {
       search: kind === "custom" && body?.search === true,
       chat_id: chat,
       link,
+      email_result: body?.email_result === true,
     },
   };
 }

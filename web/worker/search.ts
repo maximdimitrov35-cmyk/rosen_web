@@ -2,6 +2,7 @@
 // No "no-tools fallback" call (that's what broke on Streamlit with "Tool choice is none, but model called a tool").
 import type { Env } from "./firestore";
 import { maskSecrets } from "./live";
+import { countGroq } from "./statsAdmin"; // 📊
 import type { HistoryMessage } from "./rosen";
 
 export const SEARCH_MODEL = "openai/gpt-oss-20b";
@@ -116,6 +117,7 @@ export async function runSearch(
     }
     if (res.ok) {
       const data = (await res.json().catch(() => null)) as any;
+      countGroq(env, data); // 📊
       const message = data?.choices?.[0]?.message;
       const text = cleanSearchCitations(message?.content || "");
       if (!text) {

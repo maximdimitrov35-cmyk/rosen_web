@@ -30,11 +30,13 @@ import TasksPage from "./TasksPage";
 import CalendarPage from "./CalendarPage";
 import VaultPage from "./VaultPage";
 import RichReply from "./RichReply";
+import SpeakButton from "./Speak";
 import Guide, { guestGuideSeen, markGuestGuideSeen } from "./Guide";
 import type { UiState, UiValue } from "./blocks";
 import { FastAskBar, FastAskManager, fastAskError, type FastAskLoad } from "./FastAskBar";
 import { STARTER_BUTTONS, type FastAskButton } from "./fastask";
 import { SettingsButton } from "./Settings";
+import { AdminStatsButton } from "./AdminStats"; // 📊 admins only
 import { PersonalityChip } from "./PersonalityChip";
 import type { PersonalityId } from "./personality";
 import { useChatTranslation, useTitleTranslation, type Tr } from "./useChatTranslation";
@@ -1169,6 +1171,7 @@ export default function ChatApp({
           {!isGuest && activeId && <PersonalityChip override={activeChat?.personality} onChange={setChatPersonality} />}
           <div className="model-pill"><span className="dot small" /> gpt-oss-120b</div>
           <SettingsButton />
+          {me.isAdmin && !isGuest && <AdminStatsButton />}
         </header>
 
         {me.moderation.warnings > 0 && !warningSeen && (
@@ -1252,6 +1255,7 @@ export default function ChatApp({
                     ))}
                   </div>
                 )}
+                <SpeakButton chatId={activeId || "guest"} message={m} />
                 {m.sources && m.sources.length > 0 && (
                   <div className="sources">
                     {m.sources.slice(0, 6).map((s, i) => (

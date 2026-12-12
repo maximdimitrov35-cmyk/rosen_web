@@ -1238,3 +1238,52 @@ html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14
 .crash-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; }
 .crash-title { font-weight: 600; margin: 0; }
 .crash-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- 📊 Admin stats for today (admins only; panel reuses the Settings modal) ---------- */
+.admin-stats-btn { margin-left: -2px; }
+.admin-stats { gap: 8px; }
+.as-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.as-day { min-width: 0; overflow-wrap: anywhere; }
+.as-refresh { flex-shrink: 0; font-size: 13px; padding: 6px 12px; border-radius: 999px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+.as-refresh:hover:not(:disabled) { border-color: var(--accent-2); }
+.as-refresh:disabled { opacity: .6; cursor: default; }
+.as-refresh:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.as-error { margin: 0; color: var(--danger, #e5484d); }
+.as-loading { padding: 18px 0; }
+.as-list { margin: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); overflow: hidden; }
+.as-list[aria-busy="true"] { opacity: .65; transition: opacity .15s; }
+.as-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--border); }
+.as-row:first-child { border-top: none; }
+.as-row dt { min-width: 0; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.as-row dd { margin: 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.as-num { font-size: 16px; font-variant-numeric: tabular-nums; }
+.as-sub { line-height: 1.35; overflow-wrap: anywhere; }
+.as-groq dd, .as-pro dd { max-width: 62%; }
+.as-meter { display: block; width: 110px; max-width: 100%; height: 5px; border-radius: 999px; background: var(--border); overflow: hidden; margin-top: 2px; }
+.as-meter > span { display: block; height: 100%; background: var(--accent-2); border-radius: inherit; }
+.as-meter.hot > span { background: #e5484d; }
+.as-foot { margin-top: 2px; }
+@media (max-width: 768px) {
+  .admin-stats-btn { margin-left: 0; }
+  .as-row { padding: 9px 12px; }
+  .as-groq dd, .as-pro dd { max-width: 58%; }
+}
+
+/* 4.3w Automations: ▶️ Run now + 📧 "Also email me the result" (wt-auto, 12 Dec 2026) */
+.auto-actions .auto-run { font-weight: 600; }
+.auto-actions .auto-run[aria-busy="true"] { opacity: .7; cursor: progress; }
+.auto-run-note { margin: 6px 0 0; overflow-wrap: anywhere; }
+.auto-run-note:not(.error) { color: var(--accent-2); }
+.auto-check .auto-hint { display: block; margin-top: 2px; }
+
+/* 🔊 Rosen talks back (read aloud): the small button under each Rosen reply (src/Speak.tsx). */
+.speak-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; min-width: 0; }
+.speak-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; height: 30px; padding: 0 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font-size: 14px; line-height: 1; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.speak-btn:hover { border-color: var(--accent-2); }
+.speak-btn:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.speak-btn.on { border-color: var(--accent); color: var(--accent); }
+.speak-btn.off { opacity: .45; cursor: help; }
+.speak-btn.off:hover { border-color: var(--border); }
+.speak-note { font-size: 12px; color: var(--text); overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 768px) { .speak-btn { height: 34px; min-width: 40px; } }
+@media (prefers-reduced-motion: reduce) { .speak-btn { transition: none; } }

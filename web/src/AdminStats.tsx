@@ -1,0 +1,178 @@
+// 📊 Admin stats for today (11 Dec 2026). Admins only: the button is shown when /api/me says isAdmin,
+// and GET /api/admin/stats checks it again on the server (403 for everyone else).
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import { useT, type TKey } from "./i18n";
+
+/** Day the counters went live (America/New_York). Set to the push day. */
+export const STATS_SINCE = "2026-12-11";
+
+export type StatKey =
+  | "messages"
+  | "groq_tokens"
+  | "groq_calls"
+  | "active_users"
+  | "signups"
+  | "guest_sessions"
+  | "searches"
+  | "images"
+  | "automation_runs"
+  | "emails";
+
+export interface AdminStatsData {
+  day: string;
+  counters: Partial<Record<StatKey, number | null>>;
+  groqAllowance: number;
+  pro: { total: number; stripe: number; admin: number; expired: number; capped: boolean } | null;
+}
+
+/** Rows in the order they show (Groq tokens has its own row with calls + share of the daily allowance). */
+const ROWS: { key: StatKey; label: TKey; icon: string }[] = [
+  { key: "messages", label: "stats.messages", icon: "💬" },
+  { key: "active_users", label: "stats.activeUsers", icon: "🙋" },
+  { key: "signups", label: "stats.signups", icon: "✨" },
+  { key: "guest_sessions", label: "stats.guestSessions", icon: "👤" },
+  { key: "searches", label: "stats.searches", icon: "🔎" },
+  { key: "images", label: "stats.images", icon: "🎨" },
+  { key: "automation_runs", label: "stats.automationRuns", icon: "🤖" },
+  { key: "emails", label: "stats.emails", icon: "✉️" },
+];
+
+/** 📊 next to the ⚙️ gear. Render it only for admins. Icon-only on phones. */
+export function AdminStatsButton({ className = "" }: { className?: string }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className={`settings-btn admin-stats-btn ${className}`}
+        aria-label={t("stats.open")}
+        title={t("stats.open")}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        <span aria-hidden="true">📊</span>
+        <span className="settings-btn-label">{t("stats.button")}</span>
+      </button>
+      {open && <AdminStatsPanel onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+export function AdminStatsPanel({ onClose }: { onClose: () => void }) {
+  const { t, tp, locale } = useT();
+  const [data, setData] = useState<AdminStatsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const opener = useRef<Element | null>(null);
+  const alive = useRef(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const d = await api<AdminStatsData>("/api/admin/stats");
+      if (alive.current) setData(d);
+    } catch {
+      if (alive.current) setFailed(true);
+    } finally {
+      if (alive.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    alive.current = true;
+    opener.current = document.activeElement;
+    box.current?.focus({ preventScroll: true });
+    void load();
+    return () => {
+      alive.current = false;
+      (opener.current as HTMLElement | null)?.focus?.();
+    };
+  }, [load]);
+
+  const loc = locale ?? "en-GB";
+  const num = (n: number) => n.toLocaleString(loc);
+  const show = (v: number | null | undefined) => (typeof v === "number" ? num(v) : "—");
+  const fmtDay = (day: string) => {
+    const d = new Date(`${day}T12:00:00Z`);
+    if (isNaN(d.getTime())) return day;
+    return new Intl.DateTimeFormat(loc, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(d);
+  };
+
+  function onKey(e: React.KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      onClose();
+    }
+  }
+
+  const c = data?.counters || {};
+  const tokens = typeof c.groq_tokens === "number" ? c.groq_tokens : null;
+  const allowance = data?.groqAllowance || 200_000;
+  const pct = tokens === null ? null : Math.min(999, Math.round((tokens / allowance) * 100));
+
+  return (
+    <div className="settings-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="settings-panel admin-stats" role="dialog" aria-modal="true" aria-labelledby="admin-stats-title" ref={box} tabIndex={-1} onKeyDown={onKey}>
+        <div className="settings-head">
+          <h2 id="admin-stats-title">📊 {t("stats.title")}</h2>
+          <button type="button" className="settings-x" aria-label={t("common.close")} onClick={onClose}>✕</button>
+        </div>
+        <div className="as-bar">
+          <span className="muted small as-day">{data ? t("stats.day", { date: fmtDay(data.day) }) : "\u00a0"}</span>
+          <button type="button" className="btn small as-refresh" onClick={() => void load()} disabled={loading}>
+            {loading && data ? t("stats.refreshing") : t("stats.refresh")}
+          </button>
+        </div>
+
+        {failed && <p className="small as-error" role="alert">{t("stats.loadFailed")}</p>}
+        {!data && loading && <div className="center-inline as-loading"><div className="spinner" /></div>}
+
+        {data && (
+          <dl className="as-list" aria-busy={loading}>
+            <div className="as-row as-groq">
+              <dt><span aria-hidden="true">⚡</span> {t("stats.groqTokens")}</dt>
+              <dd>
+                <strong className="as-num" data-stat="groq_tokens">{show(tokens)}</strong>
+                <span className="as-sub muted small">
+                  {tp("stats.groqCalls", typeof c.groq_calls === "number" ? c.groq_calls : 0)}
+                  {pct !== null && <> · {t("stats.groqShare", { pct, allowance: num(allowance) })}</>}
+                </span>
+                {pct !== null && (
+                  <span className={`as-meter ${pct >= 80 ? "hot" : ""}`} aria-hidden="true">
+                    <span style={{ width: `${Math.min(100, pct)}%` }} />
+                  </span>
+                )}
+              </dd>
+            </div>
+            {ROWS.map((r) => (
+              <div className="as-row" key={r.key}>
+                <dt><span aria-hidden="true">{r.icon}</span> {t(r.label)}</dt>
+                <dd><strong className="as-num" data-stat={r.key}>{show(c[r.key])}</strong></dd>
+              </div>
+            ))}
+            <div className="as-row as-pro">
+              <dt><span aria-hidden="true">💎</span> {t("stats.proUsers")}</dt>
+              <dd>
+                <strong className="as-num" data-stat="pro_total">{data.pro ? num(data.pro.total) : "—"}</strong>
+                {data.pro && (
+                  <span className="as-sub muted small">
+                    {t("stats.proSplit", { stripe: num(data.pro.stripe), admin: num(data.pro.admin) })}
+                    {data.pro.expired > 0 && <> · {tp("stats.proExpired", data.pro.expired)}</>}
+                  </span>
+                )}
+                {data.pro?.capped && <span className="as-sub muted small">{t("stats.proCapped", { n: num(data.pro.total + data.pro.expired) })}</span>}
+              </dd>
+            </div>
+          </dl>
+        )}
+
+        <p className="muted small settings-hint as-foot">{t("stats.since", { date: fmtDay(STATS_SINCE) })}</p>
+      </div>
+    </div>
+  );
+}

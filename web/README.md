@@ -121,3 +121,11 @@ The old Streamlit `CALENDAR_ACTION` (create) and `TASK` (`action:"create"`) mark
 - Moderation is enforced in the Worker for every signed-in request, not just in the UI.
 - Weather location is rounded to about 1 km, kept in page memory and sent only with weather questions. If location is missing, Rosen asks for permission and then waits for the user to ask again.
 - Groq rate limits (429) show a friendly "Rosen is catching its breath…" message.
+
+## 🔊 Read aloud (Rosen talks back)
+
+A 🔊 button under each finished Rosen reply reads it aloud with the **device's own voice** (`window.speechSynthesis`). It's free and unlimited, works for guests too, and nothing is sent to the Worker (no Groq tokens, no Workers AI neurons). Code: `src/speech.ts` (text rules, language detection, voice choice) and `src/Speak.tsx` (button + player).
+
+- **What's spoken:** the whole reply with interactive blocks, code, LaTeX, HTML, URLs, emoji and Markdown symbols removed, split into pieces of up to 220 characters at sentence ends so iPhone Safari and Chrome don't cut off long replies. All pieces are queued inside the tap, which iPhone Safari requires.
+- **Languages:** the reply's language comes from a quick script check (mostly Cyrillic → Bulgarian, or Russian if it has ы/э/ё or the app is in Russian; French little words/accents → French). Rosen then picks the best matching voice on the device (natural/enhanced voices first, novelty voices never). If the device has no voice for that language, the 🔊 is dimmed and says "Your device has no Bulgarian voice" (etc.). Voices that load late are picked up via `voiceschanged`.
+- **Playback:** one reply at a time; ⏹ stops; switching chats stops it. Voice quality depends on the device (iPhone and Windows usually have English, French and Russian; Bulgarian depends on the device).

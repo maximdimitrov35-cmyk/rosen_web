@@ -73,6 +73,19 @@ const ns = {
   scheduledMark: "Rosen is scheduled",
   noStartTime: "Add a start time first.",
   unread: "New",
+  // ▶️ Run now + 📧 email the result
+  emailLabel: "📧 Also email me the result",
+  emailHint: "Sent to the email you sign in with, after each run (up to 6 a day).",
+  emailOn: "Also emailed",
+  email_failed: "📧 The email couldn't be sent last time.",
+  email_cap: "📧 Email skipped: today's email limit was reached.",
+  email_none: "📧 No email address on this account.",
+  runNow: "▶️ Run now",
+  running: "Running…",
+  runNowLabel: "Run {name} now",
+  ranAuto: "Done — check the 🤖 Automations chat",
+  ranChat: "Done — check “{chat}”",
+  runFailed: "Couldn't run it. Try again.",
 } as const;
 
 export default ns;

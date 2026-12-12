@@ -3,6 +3,7 @@
 // Each translation is cached in Firestore, so a message/title is translated once per language.
 import { Firestore, toFields, type Env } from "./firestore";
 import { TITLE_MODEL } from "./rosen";
+import { countGroq } from "./statsAdmin"; // 📊
 import { LANG_NAMES, contentHash, needsTranslation, protect, restore, translatable, type TLang } from "../src/translateText";
 
 /** Max characters of message text sent in one call (≈ 1–2K tokens in, about the same out). */
@@ -52,6 +53,7 @@ export async function translateItems(env: Env, items: Item[], lang: TLang, kind:
     throw new Error(`translate ${res.status}`);
   }
   const data = (await res.json()) as any;
+  countGroq(env, data); // 📊
   const raw = String(data.choices?.[0]?.message?.content || "");
   return parseItems(raw, new Set(items.map((i) => i.id)));
 }

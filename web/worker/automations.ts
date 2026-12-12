@@ -12,6 +12,8 @@
 //   POST   /api/automations          Pro      → { automation }   (max 5 per user)
 //   PATCH  /api/automations/:id      pausing ({enabled:false}) = everyone; resuming / editing = Pro
 //   DELETE /api/automations/:id      everyone
+//   POST   /api/automations/:id/run  Pro      → ▶️ Run now (runAutomationNow): counts toward the daily runs, 60 s cooldown
+// 📧 "Also email me the result" (email_result, off by default) is sent after a successful run: worker/automail.ts.
 // The cron (`scheduled()` in index.ts, every 15 minutes) calls runDueAutomations().
 import { Firestore, serverTime, toFields, type Doc, type Env } from "./firestore";
 import { adminEmails } from "./auth";
@@ -22,6 +24,8 @@ import { plannerContext } from "./planner";
 import { systemPrompt, searchSystemPrompt } from "./rosen";
 import { runSearch, SearchError, type Source } from "./search";
 import { geocodeCity, weatherContext, weatherLine } from "./live";
+import { emailResult, newMeter, type MailResult, type Meter } from "./automail";
+import { bump, bumpStats } from "./stats";
 import {
   AUTOMATION_LIMITS as L,
   cleanAutomation,
@@ -68,6 +72,8 @@ export function jobOut(d: Doc): Automation {
     next_run_at: typeof x.next_run_at === "string" ? x.next_run_at : null,
     last_run_at: typeof x.last_run_at === "string" ? x.last_run_at : null,
     last_status: typeof x.last_status === "string" ? x.last_status : null,
+    email_result: x.email_result === true,
+    last_email_status: typeof x.last_email_status === "string" ? x.last_email_status : null,
   };
 }
 
@@ -123,6 +129,7 @@ async function fieldsFrom(input: ReturnType<typeof cleanAutomation> & { ok: true
     search: v.search,
     chat_id: v.chat_id,
     link: v.link as any,
+    email_result: v.email_result,
   };
 }
 
@@ -207,6 +214,7 @@ export async function handleAutomations(
   const next = nextRun(schedule, tz, now);
   if (next === null) return no("That time has already passed.");
   fields = { ...fields, enabled: true, status: "active", attempts: 0, due_at: new Date(next), next_run_at: new Date(next).toISOString() };
+  if (user.email) fields.email = String(user.email).toLowerCase(); // 📧 result emails go to the current sign-in email
   await db.commit([
     { update: { name: doc.name, fields: toFields(fields as any) }, updateMask: { fieldPaths: Object.keys(fields) }, currentDocument: { exists: true }, updateTransforms: [serverTime("updated_at")] },
   ]);
@@ -224,7 +232,7 @@ export interface TickResult {
 
 type Groq = { text: string } | { busy: true } | { error: string };
 
-async function groqText(env: Env, messages: { role: string; content: string }[], maxTokens: number): Promise<Groq> {
+async function groqText(env: Env, messages: { role: string; content: string }[], maxTokens: number, meter?: Meter): Promise<Groq> {
   try {
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
@@ -234,6 +242,7 @@ async function groqText(env: Env, messages: { role: string; content: string }[],
     if (res.status === 429) return { busy: true };
     if (!res.ok) return { error: `Groq ${res.status}` };
     const data = (await res.json().catch(() => null)) as any;
+    if (meter) meter.tokens += Number(data?.usage?.total_tokens) || 0; // admin stats (groq_tokens)
     const text = String(data?.choices?.[0]?.message?.content || "").trim();
     return text ? { text } : { error: "empty answer" };
   } catch (err) {
@@ -287,7 +296,8 @@ const AUTOMATION_NOTE =
   "Don't use interactive blocks.";
 
 /** Writes the end state of one run: next occurrence back in the queue, or out of the queue when finished. */
-async function finish(db: Firestore, job: Doc, j: Automation, occurrence: number, now: number, lastStatus: string, ran: boolean, usage?: { uid: string; day: string; runs: number }) {
+type More = { jobFields?: Record<string, any>; userFields?: Record<string, any>; writes?: any[] };
+async function finish(db: Firestore, job: Doc, j: Automation, occurrence: number, now: number, lastStatus: string, ran: boolean, usage?: { uid: string; day: string; runs: number }, more: More = {}) {
   const next = j.schedule.type === "once" ? null : nextRun(j.schedule, j.tz, Math.max(now, occurrence));
   const fields: Record<string, any> = {
     last_status: lastStatus,
@@ -297,6 +307,8 @@ async function finish(db: Firestore, job: Doc, j: Automation, occurrence: number
   };
   if (next) fields.due_at = new Date(next);
   if (ran) fields.last_run_at = new Date(now).toISOString();
+  Object.assign(fields, more.jobFields || {});
+  const userFields = usage ? { auto_day: usage.day, auto_runs: usage.runs, ...(more.userFields || {}) } : {};
   await db.commit([
     {
       update: { name: job.name, fields: toFields(fields as any) },
@@ -305,14 +317,13 @@ async function finish(db: Firestore, job: Doc, j: Automation, occurrence: number
       updateTransforms: [serverTime("updated_at")],
     },
     // The per-user daily run counter rides in the same commit (one request instead of two).
-    ...(usage
-      ? [{ update: { name: db.docName(`users/${usage.uid}`), fields: toFields({ auto_day: usage.day, auto_runs: usage.runs }) }, updateMask: { fieldPaths: ["auto_day", "auto_runs"] } }]
-      : []),
+    ...(usage ? [{ update: { name: db.docName(`users/${usage.uid}`), fields: toFields(userFields) }, updateMask: { fieldPaths: Object.keys(userFields) } }] : []),
+    ...(more.writes || []), // 📧 app-wide email counter
   ]);
 }
 
 /** One due job. Returns the outcome (ok | busy | missed | paused_pro | paused_moderation | daily_cap | gone | taken | error). */
-export async function runOne(db: Firestore, env: Env, job: Doc, now: number): Promise<string> {
+export async function runOne(db: Firestore, env: Env, job: Doc, now: number, meter: Meter = newMeter()): Promise<string> {
   const j = jobOut(job);
   const uid = String(job.data.uid || "");
   const occurrence = Date.parse(j.next_run_at || job.data.due_at || "") || now;
@@ -340,7 +351,7 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number): Pr
     return "missed";
   }
   const [account, moderation] = await Promise.all([
-    db.get(`users/${uid}`, [...PRO_FIELD_LIST, "ui_language", "auto_day", "auto_runs"]).catch(() => null),
+    db.get(`users/${uid}`, [...PRO_FIELD_LIST, ...ACCOUNT_FIELDS]).catch(() => null),
     db.get(`user_moderation/${uid}`).catch(() => null),
   ]);
   if (moderationBlocked(moderation?.data, now)) {
@@ -364,27 +375,8 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number): Pr
   const lang: BLang = isLang(account?.data?.ui_language) ? account!.data.ui_language : "en";
   const lastTry = attempts + 1 >= L.maxAttempts;
 
-  let content = "";
-  let sources: Source[] = [];
-  let outcome: "ok" | "busy" | "error" = "ok";
-  if (j.kind === "briefing" || j.kind === "weekly") {
-    const r = await briefingFor(db, env, uid, j, now, lang, lastTry);
-    if ("busy" in r) outcome = "busy";
-    else content = r.text;
-  } else {
-    const isAdmin = adminEmails(env).includes(String(job.data.email || "").toLowerCase());
-    const r = await customFor(db, env, uid, j, isAdmin);
-    if ("busy" in r) outcome = "busy";
-    else if ("error" in r) {
-      outcome = "error";
-      console.error("Automation failed", job.id, r.error);
-    } else {
-      content = r.text;
-      sources = r.sources;
-    }
-  }
-
-  if (outcome === "busy") {
+  const r = await produce(db, env, job, j, uid, now, lang, lastTry, meter);
+  if ("busy" in r) {
     // Groq's shared allowance is used up right now: try again next tick, give up after 3 ticks.
     if (lastTry) {
       await finish(db, claimed, j, occurrence, now, "busy", false);
@@ -395,25 +387,63 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number): Pr
     ]);
     return "busy";
   }
-  if (outcome === "error") {
+  if ("error" in r) {
+    console.error("Automation failed", job.id, r.error);
     await finish(db, claimed, j, occurrence, now, "error", false);
     return "error";
   }
+  const { mail } = await deliver(db, env, job, j, uid, String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter);
+  await finish(db, claimed, j, occurrence, now, "ok", true, { uid, day, runs: runsToday + 1 }, mailMore(mail));
+  return "ok";
+}
 
+const ACCOUNT_FIELDS = ["ui_language", "auto_day", "auto_runs", "auto_mail_day", "auto_mails"];
+
+const mailMore = (mail: MailResult): More => ({ jobFields: mail.status ? { last_email_status: mail.status } : {}, userFields: mail.userFields, writes: mail.writes });
+
+/** Makes the result text (no writes). Shared by the cron and ▶️ Run now. */
+async function produce(db: Firestore, env: Env, job: Doc, j: Automation, uid: string, now: number, lang: BLang, lastTry: boolean, meter: Meter): Promise<{ text: string; sources: Source[] } | { busy: true } | { error: string }> {
+  if (j.kind === "briefing" || j.kind === "weekly") {
+    const r = await briefingFor(db, env, uid, j, now, lang, lastTry, meter);
+    return "busy" in r ? r : { text: r.text, sources: [] };
+  }
+  const isAdmin = adminEmails(env).includes(String(job.data.email || "").toLowerCase());
+  return customFor(db, env, uid, j, isAdmin, meter);
+}
+
+/** Posts the result in the chosen chat (or the 🤖 Automations chat), then emails it when that's on. Shared by the cron and ▶️ Run now. */
+async function deliver(
+  db: Firestore,
+  env: Env,
+  job: Doc,
+  j: Automation,
+  uid: string,
+  to: string,
+  content: string,
+  sources: Source[],
+  lang: BLang,
+  day: string,
+  account: Record<string, any> | undefined,
+  now: number,
+  meter: Meter,
+): Promise<{ target: string; mail: MailResult }> {
   const heading = j.kind === "custom" ? `🤖 **${j.title.replace(/\*/g, "")}**\n\n` : "";
   // The chosen chat, or the 🤖 Automations chat (also when the chosen chat was deleted meanwhile).
-  const target = j.chat_id || (await ensureAutomationsChat(db, uid));
+  let target = j.chat_id || (await ensureAutomationsChat(db, uid));
   try {
     await postMessage(db, `users/${uid}/chats/${target}`, heading + content, job.id, sources);
   } catch (err) {
     if (!j.chat_id || !String(err).includes("Chat not found")) throw err;
-    await postMessage(db, `users/${uid}/chats/${await ensureAutomationsChat(db, uid)}`, heading + content, job.id, sources);
+    target = await ensureAutomationsChat(db, uid);
+    await postMessage(db, `users/${uid}/chats/${target}`, heading + content, job.id, sources);
   }
-  await finish(db, claimed, j, occurrence, now, "ok", true, { uid, day, runs: runsToday + 1 });
-  return "ok";
+  meter.runs++;
+  // The result is in the chat now; the email is extra and can't fail the run.
+  const mail = await emailResult(db, env, { job: j, to, content, sources, lang, day, account, now, meter });
+  return { target, mail };
 }
 
-async function customFor(db: Firestore, env: Env, uid: string, j: Automation, isAdmin: boolean): Promise<{ text: string; sources: Source[] } | { busy: true } | { error: string }> {
+async function customFor(db: Firestore, env: Env, uid: string, j: Automation, isAdmin: boolean, meter: Meter): Promise<{ text: string; sources: Source[] } | { busy: true } | { error: string }> {
   if (j.search) {
     try {
       const system = searchSystemPrompt({ isAdmin, alreadyChatting: true, tz: j.tz }) + "\n\n" + AUTOMATION_NOTE;
@@ -430,14 +460,14 @@ async function customFor(db: Firestore, env: Env, uid: string, j: Automation, is
     j.city ? weatherContext({ lat: j.city.lat, lon: j.city.lon }, j.prompt).then((w) => w.replace("the user's approximate location (from their browser)", j.city!.name)) : Promise.resolve(undefined),
   ]);
   const system = systemPrompt({ isAdmin, alreadyChatting: true, memory: memoryForChat(memoryDoc?.data, 30), planner, live }) + "\n\n" + AUTOMATION_NOTE;
-  const r = await groqText(env, [{ role: "system", content: system }, { role: "user", content: j.prompt }], 1200);
+  const r = await groqText(env, [{ role: "system", content: system }, { role: "user", content: j.prompt }], 1200, meter);
   return "text" in r ? { text: r.text, sources: [] } : r;
 }
 
 const SUMMARY_LANG: Record<BLang, string> = { en: "English", bg: "Bulgarian", fr: "French", ru: "Russian" };
 
 /** Briefing / weekly report: lists made by code, plus 1–2 sentences from gpt-oss-20b. If Groq is busy on the last try, it's sent without the summary. */
-async function briefingFor(db: Firestore, env: Env, uid: string, j: Automation, now: number, lang: BLang, lastTry: boolean): Promise<{ text: string } | { busy: true }> {
+async function briefingFor(db: Firestore, env: Env, uid: string, j: Automation, now: number, lang: BLang, lastTry: boolean, meter: Meter): Promise<{ text: string } | { busy: true }> {
   const [taskDocs, eventDocs, weather] = await Promise.all([
     db.query(`users/${uid}`, "tasks", { limit: 300, select: ["text", "done", "deadline", "has_time", "done_at"] }).catch(() => [] as Doc[]),
     db.query(`users/${uid}`, "calendar_events", { limit: 400, select: ["title", "all_day", "start", "end", "start_date", "end_date", "repeat"] }).catch(() => [] as Doc[]),
@@ -460,6 +490,7 @@ async function briefingFor(db: Firestore, env: Env, uid: string, j: Automation, 
       { role: "user", content: facts.text.slice(0, 3000) + extra },
     ],
     350,
+    meter,
   );
   if ("busy" in r && !lastTry) return { busy: true };
   const summary = "text" in r ? r.text.replace(/\[\[/g, "[ [").slice(0, 600) : "";
@@ -475,10 +506,11 @@ export async function runDueAutomations(env: Env, now = Date.now()): Promise<Tic
     limit: L.perTick,
   });
   const out: TickResult = { picked: due.length, results: [], busy: false };
+  const meter = newMeter(); // one stats bump per tick (not per job) keeps the subrequest count low
   for (const job of due) {
     let outcome = "error";
     try {
-      outcome = await runOne(db, env, job, now);
+      outcome = await runOne(db, env, job, now, meter);
     } catch (err) {
       console.error("Automation run failed", job.id, String(err));
     }
@@ -488,6 +520,108 @@ export async function runDueAutomations(env: Env, now = Date.now()): Promise<Tic
       break;
     }
   }
+  if (meter.runs || meter.tokens) await bumpStats(env, { automation_runs: meter.runs, emails: meter.emails, groq_tokens: meter.tokens }, now, db);
   return out;
 }
 
+
+// ---------------------------------------------------------------------------------------------------
+// ▶️ Run now (POST /api/automations/:id/run). Pro only; index.ts has already turned away banned/suspended users.
+//  • counts toward the same runsPerDay as scheduled runs, and posts to the same chat (unread dot) + email if on;
+//  • 60 s cooldown per automation (manual_at), and refused while the cron holds its 10-minute lease;
+//  • the regular schedule (next_run_at / due_at) is NOT changed — except:
+//      – a one-time automation that's still waiting: running it now completes it (status "done"), so it doesn't
+//        run (and count) a second time at its time;
+//      – a job that's already due or waiting for a Groq retry: running it now IS that run, so it moves on to its
+//        next time exactly as the cron would have.
+//  • briefings / weekly reports never fail on Groq 429 here: they're sent without the short AI summary (made by code).
+export const RUNNING_NOW = "This automation is running right now. Try again in a minute.";
+
+export async function runAutomationNow(
+  db: Firestore,
+  env: Env,
+  user: { uid: string; email: string },
+  id: string,
+  pro: boolean,
+  ctx?: { waitUntil(p: Promise<any>): void } | null,
+  now = Date.now(),
+): Promise<Reply> {
+  if (!pro) return no("Automations are a Rosen Pro feature.", 403, { pro: true });
+  if (!isAutomationId(id)) return no("Not found", 404);
+  const uid = user.uid;
+  const job = await db.get(`${AUTOMATIONS}/${id}`);
+  if (!job || job.data.uid !== uid) return no("That automation no longer exists.", 404);
+  const j = jobOut(job);
+  const dueMs = job.data.due_at ? Date.parse(job.data.due_at) : NaN;
+  const nextMs = j.next_run_at ? Date.parse(j.next_run_at) : NaN;
+  // The cron's claim moves due_at 10 minutes ahead (away from next_run_at) while it runs the job.
+  if (Number.isFinite(dueMs) && dueMs > now && dueMs !== nextMs) return no(RUNNING_NOW, 409, { running: true });
+  const lastManual = job.data.manual_at ? Date.parse(job.data.manual_at) : NaN;
+  if (Number.isFinite(lastManual) && now - lastManual < L.runNowCooldownSeconds * 1000) {
+    return no("You just ran this one. Wait a minute and try again.", 429, { cooldown: true, retryAfter: Math.ceil((L.runNowCooldownSeconds * 1000 - (now - lastManual)) / 1000) });
+  }
+  const account = await db.get(`users/${uid}`, ACCOUNT_FIELDS).catch(() => null);
+  const day = localParts(now, j.tz).ymd;
+  const runsToday = account?.data?.auto_day === day ? Number(account?.data?.auto_runs || 0) : 0;
+  if (runsToday >= L.runsPerDay) return no(`You've used all ${L.runsPerDay} automation runs for today. Try again tomorrow.`, 429, { cap: true });
+  if (j.link && !(await linkExists(db, uid, j.link))) return no("That calendar item no longer exists.", 404);
+
+  const dueNow = j.enabled && Number.isFinite(dueMs) && dueMs <= now; // due (or waiting for a retry) → this is that run
+  // Claim: the cooldown stamp (and, for a due job, the same 10-minute lease the cron uses) in one conditional write.
+  const claim: Record<string, any> = { manual_at: new Date(now).toISOString() };
+  if (dueNow) claim.due_at = new Date(now + L.leaseMinutes * 60_000);
+  try {
+    await db.commit([{ update: { name: job.name, fields: toFields(claim as any) }, updateMask: { fieldPaths: Object.keys(claim) }, currentDocument: { updateTime: job.updateTime } }]);
+  } catch {
+    return no(RUNNING_NOW, 409, { running: true });
+  }
+  const unclaim = async () => {
+    if (!dueNow) return; // a failed run leaves the schedule as it was (the cooldown stays)
+    await db.commit([{ update: { name: job.name, fields: toFields({ due_at: new Date(dueMs) }) }, updateMask: { fieldPaths: ["due_at"] } }]).catch(() => {});
+  };
+
+  const lang: BLang = isLang(account?.data?.ui_language) ? account!.data.ui_language : "en";
+  const meter = newMeter();
+  let target = "";
+  let mail: MailResult;
+  try {
+    const r = await produce(db, env, job, j, uid, now, lang, true, meter);
+    if ("busy" in r) {
+      await unclaim();
+      return no("Rosen is busy right now — try again in a minute.", 503, { busy: true });
+    }
+    if ("error" in r) {
+      console.error("Run now failed", id, r.error);
+      await unclaim();
+      return no("Something went wrong running this automation. Try again later.", 502);
+    }
+    ({ target, mail } = await deliver(db, env, job, j, uid, user.email || String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter));
+  } catch (err) {
+    console.error("Run now failed", id, String(err).slice(0, 200));
+    await unclaim();
+    bump(env, { automation_runs: meter.runs, groq_tokens: meter.tokens }, ctx, db);
+    return no("Something went wrong running this automation. Try again later.", 502);
+  }
+
+  const fields: Record<string, any> = { last_status: "ok", last_run_at: new Date(now).toISOString() };
+  if (mail.status) fields.last_email_status = mail.status;
+  const remove: string[] = [];
+  if (j.schedule.type === "once" && j.enabled && j.status === "active") {
+    Object.assign(fields, { status: "done", next_run_at: null, attempts: 0 });
+    remove.push("due_at"); // out of the queue
+  } else if (dueNow) {
+    const next = nextRun(j.schedule, j.tz, now);
+    Object.assign(fields, { attempts: 0, next_run_at: next ? new Date(next).toISOString() : null, status: next ? "active" : "done" });
+    if (next) fields.due_at = new Date(next);
+    else remove.push("due_at");
+  }
+  const userFields = { auto_day: day, auto_runs: runsToday + 1, ...mail.userFields };
+  await db.commit([
+    { update: { name: job.name, fields: toFields(fields as any) }, updateMask: { fieldPaths: [...Object.keys(fields), ...remove] }, currentDocument: { exists: true }, updateTransforms: [serverTime("updated_at")] },
+    { update: { name: db.docName(`users/${uid}`), fields: toFields(userFields) }, updateMask: { fieldPaths: Object.keys(userFields) } },
+    ...mail.writes,
+  ]);
+  bump(env, { automation_runs: meter.runs, emails: meter.emails, groq_tokens: meter.tokens }, ctx, db);
+  const fresh = await db.get(`${AUTOMATIONS}/${id}`);
+  return ok({ automation: fresh ? jobOut(fresh) : { ...j, ...fields }, chat_id: target, automations_chat: target !== j.chat_id, email: mail.status });
+}

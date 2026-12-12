@@ -10,6 +10,7 @@ import { MEMORY_DOC, readMemoryItems } from "./memory";
 import { MEMORY_ITEM_MAX } from "../src/pro";
 import { readProjectMemory } from "../src/projects";
 import { TITLE_MODEL } from "./rosen";
+import { countGroq } from "./statsAdmin"; // 📊
 
 /** Most messages skip the AI call entirely: only first-person "about me" statements go through. */
 const PATTERNS: RegExp[] = [
@@ -129,6 +130,7 @@ export async function saveMemoriesFrom(
     });
     if (!res.ok) return []; // 429 / errors: silently skip
     const data = (await res.json().catch(() => ({}))) as any;
+    countGroq(env, data); // 📊
     let parsed: any = {};
     try {
       parsed = JSON.parse(String(data.choices?.[0]?.message?.content || "{}"));

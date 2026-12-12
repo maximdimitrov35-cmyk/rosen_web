@@ -39,8 +39,9 @@ import { handleNotes, normalNotesForChat } from "./notes";
 import { handleFastAsk } from "./fastask";
 import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type ProjectContext } from "./projects";
 import { handleTemplates } from "./templates";
-import { handleAutomations, runDueAutomations } from "./automations";
+import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
 import { handleShares } from "./shares";
+import { ACTIVE_FIELD, SIGNUP_FIELD, adminStats, count as countStat, countGroq, countMessage, checkSignup, groqTokens, withStatsCtx } from "./statsAdmin"; // 📊 admin stats
 import { STRIPE_FIELDS, STRIPE_FIELD_LIST, StripeError, billingInfo, createCheckout, createPortal, handleWebhook, paymentsEnabled } from "./stripe";
 import { PROJECT_LIMITS, isProjectId } from "../src/projects";
 import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
@@ -80,7 +81,7 @@ import {
 } from "./personality";
 
 /** Bump to show the first-time guide again to everyone (e.g. after a big update). */
-const GUIDE_VERSION = 1;
+const GUIDE_VERSION = 2; // keep in step with src/Guide.tsx
 
 // 4.4w: allowed values for the app language and theme (anything else is rejected or ignored).
 const UI_LANGS = ["en", "bg", "fr", "ru"];
@@ -115,7 +116,7 @@ export default {
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     const lang = reqLang(request);
     try {
-      return await localizeResponse(await handleApi(request, env, ctx, url, lang), lang);
+      return await localizeResponse(await withStatsCtx(ctx, () => handleApi(request, env, ctx, url, lang)), lang);
     } catch (err) {
       console.error("API error", err);
       return localizeResponse(fail("Something went wrong on Rosen's side. Please try again.", 500), lang);
@@ -163,7 +164,11 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     if (pathname === "/api/signup/finish") return reply(await signupFinish(db, env, email, password, code));
     if (pathname === "/api/reset/start") return reply(await resetStart(db, env, email));
     if (pathname === "/api/reset/finish") return reply(await resetFinish(db, env, email, password, code));
-    if (pathname === "/api/guest/start") return json(await guestStart(db, env));
+    if (pathname === "/api/guest/start") {
+      const started = await guestStart(db, env);
+      countStat(env, { guest_sessions: 1 }, db); // 📊
+      return json(started);
+    }
     if (pathname === "/api/guest/send") return guestSend(db, env, ctx, body, lang);
     return fail("Not found", 404);
   }
@@ -181,8 +186,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     let readFailed = false;
     // 4.2w: the personality default and custom text come along in the same read.
     const prof = await db
-      .get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ...STRIPE_FIELD_LIST])
+      .get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ...STRIPE_FIELD_LIST, SIGNUP_FIELD])
       .catch(() => ((readFailed = true), null));
+    if (!readFailed && prof?.data?.[SIGNUP_FIELD] !== true) checkSignup(env, db, user.uid); // 📊 once per account, in the background
     const guideSeen = readFailed ? true : Number(prof?.data?.guide_seen || 0) >= GUIDE_VERSION;
     const settings = cleanSettings({
       language: prof?.data?.ui_language,
@@ -340,6 +346,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     if (!user.isAdmin) return fail("You do not have permission to access User Management.", 403);
     if (pathname === "/api/admin/users" && method === "GET") return json({ users: await listUsers(db, env) });
     if (pathname === "/api/admin/log" && method === "GET") return json({ log: await recentLog(db) });
+    if (pathname === "/api/admin/stats" && method === "GET") return json(await adminStats(db)); // 📊 today's numbers
     const am = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]{1,128})\/(actions|action|pro)$/);
     // 4.3w: POST /api/admin/users/:uid/pro {pro: true|false, reason?} — grant / remove Rosen Pro (logged).
     if (am && am[2] === "pro" && method === "POST") {
@@ -425,6 +432,12 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   }
 
   // 4.3w Rosen Pro Phase 3: 🤖 Automations (list/pause/delete for everyone; create/edit/resume = Pro). See worker/automations.ts.
+  // ▶️ Run now (Pro; counts toward the daily runs; 60 s cooldown). See runAutomationNow in worker/automations.ts.
+  const autoRun = pathname.match(/^\/api\/automations\/([^/]{1,64})\/run$/);
+  if (autoRun && method === "POST") {
+    const r = await runAutomationNow(db, env, { uid: user.uid, email: user.email }, autoRun[1], (await readPro(db, user.uid)).pro, ctx);
+    return json(r.body, r.status);
+  }
   const auto = pathname.match(/^\/api\/automations(\/[^/]*)?$/);
   if (auto) {
     let body: any = {};
@@ -522,6 +535,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     }
     return json({ ok: true });
   }
+
 
   // POST /api/chats/:id/notes-access — the answer to "Rosen wants to read your Normal notes".
   // Checked here on the server: the card must be the chat's open request, and it can only be answered once.
@@ -971,9 +985,11 @@ async function sendMessage(
     lean ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
     // 4.2w: account personality (two small fields). A failed read just means Classic.
     // 4.3w: the Pro fields come along in the same read (a failed read = free, Classic).
-    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST]).catch(() => null),
+    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ACTIVE_FIELD]).catch(() => null),
   ]);
   if (!chat) return fail("That chat no longer exists.", 404);
+  // 📊 a new message from the user (not the weather resume or the question behind the notes card)
+  if (!live.resume && !live.answeringPending) countMessage(env, db, user.uid, account ? account.data : undefined);
   const pro = proState(account?.data);
   const lim = pro.limits;
   if (!lean && lim.history > HISTORY_LIMIT && history.length === HISTORY_LIMIT) {
@@ -1137,6 +1153,7 @@ async function transcribe(request: Request, env: Env): Promise<Response> {
     console.error("Whisper error", res.status, maskSecrets(await res.text().catch(() => "")));
     return fail("Rosen couldn't hear that one. Please try recording again.", 502);
   }
+  countGroq(env); // 📊 whisper: calls only (audio isn't billed in tokens)
   const data = (await res.json().catch(() => ({}))) as { text?: string };
   const text = String(data.text || "").trim();
   if (!text) return fail("Rosen didn't catch any words. Please try recording again.");
@@ -1204,6 +1221,7 @@ async function answer(
   if (isImageRequest(content) || editPrompt) {
     try {
       const image = await generateImage(env, editPrompt || content);
+      countStat(env, { images: 1 }); // 📊
       const caption = `Generated image: ${editPrompt || content}`;
       await save(caption, seconds(), image);
       return ndjson([{ img: image, t: "" }, { done: true, seconds: seconds(), caption, ...extraDone }]);
@@ -1218,6 +1236,7 @@ async function answer(
     const messages = [{ role: "system", content: system }, ...searchHistory(past), { role: "user", content }];
     try {
       const { text, sources } = await runSearch(env, messages);
+      countStat(env, { searches: 1 }); // 📊 (its Groq call is counted inside runSearch)
       await save(text, seconds(), undefined, sources);
       return ndjson([{ t: text }, { done: true, seconds: seconds(), sources, ...extraDone }]);
     } catch (err) {
@@ -1272,6 +1291,7 @@ async function streamReply(
   const pump = async () => {
     let full = "";
     let buffer = "";
+    let tokens = 0; // 📊 Groq puts usage (x_groq.usage) in the last chunk
     const reader = groq.body!.getReader();
     try {
       while (true) {
@@ -1286,7 +1306,9 @@ async function streamReply(
           const data = trimmed.slice(5).trim();
           if (data === "[DONE]") continue;
           try {
-            const delta = JSON.parse(data).choices?.[0]?.delta?.content;
+            const chunk = JSON.parse(data);
+            tokens = groqTokens(chunk) || tokens;
+            const delta = chunk.choices?.[0]?.delta?.content;
             if (delta) {
               full += delta;
               await writer.write(encoder.encode(JSON.stringify({ t: delta }) + "\n"));
@@ -1297,6 +1319,7 @@ async function streamReply(
         }
       }
       const seconds = Math.round((Date.now() - started) / 100) / 10;
+      countGroq(env, { usage: { total_tokens: tokens } }); // 📊
       await onDone(full, seconds);
       await writer.write(encoder.encode(JSON.stringify({ done: true, seconds, ...extraDone }) + "\n"));
     } catch (err) {
@@ -1338,6 +1361,7 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
     resume,
   });
   if (use.error) return fail(use.error, use.status || 400, { usage: use.usage });
+  if (!resume) countMessage(env, db, null); // 📊
   if (weather && !geo) {
     const blocked = String(body.geoState || "") === "denied";
     return ndjson([{ t: wt(lang, blocked ? "locationBlocked" : "locationNeeded") }, { done: true, seconds: 0, needLocation: true, blocked, usage: use.usage }]);
@@ -1393,6 +1417,7 @@ async function generateTitle(db: Firestore, env: Env, chatPath: string, firstMes
     });
     if (!res.ok) return;
     const data = (await res.json()) as any;
+    countGroq(env, data); // 📊
     const title = String(data.choices?.[0]?.message?.content || "").trim().replace(/^["']|["']$/g, "").slice(0, 80);
     if (!title) return;
     await db.commit([

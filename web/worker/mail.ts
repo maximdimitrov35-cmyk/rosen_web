@@ -13,11 +13,73 @@ function b64(s: string) {
   return btoa(bin);
 }
 
+/** RFC 2047 encoded-word for non-ASCII header text (subjects with "—", Cyrillic…). ASCII stays as it is. */
+export function encodeHeader(s: string): string {
+  if (/^[\x20-\x7e]*$/.test(s)) return s;
+  const words: string[] = [];
+  let cur = "";
+  for (const ch of s) {
+    if (enc.encode(cur + ch).length > 45) {
+      words.push(cur);
+      cur = "";
+    }
+    cur += ch;
+  }
+  if (cur) words.push(cur);
+  return words.map((w) => `=?UTF-8?B?${b64(w)}?=`).join("\r\n ");
+}
+
+/** base64 in 76-character lines (safe for SMTP's line limit; never starts a line with "."). */
+function b64Lines(s: string) {
+  return (b64(s).match(/.{1,76}/g) || []).join("\r\n");
+}
+
+/** Plain-text email (sign-in / reset codes). The message is built exactly as before 4.3w automations email. */
 export async function sendMail(env: Env, to: string, subject: string, body: string): Promise<void> {
+  if (/[\r\n]/.test(to) || /[\r\n]/.test(subject)) throw new Error("Bad header");
+  const from = env.ROSEN_EMAIL_ADDRESS || "rosen.ai.noreply@gmail.com";
+  const safeBody = body.replace(/\r?\n/g, "\r\n").replace(/^\./gm, "..");
+  const message =
+    `From: Rosen AI <${from}>\r\n` +
+    `To: <${to}>\r\n` +
+    `Subject: ${subject}\r\n` +
+    `Date: ${new Date().toUTCString()}\r\n` +
+    `Message-ID: <${crypto.randomUUID()}@rosen-ai>\r\n` +
+    "MIME-Version: 1.0\r\n" +
+    "Content-Type: text/plain; charset=utf-8\r\n" +
+    "Content-Transfer-Encoding: 8bit\r\n\r\n" +
+    safeBody;
+  await smtpSend(env, to, message);
+}
+
+/** Text + HTML email (4.3w automations "Also email me the result"). Both parts base64, subject RFC 2047. */
+export async function sendMailHtml(env: Env, to: string, subject: string, text: string, html: string): Promise<void> {
+  if (!/^[^\s<>@]+@[^\s<>@]+$/.test(to) || /[\r\n]/.test(subject)) throw new Error("Bad header");
+  const from = env.ROSEN_EMAIL_ADDRESS || "rosen.ai.noreply@gmail.com";
+  const boundary = `rosen-${crypto.randomUUID()}`;
+  const message =
+    `From: Rosen AI <${from}>\r\n` +
+    `To: <${to}>\r\n` +
+    `Subject: ${encodeHeader(subject)}\r\n` +
+    `Date: ${new Date().toUTCString()}\r\n` +
+    `Message-ID: <${crypto.randomUUID()}@rosen-ai>\r\n` +
+    "MIME-Version: 1.0\r\n" +
+    `Content-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n` +
+    `--${boundary}\r\n` +
+    "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+    b64Lines(text.replace(/\r?\n/g, "\r\n")) +
+    `\r\n--${boundary}\r\n` +
+    "Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+    b64Lines(html) +
+    `\r\n--${boundary}--`;
+  await smtpSend(env, to, message);
+}
+
+/** One SMTP transaction: Gmail over TLS (one socket = one subrequest), AUTH LOGIN, send `message`, QUIT. */
+async function smtpSend(env: Env, to: string, message: string): Promise<void> {
   const from = env.ROSEN_EMAIL_ADDRESS || "rosen.ai.noreply@gmail.com";
   const pass = env.ROSEN_EMAIL_APP_PASSWORD;
   if (!pass) throw new Error("ROSEN_EMAIL_APP_PASSWORD is not set");
-  if (/[\r\n]/.test(to) || /[\r\n]/.test(subject)) throw new Error("Bad header");
 
   const socket = connect({ hostname: "smtp.gmail.com", port: 465 }, { secureTransport: "on", allowHalfOpen: false });
   const writer = socket.writable.getWriter();
@@ -40,10 +102,11 @@ export async function sendMail(env: Env, to: string, subject: string, body: stri
       buffer += dec.decode(value, { stream: true });
     }
   }
-  async function cmd(line: string, expect: number[]) {
+  // `label` names the step in errors, so a failed login never puts the (base64) address or password in a log line.
+  async function cmd(line: string, expect: number[], label = line.split(" ")[0].slice(0, 12)) {
     await writer.write(enc.encode(line + "\r\n"));
     const reply = await readReply();
-    if (!expect.includes(reply.code)) throw new Error(`SMTP ${reply.code} after ${line.split(" ")[0]}`);
+    if (!expect.includes(reply.code)) throw new Error(`SMTP ${reply.code} after ${label}`);
     return reply;
   }
 
@@ -52,24 +115,12 @@ export async function sendMail(env: Env, to: string, subject: string, body: stri
     if (greet.code !== 220) throw new Error(`SMTP greeting ${greet.code}`);
     await cmd("EHLO rosen-ai.workers.dev", [250]);
     await cmd("AUTH LOGIN", [334]);
-    await cmd(b64(from), [334]);
-    await cmd(b64(pass), [235]);
+    await cmd(b64(from), [334], "AUTH user");
+    await cmd(b64(pass), [235], "AUTH password");
     await cmd(`MAIL FROM:<${from}>`, [250]);
     await cmd(`RCPT TO:<${to}>`, [250, 251]);
     await cmd("DATA", [354]);
-    const safeBody = body.replace(/\r?\n/g, "\r\n").replace(/^\./gm, "..");
-    const message =
-      `From: Rosen AI <${from}>\r\n` +
-      `To: <${to}>\r\n` +
-      `Subject: ${subject}\r\n` +
-      `Date: ${new Date().toUTCString()}\r\n` +
-      `Message-ID: <${crypto.randomUUID()}@rosen-ai>\r\n` +
-      "MIME-Version: 1.0\r\n" +
-      "Content-Type: text/plain; charset=utf-8\r\n" +
-      "Content-Transfer-Encoding: 8bit\r\n\r\n" +
-      safeBody +
-      "\r\n.";
-    await cmd(message, [250]);
+    await cmd(message + "\r\n.", [250], "message");
     await cmd("QUIT", [221]).catch(() => {});
   } finally {
     try { await socket.close(); } catch { /* ignore */ }

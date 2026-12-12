@@ -75,6 +75,19 @@ const automations: Shape<typeof en> = {
   scheduledMark: "Rosen est programmé",
   noStartTime: "Ajoute d'abord une heure de début.",
   unread: "Nouveau",
+  // ▶️ Run now + 📧 email the result
+  emailLabel: "📧 M'envoyer aussi le résultat par e-mail",
+  emailHint: "Envoyé à l'e-mail avec lequel tu te connectes, après chaque exécution (6 max par jour).",
+  emailOn: "Aussi envoyé par e-mail",
+  email_failed: "📧 L'e-mail n'a pas pu être envoyé la dernière fois.",
+  email_cap: "📧 E-mail sauté : la limite d'e-mails du jour est atteinte.",
+  email_none: "📧 Aucune adresse e-mail sur ce compte.",
+  runNow: "▶️ Lancer",
+  running: "En cours…",
+  runNowLabel: "Lancer {name} maintenant",
+  ranAuto: "Fait — regarde le chat 🤖 Automatisations",
+  ranChat: "Fait — regarde « {chat} »",
+  runFailed: "Impossible de la lancer. Réessaie.",
 };
 
 export default automations;

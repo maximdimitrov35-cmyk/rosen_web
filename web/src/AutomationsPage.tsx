@@ -25,6 +25,7 @@ interface Draft {
   city: string;
   search: boolean;
   chat_id: string;
+  email_result: boolean;
 }
 
 export const browserTz = () => {
@@ -44,11 +45,11 @@ export function fmtWhen(iso: string | null, locale?: string) {
 
 function draftFrom(a: Automation | null, kind: AutoKind, t: (k: TKey) => string): Draft {
   if (a)
-    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "" };
+    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "", email_result: a.email_result === true };
   const tz = browserTz();
-  if (kind === "briefing") return { id: null, kind, title: t("automations.briefingName"), prompt: "", type: "daily", times: ["07:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "" };
-  if (kind === "weekly") return { id: null, kind, title: t("automations.weeklyName"), prompt: "", type: "weekly", times: ["18:00"], days: [0], date: todayIn(tz), city: "", search: false, chat_id: "" };
-  return { id: null, kind, title: "", prompt: "", type: "daily", times: ["08:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "" };
+  if (kind === "briefing") return { id: null, kind, title: t("automations.briefingName"), prompt: "", type: "daily", times: ["07:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false };
+  if (kind === "weekly") return { id: null, kind, title: t("automations.weeklyName"), prompt: "", type: "weekly", times: ["18:00"], days: [0], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false };
+  return { id: null, kind, title: "", prompt: "", type: "daily", times: ["08:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false };
 }
 
 export function bodyFrom(d: Draft, tz: string, link?: Automation["link"]) {
@@ -61,6 +62,7 @@ export function bodyFrom(d: Draft, tz: string, link?: Automation["link"]) {
     city: d.city.trim(),
     search: d.kind === "custom" && d.search,
     chat_id: d.chat_id || null,
+    email_result: d.email_result === true,
     ...(link ? { link } : {}),
   };
 }
@@ -73,6 +75,8 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // ▶️ Run now: per-automation feedback (running / done note / error). Not saved anywhere: it's just this visit.
+  const [runs, setRuns] = useState<Record<string, { state: "running" | "done" | "error"; text: string }>>({});
 
   async function load() {
     setLoadErr(false);
@@ -123,6 +127,18 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
       await api(`/api/automations/${a.id}`, { method: "DELETE" });
       setData((d) => (d ? { ...d, automations: d.automations.filter((x) => x.id !== a.id) } : d));
     });
+
+  const runNow = async (a: Automation) => {
+    setRuns((r) => ({ ...r, [a.id]: { state: "running", text: "" } }));
+    try {
+      const r = await api<{ automation: Automation; chat_id: string; automations_chat: boolean }>(`/api/automations/${a.id}/run`, { method: "POST", body: "{}" });
+      if (r.automation) replace(r.automation);
+      const chat = !r.automations_chat ? chats.find((c) => c.id === r.chat_id) : undefined;
+      setRuns((x) => ({ ...x, [a.id]: { state: "done", text: chat ? t("automations.ranChat", { chat: chat.title }) : t("automations.ranAuto") } }));
+    } catch (e: any) {
+      setRuns((x) => ({ ...x, [a.id]: { state: "error", text: String(e?.message || "") || t("automations.runFailed") } }));
+    }
+  };
 
   const canEdit = pro && data?.pro !== false;
   const full = !!data && data.automations.length >= data.limit;
@@ -177,10 +193,24 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
                       {a.link && <> · {t("automations.linked")}</>}
                       {a.city && <> · ☁️ {a.city.name}</>}
                       {a.search && <> · 🔎</>}
+                      {a.email_result && <> · <span role="img" aria-label={t("automations.emailOn")} title={t("automations.emailOn")}>📧</span></>}
                     </div>
                     {a.enabled && a.next_run_at && <div className="small">{t("automations.next", { when: fmtWhen(a.next_run_at, locale) })}</div>}
                     {a.last_status && <div className="muted small">{lastText(a.last_status, t)}{a.last_run_at ? ` ${t("automations.lastRun", { when: fmtWhen(a.last_run_at, locale) })}` : ""}</div>}
+                    {a.email_result && a.last_email_status && a.last_email_status !== "sent" && <div className="muted small">{emailText(a.last_email_status, t)}</div>}
                     <div className="auto-actions">
+                      {canEdit && (
+                        <button
+                          type="button"
+                          className="link small auto-run"
+                          disabled={busy || runs[a.id]?.state === "running"}
+                          aria-busy={runs[a.id]?.state === "running"}
+                          aria-label={t("automations.runNowLabel", { name: a.title })}
+                          onClick={() => runNow(a)}
+                        >
+                          {runs[a.id]?.state === "running" ? t("automations.running") : t("automations.runNow")}
+                        </button>
+                      )}
                       {a.enabled ? (
                         <button type="button" className="link small" disabled={busy} onClick={() => setEnabled(a, false)}>{t("automations.pause")}</button>
                       ) : (
@@ -191,6 +221,9 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
                       )}
                       <button type="button" className="link small danger" disabled={busy} aria-label={t("automations.deleteLabel", { name: a.title })} onClick={() => remove(a)}>{t("common.delete")}</button>
                     </div>
+                    {runs[a.id] && runs[a.id].state !== "running" && (
+                      <p className={`small auto-run-note ${runs[a.id].state === "error" ? "error" : ""}`} role={runs[a.id].state === "error" ? "alert" : "status"}>{runs[a.id].text}</p>
+                    )}
                   </li>
                 ),
               )}
@@ -227,6 +260,11 @@ function scheduleText(a: Automation, t: (k: TKey, v?: Record<string, string | nu
   if (s.type === "once") return `${t("automations.once")} · ${s.date || ""} ${times}`;
   if (s.type === "weekly") return `${t("automations.weekly")} · ${s.days.map((d) => t(DAY_KEYS[d])).join(", ")} ${times}`;
   return `${t("automations.daily")} · ${times}`;
+}
+function emailText(status: string, t: (k: TKey) => string) {
+  if (status === "cap_user" || status === "cap_global") return t("automations.email_cap");
+  if (status === "no_email") return t("automations.email_none");
+  return t("automations.email_failed");
 }
 function lastText(status: string, t: (k: TKey) => string) {
   const key = `automations.last_${status}` as TKey;
@@ -321,6 +359,13 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz }: { draft:
           <input type="checkbox" checked={draft.search} onChange={(e) => set({ search: e.target.checked })} /> {t("automations.searchLabel")}
         </label>
       )}
+      <label className="auto-check">
+        <input type="checkbox" checked={draft.email_result} onChange={(e) => set({ email_result: e.target.checked })} />
+        <span>
+          {t("automations.emailLabel")}
+          <span className="muted small auto-hint">{t("automations.emailHint")}</span>
+        </span>
+      </label>
       <label className="auto-field">
         {t("automations.chatLabel")}
         <select value={draft.chat_id} onChange={(e) => set({ chat_id: e.target.value })}>

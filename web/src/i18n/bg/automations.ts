@@ -75,6 +75,19 @@ const automations: Shape<typeof en> = {
   scheduledMark: "Росен е насрочен",
   noStartTime: "Първо добави начален час.",
   unread: "Ново",
+  // ▶️ Run now + 📧 email the result
+  emailLabel: "📧 Изпрати ми резултата и по имейл",
+  emailHint: "Отива на имейла, с който влизаш, след всяко изпълнение (до 6 на ден).",
+  emailOn: "Изпраща се и по имейл",
+  email_failed: "📧 Имейлът не можа да се изпрати миналия път.",
+  email_cap: "📧 Имейлът е пропуснат: дневният лимит за имейли е достигнат.",
+  email_none: "📧 Този акаунт няма имейл адрес.",
+  runNow: "▶️ Пусни сега",
+  running: "Изпълнява се…",
+  runNowLabel: "Пусни {name} сега",
+  ranAuto: "Готово — виж чата 🤖 Автоматизации",
+  ranChat: "Готово — виж „{chat}“",
+  runFailed: "Не успях да я пусна. Опитай пак.",
 };
 
 export default automations;
