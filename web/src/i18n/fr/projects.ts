@@ -78,6 +78,7 @@ const projects: Shape<typeof en> = {
   saveFailed: "Impossible d'enregistrer. Réessaie.",
   loadSectionFailed: "Impossible de charger ceci. Réessaie.",
   tooLong: "C'est trop long ({n} caractères max).",
+  crashHint: "Cette partie du projet a eu un souci. Réessaie, ou recharge Росен si ça continue.",
 };
 
 export default projects;

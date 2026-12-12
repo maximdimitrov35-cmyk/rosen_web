@@ -89,6 +89,7 @@ const projects = {
   saveFailed: "Couldn't save that. Try again.",
   loadSectionFailed: "Couldn't load this. Try again.",
   tooLong: "That's too long ({n} characters max).",
+  crashHint: "This part of the project hit a snag. Try again, or reload Rosen if it keeps happening.",
 } as const;
 
 export default projects;

@@ -24,6 +24,7 @@ const common = {
   somethingWrong: "Something went wrong.",
   signInAgain: "Please sign in again.",
   settings: "Settings",
+  reload: "Reload Rosen",
 } as const;
 
 export default common;

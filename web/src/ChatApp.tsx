@@ -44,6 +44,7 @@ import MemoryPage from "./MemoryPage";
 import { ProBadge, ProLock, usePro, useUpsell } from "./ProBits";
 import { FREE_LIMITS, canRegenerate, pinnedFirst } from "./pro";
 import ProjectsPage from "./ProjectsPage";
+import { ErrorBoundary } from "./ErrorBoundary";
 import AutomationsPage from "./AutomationsPage"; // 4.3w Pro Phase 3: 🤖 Automations
 import { ProjectChip, ProjectCommandsBar, ProjectsSection } from "./ProjectBits";
 import type { Project, ProjectCommand } from "./projects";
@@ -130,6 +131,7 @@ const fileIcon = (name: string) => (/\.pdf$/i.test(name) ? "📄" : /\.(py|json|
 const QUICK_LINKS: [TKey, string][] = [
   ["chat.bugReport", "https://forms.gle/SisyTha1Z6jZn3S57"],
   ["chat.privacy", "https://docs.google.com/document/d/10hJTvvStHUxQ1vODpxcQSDDAw_NlgqvRfe5RHwnkfWI/edit?usp=sharing"],
+  ["chat.refundTerms", "https://docs.google.com/document/d/1_TTx2hwQqc4ipIkTJvethJBDgHX-OyenL2aMIYTDppQ/edit?usp=sharing"],
 ];
 
 marked.setOptions({ breaks: true, gfm: true });
@@ -262,6 +264,25 @@ export default function ChatApp({
 
   // ---- 3.5w Rosen Voice (signed-in only): record → transcript in the message box ----
   const voiceOn = !isGuest && canRecord();
+  // 📱 Phones: the composer buttons live in a "+" menu that opens upwards, so the textbox gets the width.
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const outside = (e: Event) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMoreOpen(false);
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [moreOpen]);
+  useEffect(() => {
+    if (sending) setMoreOpen(false);
+  }, [sending]);
   const [voice, setVoice] = useState<"idle" | "recording" | "transcribing">("idle");
   const [recSeconds, setRecSeconds] = useState(0);
   const [transcriptShown, setTranscriptShown] = useState(false);
@@ -1107,6 +1128,7 @@ export default function ChatApp({
         ) : view === "vault" && !isGuest ? (
           <VaultPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "project" && !isGuest && projectOf(projectId) ? (
+          <ErrorBoundary key={projectId} hint="project">
           <ProjectsPage
             project={projectOf(projectId)!}
             pro={pro}
@@ -1121,6 +1143,7 @@ export default function ChatApp({
             onChanged={(np) => setProjects((ps) => ps.map((p) => (p.id === np.id ? np : p)))}
             onDeleted={projectDeleted}
           />
+          </ErrorBoundary>
         ) : (
         <>
         {dragging && <div className="drop-overlay">{t("chat.dropFiles")}</div>}
@@ -1292,6 +1315,71 @@ export default function ChatApp({
                 e.target.value = "";
               }}
             />
+            <div className="composer-more" ref={moreRef}>
+              <button
+                type="button"
+                className={`attach more-btn${moreOpen ? " open" : ""}`}
+                aria-label={t("chat.moreOptions")}
+                title={t("chat.moreOptions")}
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((v) => !v)}
+                disabled={sending}
+              >
+                +
+              </button>
+              {moreOpen && (
+                <div className="composer-menu" role="menu" aria-label={t("chat.moreOptions")}>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={searchOn}
+                    className={searchOn ? "on" : ""}
+                    onClick={() => {
+                      setSearchOn((v) => !v);
+                      setMoreOpen(false);
+                    }}
+                  >
+                    <span aria-hidden="true">🔎</span> {searchOn ? t("chat.menuSearchOn") : t("chat.searchOffAria")}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      fileRef.current?.click();
+                    }}
+                  >
+                    <span aria-hidden="true">📎</span> {t("chat.attachFiles")}
+                  </button>
+                  {voiceOn && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={voice !== "idle"}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        toggleRecording();
+                      }}
+                    >
+                      <span aria-hidden="true">🎙️</span> {t("chat.menuVoice")}
+                    </button>
+                  )}
+                  {!isGuest && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        openTemplates();
+                      }}
+                    >
+                      <span aria-hidden="true">{t("templates.button")}</span> {t("templates.buttonLabel")}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
             {!isGuest && (
               <button type="button" className="attach tpl-btn" aria-label={t("templates.buttonLabel")} title={t("templates.buttonLabel")} onClick={() => openTemplates()} disabled={sending}>
                 {t("templates.button")}

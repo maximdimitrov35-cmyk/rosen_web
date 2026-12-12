@@ -1,7 +1,8 @@
 // 4.3w Rosen Pro Phase 2 — 📁 one project: its chats, instructions, commands, notes, tasks and memory.
 // Everything is saved by the Worker, which checks Pro again on every change. Without Pro the project is
 // read-only (it can still be opened, its chats used, and things deleted).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { api } from "./api";
 import { SettingsButton } from "./Settings";
 import { useT } from "./i18n";
@@ -158,6 +159,7 @@ export default function ProjectsPage({
         </div>
         {err && <p className="error small" role="alert">{err}</p>}
         <div className="project-panel" role="tabpanel">
+          <ErrorBoundary key={`${project.id}:${tab}`} hint="project">
           {tab === "chats" && (
             <ChatsTab chats={chats} pro={pro} onOpen={onOpenChat} onNew={() => onNewChat(project.id)} onRemove={onRemoveChat} />
           )}
@@ -168,6 +170,7 @@ export default function ProjectsPage({
           {tab === "notes" && <NotesTab key={project.id} projectId={project.id} pro={pro} />}
           {tab === "tasks" && <TasksTab key={project.id} projectId={project.id} pro={pro} />}
           {tab === "memory" && <MemoryTab key={project.id} project={project} pro={pro} onChanged={onChanged} />}
+          </ErrorBoundary>
         </div>
       </div>
     </>
@@ -196,7 +199,7 @@ function ChatsTab({ chats, pro, onOpen, onNew, onRemove }: { chats: { id: string
 
 function InstructionsTab({ project, pro, busy, onSave }: { project: Project; pro: boolean; busy: boolean; onSave: (text: string) => Promise<boolean> }) {
   const { t } = useT();
-  const [text, setText] = useState(project.instructions);
+  const [text, setText] = useState(project.instructions ?? "");
   const [saved, setSaved] = useState(false);
   const n = chars(text);
   if (!pro)
@@ -233,8 +236,12 @@ function CommandsTab({ project, pro, busy, templates, onNeedTemplates, onSave }:
 }) {
   const { t, tp } = useT();
   const [draft, setDraft] = useState<CmdDraft | null>(null);
-  useEffect(() => onNeedTemplates(), []);
-  const list = project.commands;
+  // Braces matter: returning the Promise from onNeedTemplates() made React call it as a clean-up
+  // when this tab closed ("destroy is not a function"), which crashed the whole app to a blank screen.
+  useEffect(() => {
+    onNeedTemplates();
+  }, []);
+  const list = project.commands ?? [];
   const tplName = (id?: string) => {
     const tpl = templates.find((x) => x.id === id);
     return tpl ? shownTemplate(tpl).name : t("projects.commandMissingTemplate");
@@ -317,16 +324,20 @@ function NotesTab({ projectId, pro }: { projectId: string; pro: boolean }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<{ id: string | null; title: string; body: string } | null>(null);
+  const loadSeq = useRef(0);
   async function load() {
+    const seq = ++loadSeq.current;
     setLoadErr(false);
     try {
-      setNotes((await api<{ notes: ProjectNote[] }>(`/api/projects/${projectId}/notes`)).notes);
+      const r = await api<{ notes: ProjectNote[] }>(`/api/projects/${projectId}/notes`);
+      if (seq === loadSeq.current) setNotes(Array.isArray(r?.notes) ? r.notes : []);
     } catch {
-      setLoadErr(true);
+      if (seq === loadSeq.current) setLoadErr(true);
     }
   }
   useEffect(() => {
     load();
+    return () => void loadSeq.current++; // a reply arriving after the tab closed is ignored
   }, [projectId]);
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -407,20 +418,26 @@ function TasksTab({ projectId, pro }: { projectId: string; pro: boolean }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
+  const loadSeq = useRef(0);
   async function load() {
+    const seq = ++loadSeq.current;
+    const fresh = () => seq === loadSeq.current;
     setLoadErr(false);
     try {
-      setTasks((await api<{ tasks: Task[] }>(`/api/projects/${projectId}/tasks`)).tasks);
+      const r = await api<{ tasks: Task[] }>(`/api/projects/${projectId}/tasks`);
+      if (!fresh()) return;
+      setTasks(Array.isArray(r?.tasks) ? r.tasks : []);
       if (pro) {
         const all = (await api<{ tasks: Task[] }>("/api/tasks").catch(() => ({ tasks: [] as Task[] }))).tasks;
-        setOthers(all.filter((x) => !x.done && !x.project_id));
+        if (fresh()) setOthers((Array.isArray(all) ? all : []).filter((x) => !x.done && !x.project_id));
       }
     } catch {
-      setLoadErr(true);
+      if (fresh()) setLoadErr(true);
     }
   }
   useEffect(() => {
     load();
+    return () => void loadSeq.current++; // a reply arriving after the tab closed is ignored
   }, [projectId, pro]);
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -507,7 +524,7 @@ function MemoryTab({ project, pro, onChanged }: { project: Project; pro: boolean
   const [editing, setEditing] = useState<{ index: number | null; text: string } | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const items = project.memory;
+  const items = project.memory ?? [];
   async function run(fn: () => Promise<string[]>) {
     setBusy(true);
     setErr("");

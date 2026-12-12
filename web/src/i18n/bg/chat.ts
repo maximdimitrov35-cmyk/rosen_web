@@ -43,6 +43,7 @@ const chat: Shape<typeof en> = {
   quickLinks: "🔗 Бързи връзки",
   bugReport: "🌐 Докладвай бъг в Росен",
   privacy: "🔏 Политика за поверителност",
+  refundTerms: "📄 Възстановяване на плащания и условия",
   updateLog: "📜 Дневник на версиите",
   guide: "❓ Ръководство",
   moderation: "🛡️ Модерация",
@@ -113,6 +114,9 @@ const chat: Shape<typeof en> = {
   translating: "Превежда се…",
   showOriginal: "Покажи оригинала",
   showTranslation: "Покажи превода",
+  moreOptions: "Още опции",
+  menuSearchOn: "Търсене в мрежата: вкл.",
+  menuVoice: "Гласово съобщение",
 };
 
 function p2(one: string, other: string) {

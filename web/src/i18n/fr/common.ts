@@ -23,6 +23,7 @@ const common: Shape<typeof en> = {
   somethingWrong: "Une erreur s'est produite.",
   signInAgain: "Reconnecte-toi, s’il te plaît.",
   settings: "Paramètres",
+  reload: "Recharger Росен",
 };
 
 export default common;

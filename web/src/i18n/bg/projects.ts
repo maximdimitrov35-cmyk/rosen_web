@@ -78,6 +78,7 @@ const projects: Shape<typeof en> = {
   saveFailed: "Не успях да го запазя. Опитай пак.",
   loadSectionFailed: "Не успях да заредя това. Опитай пак.",
   tooLong: "Твърде дълго е (най-много {n} знака).",
+  crashHint: "Тази част от проекта се спъна. Опитай пак или презареди Росен, ако продължава.",
 };
 
 export default projects;

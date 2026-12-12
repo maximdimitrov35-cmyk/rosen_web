@@ -55,6 +55,7 @@ const chat: Shape<typeof en> = {
   quickLinks: "🔗 Быстрые ссылки",
   bugReport: "🌐 Сообщить об ошибке",
   privacy: "🔏 Политика конфиденциальности",
+  refundTerms: "📄 Возвраты и условия",
   updateLog: "📜 Журнал обновлений",
   guide: "❓ Гид",
   moderation: "🛡️ Модерация",
@@ -152,6 +153,9 @@ const chat: Shape<typeof en> = {
   translating: "Перевод…",
   showOriginal: "Показать оригинал",
   showTranslation: "Показать перевод",
+  moreOptions: "Больше опций",
+  menuSearchOn: "Поиск в интернете: вкл.",
+  menuVoice: "Голосовое сообщение",
 };
 
 export default chat;

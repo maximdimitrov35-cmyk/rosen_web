@@ -1212,3 +1212,29 @@ html[data-theme="light"] .md pre code { color: var(--text); }
 .pro-signin { margin-left: 6px; color: var(--muted); }
 .pro-section .manage-sub { margin: 2px 0; }
 .toast.pro-return .pro-return-text { white-space: normal; overflow: visible; }
+
+/* 📱 Bug fix 11 Dec: on phones the composer buttons (🔎 📎 🎙️ 🧩) move into a "+" menu that opens upwards,
+   so the message box gets the full width. Desktop keeps the old row (the "+" is hidden there). */
+.composer-more { display: none; }
+@media (max-width: 768px) {
+  .composer { padding-left: 10px; }
+  .composer-more { display: block; position: relative; flex-shrink: 0; }
+  .composer > .tpl-btn,
+  .composer > .attach,
+  .composer > .search-toggle:not(.on),
+  .composer > .mic.idle { display: none; }
+  .more-btn { font-size: 22px; font-weight: 500; line-height: 1; transition: color .15s, border-color .15s, transform .15s; }
+  .more-btn.open { color: var(--accent); border-color: var(--accent); transform: rotate(45deg); }
+  .composer-menu { position: absolute; left: -2px; bottom: calc(100% + 12px); z-index: 40; min-width: 220px; max-width: calc(100vw - 40px); background: var(--pop-bg); border: 1px solid var(--line-hover); border-radius: 14px; padding: 6px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 14px 34px rgba(0,0,0,.45); animation: rise .15s ease; }
+  .composer-menu button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: none; color: var(--text); font: inherit; font-size: 15px; padding: 11px 12px; border-radius: 10px; cursor: pointer; overflow-wrap: anywhere; }
+  .composer-menu button:active:not(:disabled), .composer-menu button:hover:not(:disabled) { background: rgba(var(--tint),0.07); }
+  .composer-menu button:disabled { opacity: .45; cursor: default; }
+  .composer-menu button.on { color: var(--accent-2); font-weight: 600; }
+}
+html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14); }
+@media (prefers-reduced-motion: reduce) { .composer-menu { animation: none; } .more-btn { transition: none; } }
+
+/* Error card shown when part of a page crashes (instead of a blank screen). */
+.crash-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; }
+.crash-title { font-weight: 600; margin: 0; }
+.crash-actions { display: flex; gap: 8px; flex-wrap: wrap; }

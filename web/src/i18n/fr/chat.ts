@@ -43,6 +43,7 @@ const chat: Shape<typeof en> = {
   quickLinks: "🔗 Liens rapides",
   bugReport: "🌐 Signaler un bug de Росен",
   privacy: "🔏 Confidentialité de Росен",
+  refundTerms: "📄 Remboursements et conditions",
   updateLog: "📜 Journal des versions",
   guide: "❓ Guide",
   moderation: "🛡️ Modération",
@@ -113,6 +114,9 @@ const chat: Shape<typeof en> = {
   translating: "Traduction…",
   showOriginal: "Voir l'original",
   showTranslation: "Voir la traduction",
+  moreOptions: "Plus d'options",
+  menuSearchOn: "Recherche web : activée",
+  menuVoice: "Message vocal",
 };
 
 export default chat;

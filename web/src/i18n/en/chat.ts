@@ -48,6 +48,7 @@ const chat = {
   quickLinks: "🔗 Quick Links",
   bugReport: "🌐 Rosen Bug Report Tool",
   privacy: "🔏 Rosen Privacy Policy",
+  refundTerms: "📄 Refund Policy & Terms",
   updateLog: "📜 Update Log",
   guide: "❓ Guide",
   moderation: "🛡️ Moderation",
@@ -122,6 +123,9 @@ const chat = {
   translating: "Translating…",
   showOriginal: "Show original",
   showTranslation: "Show translation",
+  moreOptions: "More options",
+  menuSearchOn: "Web search: on",
+  menuVoice: "Voice message",
 } as const;
 
 export default chat;
