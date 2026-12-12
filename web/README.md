@@ -23,6 +23,7 @@ Live at **rosen-ai.maximdimitrov35.workers.dev**.
 | **Tasks & Calendar** | A fully custom planner with no Google sync: tasks with due dates and priority, and a Month/Week/Day calendar with drag/resize and repeats. Rosen sees upcoming items when it answers. |
 | **Moderation** | Warnings, suspensions and bans are enforced on the server for every request. Admins get a 🛡️ Moderation page to warn, suspend, ban or unban, with a log. |
 | **Update Log** | 📜 The version history, word for word. |
+| **Chat comforts** | 🔍 search chats (titles + chats already opened), ✏️ edit your message and resend, 📋 copy replies and code blocks, ⏹ stop generating (the part written so far is kept), drafts kept per chat, ↓ jump to latest, offline notice, and PC shortcuts: Ctrl/⌘+K new chat, Esc stop, ↑ edit last message. |
 
 ## Stack
 

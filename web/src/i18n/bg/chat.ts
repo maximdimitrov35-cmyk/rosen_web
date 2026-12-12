@@ -117,6 +117,23 @@ const chat: Shape<typeof en> = {
   moreOptions: "Още опции",
   menuSearchOn: "Търсене в мрежата: вкл.",
   menuVoice: "Гласово съобщение",
+  // QoL 12 Dec
+  copyCode: "Копирай",
+  copied: "Копирано",
+  copyFailed: "Не успях да го копирам.",
+  copyReply: "Копирай отговора",
+  networkError: "Нямаш интернет или връзката прекъсна. Провери връзката и опитай пак.",
+  searchChats: "Търси в чатовете…",
+  noChatsMatch: "Няма такива чатове.",
+  offline: "Нямаш интернет. Росен ще работи пак, щом се свържеш.",
+  backOnline: "Пак си онлайн.",
+  editMessage: "Редактирай съобщението",
+  editHint: "Росен ще отговори отново оттук. По-късните съобщения в този чат ще бъдат заменени.",
+  editSend: "Изпрати",
+  stoppedNote: "⏹ Спряно",
+  jumpToBottom: "Към последното съобщение",
+  stopGenerating: "Спри отговора",
+  stopGeneratingTitle: "Спри отговора (Esc)",
 };
 
 function p2(one: string, other: string) {

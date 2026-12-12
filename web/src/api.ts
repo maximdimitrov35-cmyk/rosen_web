@@ -40,10 +40,34 @@ async function headers(): Promise<Record<string, string>> {
 }
 
 export async function api<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  if ((init.method || "GET").toUpperCase() !== "GET") invalidateCache(path); // a change makes cached reads of it stale
   const res = await fetch(path, { ...init, headers: { ...(await headers()), ...(init.headers || {}) } });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(data.error || t("common.somethingWrong"), res.status, data);
   return data as T;
+}
+
+// ---------- QoL 12 Dec: short-lived cache for reads that are expensive in Firestore ----------
+// Tasks (≤ 1 read per task) and calendar events (≤ 1,000 reads) were fetched again every time their page opened.
+// Cached in page memory for a couple of minutes; any change through api() to the same area clears it at once.
+const readCache = new Map<string, { at: number; data: Promise<any> }>();
+const CACHE_GROUPS: [RegExp, string[]][] = [
+  [/^\/api\/(tasks|projects)/, ["/api/tasks"]],
+  [/^\/api\/events/, ["/api/events"]],
+];
+export function invalidateCache(path?: string) {
+  if (!path) return readCache.clear();
+  for (const [re, keys] of CACHE_GROUPS) if (re.test(path)) keys.forEach((k) => readCache.delete(k));
+}
+export function cachedApi<T = any>(path: string, ttlMs = 120_000): Promise<T> {
+  const hit = readCache.get(path);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.data;
+  const data = api<T>(path).catch((e) => {
+    readCache.delete(path);
+    throw e;
+  });
+  readCache.set(path, { at: Date.now(), data });
+  return data;
 }
 
 /** POST without sign-in (account creation, codes, guest mode). */
@@ -71,10 +95,12 @@ export interface GuestUsage {
 export interface StreamHandlers {
   onDelta: (text: string) => void;
   onImage?: (base64: string) => void;
+  signal?: AbortSignal; // QoL 12 Dec: ⏹ Stop generating closes the stream (the server keeps what was written)
+  onSearching?: () => void; // 12 Dec: the server's search router decided to search the web for this message
 }
 
 async function streamPost(path: string, body: unknown, hdrs: Record<string, string>, h: StreamHandlers): Promise<any> {
-  const res = await fetch(path, { method: "POST", headers: hdrs, body: JSON.stringify(body) });
+  const res = await fetch(path, { method: "POST", headers: hdrs, body: JSON.stringify(body), ...(h?.signal ? { signal: h.signal } : {}) });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(data.error || t("chat.errNoAnswer"), res.status, data);
@@ -86,6 +112,7 @@ async function streamPost(path: string, body: unknown, hdrs: Record<string, stri
   const handle = (line: string) => {
     if (!line.trim()) return;
     const msg = JSON.parse(line);
+    if (msg.searching) h.onSearching?.();
     if (msg.img) h.onImage?.(msg.img);
     if (msg.t) h.onDelta(msg.t);
     if (msg.done) result = msg;
@@ -121,6 +148,7 @@ export interface ReplyDone {
   searchFailed?: boolean;
   messageId?: string; // id of the saved reply (signed-in chats), for saving interactive state
   notesPermission?: boolean; // 4.0w: the reply is the "Rosen wants to read your Normal notes" card
+  userMessageId?: string; // QoL 12 Dec: id of the saved user message (for ✏️ Edit)
   versions?: number; // 4.3w Rosen Pro: how many versions the regenerated reply has now
   version?: number; // …and which one is shown (0-based)
 }
@@ -129,6 +157,12 @@ export interface ReplyDone {
 export async function sendMessage(chatId: string, content: string, files: Upload[], h: StreamHandlers, live: LiveInfo = {}): Promise<ReplyDone> {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return streamPost(`/api/chats/${chatId}/send`, { content, files, tz, ...live }, await headers(), h);
+}
+
+/** QoL 12 Dec: ✏️ replaces one of your messages (and everything after it) with new text, then streams the new reply. */
+export async function editMessage(chatId: string, messageId: string, content: string, h: StreamHandlers, live: LiveInfo = {}): Promise<ReplyDone> {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return streamPost(`/api/chats/${chatId}/messages/${messageId}/edit`, { content, tz, ...live }, await headers(), h);
 }
 
 /** 4.3w Rosen Pro: asks Rosen for another version of its latest reply (streams like a normal reply). */

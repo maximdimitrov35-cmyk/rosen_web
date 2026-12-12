@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
-import { api, auth, loadConfig, publicPost, type Config, type GuestUsage } from "./api";
+import { api, auth, invalidateCache, loadConfig, publicPost, type Config, type GuestUsage } from "./api";
 import Login from "./Login";
 import ChatApp from "./ChatApp";
 import { adoptAccountPrefs, setPrefsSaver } from "./prefs";
@@ -86,6 +86,7 @@ export default function App() {
   useEffect(() => {
     setMe(null);
     setMeError("");
+    invalidateCache(); // QoL 12 Dec: another account (or signed out) never sees the last one's cached tasks/events
     setPrefsSaver(null);
     setPersonalitySaver(null);
     setPro(false); // 4.3w: guests and signed-out visitors never have Pro

@@ -33,7 +33,8 @@ import {
   updateEvent,
   updateTask,
 } from "./planner";
-import { interactiveKinds, isNotesRequest, isSearchQuestion, isWeatherQuestion } from "./detect";
+import { interactiveKinds, isNotesRequest, isSearchQuestion, isWeatherQuestion, shouldAskRouter } from "./detect";
+import { askSearchRouter } from "./searchrouter"; // 12 Dec 2026: automatic search, second opinion
 import { handleFinance } from "./finance";
 import { handleNotes, normalNotesForChat } from "./notes";
 import { handleFastAsk } from "./fastask";
@@ -572,6 +573,28 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     return sendMessage(db, env, ctx, user, chatPath, question, [], body.tz, { geo: null, geoState: "", resume: false, notes, answeringPending: true, lang });
   }
 
+  // QoL 12 Dec — ✏️ edit your own message: POST /api/chats/:id/messages/:mid/edit {content, tz, geo, geoState, search}
+  // Deletes that message and everything after it (incl. their attachments and any regenerated reply versions),
+  // then sends the new text like a normal message. Messages with attachments can't be edited.
+  const ed = pathname.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/messages\/([A-Za-z0-9_-]+)\/edit$/);
+  if (ed && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { content?: string; tz?: string; geo?: unknown; geoState?: string; search?: boolean };
+    const content = String(body.content || "").trim();
+    if (!content) return fail("Type a message first.");
+    if (content.length > 20000) return fail("That message is too long.");
+    const editPath = `${chatsPath}/chats/${ed[1]}`;
+    const cut = await rewindChat(db, editPath, ed[2]);
+    if (cut.error) return fail(cut.error, cut.status);
+    return sendMessage(db, env, ctx, user, editPath, content, [], body.tz, {
+      geo: cleanGeo(body.geo),
+      geoState: String(body.geoState || ""),
+      resume: false,
+      search: body.search === true,
+      editing: true,
+      lang,
+    });
+  }
+
   // 4.3w Rosen Pro — conversation branching.
   // POST /api/chats/:id/messages/:mid/regenerate (Pro) · PATCH /api/chats/:id/messages/:mid/version {index} (anyone with versions)
   const br = pathname.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/messages\/([A-Za-z0-9_-]+)\/(regenerate|version)$/);
@@ -885,6 +908,40 @@ async function checkModeration(db: Firestore, user: User) {
   return { blocked: false, status: "active", warnings, last_warning: d.last_warning || null, message: "" };
 }
 
+/**
+ * QoL 12 Dec: removes a user message and every later message of the chat (their attachments too), so an edited
+ * message can be sent again from that point. A waiting notes card that was removed is cleared as well.
+ */
+export async function rewindChat(db: Firestore, chatPath: string, messageId: string): Promise<{ error?: string; status?: number; removed?: number }> {
+  const [chat, msg] = await Promise.all([db.get(chatPath, ["notes_pending"]), db.get(`${chatPath}/messages/${messageId}`, ["role", "sequence", "attachment_count", "type"])]);
+  if (!chat) return { error: "That chat no longer exists.", status: 404 };
+  if (!msg) return { error: "That message no longer exists.", status: 404 };
+  if (msg.data.role !== "user") return { error: "Only your own messages can be edited.", status: 400 };
+  if (Number(msg.data.attachment_count || 0) > 0) return { error: "Messages with files can't be edited.", status: 400 };
+  const seq = Number(msg.data.sequence);
+  if (!Number.isInteger(seq)) return { error: "That message can't be edited.", status: 400 };
+  const later = await db.query(chatPath, "messages", {
+    orderBy: [{ field: "sequence", direction: "ASCENDING" }],
+    startAfter: [{ integerValue: String(seq - 1) }],
+    limit: 300,
+    select: ["sequence", "attachment_count"],
+  });
+  const writes: any[] = [];
+  for (const d of later) {
+    if (Number(d.data.attachment_count || 0) > 0) {
+      const atts = await db.query(`${chatPath}/messages/${d.id}`, "attachments", { limit: 50, select: ["index"] });
+      for (const a of atts) writes.push({ delete: a.name });
+    }
+    writes.push({ delete: d.name });
+  }
+  if (!later.some((d) => d.id === messageId)) writes.push({ delete: db.docName(`${chatPath}/messages/${messageId}`) });
+  const pendingId = chat.data.notes_pending?.message_id;
+  if (pendingId && later.some((d) => d.id === pendingId))
+    writes.push({ update: { name: db.docName(chatPath), fields: toFields({}) }, updateMask: { fieldPaths: ["notes_pending"] }, currentDocument: { exists: true } });
+  for (let i = 0; i < writes.length; i += 400) await db.commit(writes.slice(i, i + 400));
+  return { removed: later.length };
+}
+
 interface SaveExtra {
   timing?: number | null;
   image?: string; // base64 JPEG (generated image)
@@ -971,28 +1028,39 @@ async function sendMessage(
   // 4.0w: an explicit "check my notes…" beats weather and search. Rosen doesn't get the notes until the user allows it.
   const notesAsk = !live.notes && !live.resume && !files.length && isNotesRequest(content);
   const weather = !notesAsk && !live.notes && !live.search && isWeatherQuestion(content, files.length > 0);
-  const searching = !notesAsk && !live.notes && !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
-  const lean = weather || searching;
+  const patternSearch = !notesAsk && !live.notes && !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
+  const lean = weather || patternSearch;
   if (live.resume && !(weather && live.geo)) return fail("Ask Росен about the weather again.");
-  const [chat, history, memoryDoc, planner, account] = await Promise.all([
+  const historyP = db.query(chatPath, "messages", {
+    orderBy: [{ field: "sequence", direction: "DESCENDING" }],
+    limit: HISTORY_LIMIT,
+    select: ["role", "content", "sequence", "type"],
+  });
+  // 12 Dec 2026: the patterns said no → a tiny model gets a second opinion (≤1.5 s, in parallel with the reads below).
+  // It sees Rosen's last reply too, for follow-ups. Any failure = no search.
+  const routerP: Promise<boolean> =
+    !lean && !notesAsk && !live.notes && !live.resume && !live.answeringPending && shouldAskRouter(content, files.length > 0)
+      ? historyP
+          .then((h) => askSearchRouter(env, content, String(h.find((d) => d.data.role === "assistant")?.data.content || "")))
+          .catch(() => false)
+      : Promise.resolve(false);
+  const [chat, history, memoryDoc, planner, account, routed] = await Promise.all([
     db.get(chatPath),
-    db.query(chatPath, "messages", {
-      orderBy: [{ field: "sequence", direction: "DESCENDING" }],
-      limit: HISTORY_LIMIT,
-      select: ["role", "content", "sequence", "type"],
-    }),
+    historyP,
     lean ? Promise.resolve(null) : db.get(MEMORY_DOC(user.uid), ["items", "paused"]),
     lean ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
     // 4.2w: account personality (two small fields). A failed read just means Classic.
     // 4.3w: the Pro fields come along in the same read (a failed read = free, Classic).
     db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ACTIVE_FIELD]).catch(() => null),
+    routerP,
   ]);
+  const searching = patternSearch || routed;
   if (!chat) return fail("That chat no longer exists.", 404);
   // 📊 a new message from the user (not the weather resume or the question behind the notes card)
   if (!live.resume && !live.answeringPending) countMessage(env, db, user.uid, account ? account.data : undefined);
   const pro = proState(account?.data);
   const lim = pro.limits;
-  if (!lean && lim.history > HISTORY_LIMIT && history.length === HISTORY_LIMIT) {
+  if (!lean && !routed && lim.history > HISTORY_LIMIT && history.length === HISTORY_LIMIT) {
     // 4.3w Rosen Pro: longer chats — read the next older messages too (free users never pay for these reads).
     const lastSeq = Number(history[history.length - 1].data.sequence);
     if (Number.isInteger(lastSeq)) {
@@ -1013,6 +1081,8 @@ async function sendMessage(
     pro.pro,
   );
 
+  // QoL 12 Dec: the saved user message's id goes back in "done" so the browser can offer ✏️ Edit on it.
+  let userMessageId = "";
   let past: HistoryMessage[] = history
     .reverse()
     .filter((d) => (d.data.role === "user" || d.data.role === "assistant") && d.data.type !== "notes_permission")
@@ -1025,7 +1095,7 @@ async function sendMessage(
     // The question was saved when the card was shown; don't send it twice.
     const last = past[past.length - 1];
     if (last?.role === "user" && last.content.trim() === content.trim()) past = past.slice(0, -1);
-  } else await saveMessage(db, chatPath, "user", content, { files });
+  } else userMessageId = await saveMessage(db, chatPath, "user", content, { files });
   let notes = live.notes;
   if (notesAsk) {
     if (chat.data.notes_access === "chat") {
@@ -1033,7 +1103,7 @@ async function sendMessage(
     } else {
       // Ask first. No model call: the reply is the Allow / Deny card, and the question waits on the chat doc.
       const text = wt(live.lang || "en", "notesCard");
-      if (isFirstMessageOf(past) && !live.resume) ctx.waitUntil(generateTitle(db, env, chatPath, content));
+      if (isFirstMessageOf(past) && !live.resume && !live.editing) ctx.waitUntil(generateTitle(db, env, chatPath, content));
       const messageId = await saveMessage(db, chatPath, "assistant", text, { type: "notes_permission" });
       await db.commit([
         {
@@ -1042,7 +1112,7 @@ async function sendMessage(
           currentDocument: { exists: true },
         },
       ]);
-      return ndjson([{ t: text }, { done: true, seconds: 0, messageId, notesPermission: true }]);
+      return ndjson([{ t: text }, { done: true, seconds: 0, messageId, notesPermission: true, ...(userMessageId ? { userMessageId } : {}) }]);
     }
   }
   // 4.3w Pro Phase 2: a chat inside a 📁 project gets the project's instructions (+ memory, open tasks and notes on
@@ -1052,16 +1122,18 @@ async function sendMessage(
       ? await projectContextFor(db, user.uid, chat.data.project_id, { lean: weather, memoryPaused: memoryDoc?.data?.paused === true })
       : null;
   const isFirstMessage = isFirstMessageOf(past);
-  const after = isFirstMessage && !live.resume && !live.answeringPending ? () => generateTitle(db, env, chatPath, content) : undefined;
+  // An edited first message keeps the chat's name (it may have been renamed by hand).
+  const after = isFirstMessage && !live.resume && !live.answeringPending && !live.editing ? () => generateTitle(db, env, chatPath, content) : undefined;
   // The saved reply's id goes back in the final "done" line, so the browser can save ticks / quiz answers on it.
-  const doneExtra: Record<string, unknown> = {};
+  const doneExtra: Record<string, unknown> = userMessageId ? { userMessageId } : {};
   // 4.3w: automatic memory saving after a normal text reply (not weather/search/files/pictures/notes paths).
-  const memoryEligible = !lean && !files.length && !notes && !live.resume && !live.answeringPending && !isImageRequest(content);
+  const memoryEligible = !lean && !routed && !files.length && !notes && !live.resume && !live.answeringPending && !isImageRequest(content);
   const save = async (full: string, seconds: number | null, image?: string, sources?: Source[]) => {
     if (full.trim() || image) doneExtra.messageId = await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image, sources });
     // 4.3w Pro Phase 2: in a project chat (with Pro) new memories go to the project's own memory list.
     const target = project && pro.pro ? { projectPath: PROJECT_DOC(user.uid, project.id), limit: PROJECT_LIMITS.memory } : undefined;
-    if (memoryEligible && full.trim() && !image) ctx.waitUntil(saveMemoriesFrom(db, env, user.uid, content, lim.memory, target));
+    // seconds === null: the reply was cut off (⏹ Stop or an error) — a half answer isn't worth remembering.
+    if (memoryEligible && seconds !== null && full.trim() && !image) ctx.waitUntil(saveMemoriesFrom(db, env, user.uid, content, lim.memory, target));
   };
   if (weather && !live.geo) {
     // Same reply as Streamlit; it's saved like any other answer.
@@ -1069,12 +1141,13 @@ async function sendMessage(
     const text = wt(live.lang || "en", blocked ? "locationBlocked" : "locationNeeded");
     if (after) ctx.waitUntil(after());
     await save(text, 0);
-    return ndjson([{ t: text }, { done: true, seconds: 0, needLocation: true, blocked }]);
+    return ndjson([{ t: text }, { done: true, seconds: 0, needLocation: true, blocked, ...(userMessageId ? { userMessageId } : {}) }]);
   }
   const alreadyChatting = past.some((p) => p.role === "assistant");
   if (searching) {
     const system = searchSystemPrompt({ isAdmin: user.isAdmin, alreadyChatting, tz, personality });
-    return answer(env, ctx, system, past, content, files, save, after, doneExtra, { search: true, lang: live.lang });
+    const res = await answer(env, ctx, system, past, content, files, save, after, doneExtra, { search: true, lang: live.lang });
+    return routed ? withSearchingLine(res) : res;
   }
   const system = systemPrompt({
     isAdmin: user.isAdmin,
@@ -1100,6 +1173,7 @@ interface LiveOpts {
   search?: boolean; // the 🔎 Search button was on
   notes?: NotesContext; // 4.0w: the user just answered the notes card (Normal notes or "denied")
   answeringPending?: boolean; // answering the question that was waiting behind the notes card
+  editing?: boolean; // QoL 12 Dec: re-sending an edited message (no new chat title)
   lang?: WLang; // 4.4w: UI language for fixed texts (Rosen's AI replies still follow the user's language)
 }
 
@@ -1273,7 +1347,8 @@ async function streamReply(
     fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: opts.model || MAIN_MODEL, messages, stream: true, ...extra }),
+      // QoL 12 Dec: include_usage makes Groq send a final usage chunk (choices: []), so 📊 counts chat tokens too.
+      body: JSON.stringify({ model: opts.model || MAIN_MODEL, messages, stream: true, stream_options: { include_usage: true }, ...extra }),
     });
   const groq = await call(opts.extra || {});
 
@@ -1291,7 +1366,9 @@ async function streamReply(
   const pump = async () => {
     let full = "";
     let buffer = "";
-    let tokens = 0; // 📊 Groq puts usage (x_groq.usage) in the last chunk
+    let tokens = 0; // 📊 Groq puts usage (x_groq.usage / usage with include_usage) in the last chunk
+    let counted = false;
+    let saved = false; // onDone runs once, even if the browser leaves while the last line is written
     const reader = groq.body!.getReader();
     try {
       while (true) {
@@ -1319,12 +1396,18 @@ async function streamReply(
         }
       }
       const seconds = Math.round((Date.now() - started) / 100) / 10;
+      counted = true;
       countGroq(env, { usage: { total_tokens: tokens } }); // 📊
+      saved = true;
       await onDone(full, seconds);
       await writer.write(encoder.encode(JSON.stringify({ done: true, seconds, ...extraDone }) + "\n"));
     } catch (err) {
-      console.error("Stream error", err);
-      await onDone(full, null).catch(() => {});
+      // Also lands here when the user taps ⏹ Stop (the browser closes the connection, so writes fail):
+      // stop Groq generating, count what was used, and keep the part of the reply written so far.
+      reader.cancel().catch(() => {});
+      if (!counted) countGroq(env, { usage: { total_tokens: tokens || Math.ceil(full.length / 4) } }); // 📊 estimate when cut short
+      if (!/abort|cancel|disconnect|closed/i.test(String(err))) console.error("Stream error", err);
+      if (!saved) await onDone(full, null).catch(() => {});
       await writer.write(encoder.encode(JSON.stringify({ error: wt(opts.lang || "en", "cutOff") }) + "\n")).catch(() => {});
     } finally {
       await writer.close().catch(() => {});
@@ -1338,6 +1421,33 @@ async function streamReply(
   });
 }
 
+/**
+ * 12 Dec 2026: the router (not the patterns) chose a web search, so the browser couldn't know. A first
+ * {"searching":true} line switches its typing label to "Searching the web…". Errors pass through unchanged.
+ */
+function withSearchingLine(res: Response): Response {
+  if (!res.ok || !res.body || !/ndjson/.test(res.headers.get("content-type") || "")) return res;
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const pump = async () => {
+    try {
+      await writer.write(new TextEncoder().encode(JSON.stringify({ searching: true }) + "\n"));
+      const reader = res.body!.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await writer.write(value);
+      }
+    } catch {
+      /* the browser went away (⏹ Stop): the original stream notices on its own */
+    } finally {
+      await writer.close().catch(() => {});
+    }
+  };
+  void pump();
+  return new Response(readable, { status: res.status, headers: res.headers });
+}
+
 /** Guest chat: nothing is saved; the browser sends the recent turns. */
 async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: Record<string, any>, lang: WLang = "en") {
   const uploads = cleanUploads(body.files);
@@ -1349,7 +1459,7 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
   const wantsImage = !uploads.files.length && isImageRequest(content);
   const forceSearch = body.search === true;
   const weather = !forceSearch && isWeatherQuestion(content, uploads.files.length > 0);
-  const searching = !weather && !uploads.files.length && !wantsImage && (forceSearch || isSearchQuestion(content, false));
+  const patternSearch = !weather && !uploads.files.length && !wantsImage && (forceSearch || isSearchQuestion(content, false));
   const geo = cleanGeo(body.geo);
   const resume = body.resume === true;
   if (resume && !(weather && geo)) return fail("Ask Росен about the weather again.");
@@ -1372,6 +1482,12 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
     .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 8000) }));
   if (resume) past = dropLocationReply(past, content);
   if (weather) past = past.slice(-LEAN_HISTORY_LIMIT);
+  // 12 Dec 2026: same second opinion as signed-in chats (guests' small talk and short messages never get here).
+  const routed =
+    !patternSearch && !weather && !resume && !wantsImage && shouldAskRouter(content, uploads.files.length > 0)
+      ? await askSearchRouter(env, content, [...past].reverse().find((m) => m.role === "assistant")?.content || "").catch(() => false)
+      : false;
+  const searching = patternSearch || routed;
   // 4.2w: guests pick presets only (no custom text); anything else is Classic.
   const personality: Personality = { id: isPresetId(body.personality) ? body.personality : "classic" };
   if (searching) {
@@ -1381,7 +1497,8 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
       tz: typeof body.tz === "string" ? body.tz : undefined,
       personality,
     });
-    return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { search: true, lang });
+    const res = await answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { search: true, lang });
+    return routed ? withSearchingLine(res) : res;
   }
   const system = systemPrompt({
     isAdmin: false,

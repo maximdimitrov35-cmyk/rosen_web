@@ -117,6 +117,23 @@ const chat: Shape<typeof en> = {
   moreOptions: "Plus d'options",
   menuSearchOn: "Recherche web : activée",
   menuVoice: "Message vocal",
+  // QoL 12 Dec
+  copyCode: "Copier",
+  copied: "Copié",
+  copyFailed: "Impossible de copier.",
+  copyReply: "Copier la réponse",
+  networkError: "Tu es hors ligne ou la connexion a coupé. Vérifie ton internet et réessaie.",
+  searchChats: "Chercher dans les chats…",
+  noChatsMatch: "Aucun chat trouvé.",
+  offline: "Tu es hors ligne. Росен remarchera dès que tu seras reconnecté.",
+  backOnline: "De retour en ligne.",
+  editMessage: "Modifier le message",
+  editHint: "Росен répondra à nouveau à partir d’ici. Les messages suivants de ce chat seront remplacés.",
+  editSend: "Envoyer",
+  stoppedNote: "⏹ Arrêté",
+  jumpToBottom: "Aller au dernier message",
+  stopGenerating: "Arrêter la réponse",
+  stopGeneratingTitle: "Arrêter la réponse (Échap)",
 };
 
 export default chat;

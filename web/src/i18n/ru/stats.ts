@@ -20,6 +20,8 @@ const stats: Shape<typeof en> = {
   images: "Создано картинок",
   automationRuns: "Запуски автоматизаций",
   emails: "Отправлено писем",
+  routerChecks: "Проверки автопоиска",
+  routerSub: "{yes} отправлено в поиск · {tokens} токенов (отдельно ~200K в день)",
   proUsers: "Pro-пользователи сейчас",
   proSplit: "💳 Stripe {stripe} · 🛡️ Админ {admin}",
   proExpired: { one: "+{n} ещё отмечен как Pro, но истёк", few: "+{n} ещё отмечены как Pro, но истекли", many: "+{n} ещё отмечены как Pro, но истекли", other: "+{n} ещё отмечены как Pro, но истекли" },

@@ -14,7 +14,10 @@ export type StatKey =
   | "searches"
   | "images"
   | "automation_runs"
-  | "emails";
+  | "emails"
+  | "router_calls"
+  | "router_searches"
+  | "router_tokens";
 
 export const STATS_TZ = "America/New_York";
 

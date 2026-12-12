@@ -156,6 +156,23 @@ const chat: Shape<typeof en> = {
   moreOptions: "Больше опций",
   menuSearchOn: "Поиск в интернете: вкл.",
   menuVoice: "Голосовое сообщение",
+  // QoL 12 Dec
+  copyCode: "Копировать",
+  copied: "Скопировано",
+  copyFailed: "Не получилось скопировать.",
+  copyReply: "Копировать ответ",
+  networkError: "Ты офлайн или связь оборвалась. Проверь интернет и попробуй ещё раз.",
+  searchChats: "Поиск по чатам…",
+  noChatsMatch: "Таких чатов нет.",
+  offline: "Ты офлайн. Росен снова заработает, когда появится связь.",
+  backOnline: "Снова онлайн.",
+  editMessage: "Изменить сообщение",
+  editHint: "Росен ответит заново с этого места. Следующие сообщения в этом чате будут заменены.",
+  editSend: "Отправить",
+  stoppedNote: "⏹ Остановлено",
+  jumpToBottom: "К последнему сообщению",
+  stopGenerating: "Остановить ответ",
+  stopGeneratingTitle: "Остановить ответ (Esc)",
 };
 
 export default chat;

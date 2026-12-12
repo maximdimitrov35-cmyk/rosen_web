@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import {
@@ -8,6 +8,7 @@ import {
   type NotesChoice,
   MAX_IMAGES,
   api,
+  editMessage,
   loadSavedAttachments,
   loadSavedImage,
   pickVersion,
@@ -24,11 +25,12 @@ import {
 import { isSearchQuestion, isWeatherQuestion, looksLikeImageRequest } from "../worker/detect";
 import { askPosition, silentPosition, type Coords, type GeoState } from "./geo";
 import type { Guest, Me } from "./App";
-import UpdateLogPage from "./UpdateLogPage";
-import AdminPage from "./AdminPage";
-import TasksPage from "./TasksPage";
-import CalendarPage from "./CalendarPage";
-import VaultPage from "./VaultPage";
+// QoL 12 Dec: pages that aren't needed for the first screen load only when they're opened (smaller first download).
+const UpdateLogPage = lazy(() => import("./UpdateLogPage"));
+const AdminPage = lazy(() => import("./AdminPage"));
+const TasksPage = lazy(() => import("./TasksPage"));
+const CalendarPage = lazy(() => import("./CalendarPage"));
+const VaultPage = lazy(() => import("./VaultPage"));
 import RichReply from "./RichReply";
 import SpeakButton from "./Speak";
 import Guide, { guestGuideSeen, markGuestGuideSeen } from "./Guide";
@@ -42,15 +44,17 @@ import type { PersonalityId } from "./personality";
 import { useChatTranslation, useTitleTranslation, type Tr } from "./useChatTranslation";
 import type { TLang } from "./translateText";
 import { t, useT, type TKey } from "./i18n";
-import MemoryPage from "./MemoryPage";
+const MemoryPage = lazy(() => import("./MemoryPage"));
 import { ProBadge, ProLock, usePro, useUpsell } from "./ProBits";
 import { FREE_LIMITS, canRegenerate, pinnedFirst } from "./pro";
-import ProjectsPage from "./ProjectsPage";
+const ProjectsPage = lazy(() => import("./ProjectsPage"));
 import { ErrorBoundary } from "./ErrorBoundary";
-import AutomationsPage from "./AutomationsPage"; // 4.3w Pro Phase 3: 🤖 Automations
+const AutomationsPage = lazy(() => import("./AutomationsPage")); // 4.3w Pro Phase 3: 🤖 Automations
 import { ProjectChip, ProjectCommandsBar, ProjectsSection } from "./ProjectBits";
 import type { Project, ProjectCommand } from "./projects";
-import { TemplatesDialog, type TemplatesLoad } from "./TemplatesDialog";
+import type { TemplatesLoad } from "./TemplatesDialog";
+const TemplatesDialog = lazy(() => import("./TemplatesDialog").then((m) => ({ default: m.TemplatesDialog })));
+import { parseReply } from "./blocks";
 import type { Template } from "./templates";
 
 interface Chat {
@@ -109,6 +113,7 @@ interface Message {
   tr?: Tr; // 4.4w fixes: cached translation into the app language (from the server)
   versions?: number; // 4.3w Rosen Pro: regenerated versions of this reply (≥ 2 when present)
   version?: number; // which version is shown (0-based)
+  stopped?: boolean; // QoL 12 Dec: ⏹ Stop generating cut this reply short
 }
 
 
@@ -140,8 +145,86 @@ marked.setOptions({ breaks: true, gfm: true });
 
 function renderMarkdown(text: string) {
   // Interactive [[ROSEN_…]] blocks are pulled out first by <RichReply>; only plain text reaches here.
-  return { __html: DOMPurify.sanitize(marked.parse(text || "") as string) };
+  // QoL 12 Dec: every code block gets a 📋 Copy button (added after sanitising; clicks are handled on .messages).
+  const label = t("chat.copyCode").replace(/[<>&"]/g, "");
+  const html = DOMPurify.sanitize(marked.parse(text || "") as string).replace(
+    /<pre>/g,
+    `<div class="code-wrap"><button type="button" class="code-copy" aria-label="${label}" title="${label}">${label}</button><pre>`,
+  ).replace(/<\/pre>/g, "</pre></div>");
+  return { __html: html };
 }
+
+/** QoL 12 Dec: the text a 📋 Copy on a reply puts on the clipboard (interactive blocks left out). */
+export function copyableText(content: string): string {
+  const text = parseReply(content)
+    .map((seg) => (seg.type === "text" ? seg.text : ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return text || String(content || "").trim();
+}
+
+/** Clipboard with a fallback for older browsers / non-secure pages. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through */
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// ---- QoL 12 Dec: unsent drafts survive switching chats and refreshing (this browser only) ----
+const DRAFT_MAX = 10000;
+export const draftKey = (uid: string, chatId: string | null) => `rosen_draft:${uid || "guest"}:${chatId || "new"}`;
+export function loadDraft(uid: string, chatId: string | null): string {
+  try {
+    return localStorage.getItem(draftKey(uid, chatId)) || "";
+  } catch {
+    return "";
+  }
+}
+export function saveDraft(uid: string, chatId: string | null, text: string) {
+  try {
+    const key = draftKey(uid, chatId);
+    if (text.trim()) localStorage.setItem(key, text.slice(0, DRAFT_MAX));
+    else localStorage.removeItem(key);
+  } catch {
+    /* storage full or blocked: drafts just aren't kept */
+  }
+}
+const isAbort = (e: any, signal?: AbortSignal) => Boolean(signal?.aborted) || e?.name === "AbortError";
+/** A failed fetch while offline shows a friendly line instead of "Failed to fetch". */
+const friendlyError = (e: any) =>
+  (typeof navigator !== "undefined" && navigator.onLine === false) || (e instanceof TypeError && /fetch|network|load failed/i.test(String(e.message)))
+    ? t("chat.networkError")
+    : e?.message || t("common.somethingWrong");
+/** Phones/tablets (no mouse): PC shortcuts like ↑-to-edit stay off. Touchscreen laptops with a mouse still get them. */
+const isTouch = () => {
+  if (typeof window === "undefined") return false;
+  try {
+    if (typeof window.matchMedia === "function") return window.matchMedia("(hover: none)").matches;
+  } catch {
+    /* fall back */
+  }
+  return "ontouchstart" in window;
+};
 
 const SUGGESTIONS: TKey[] = ["chat.sugSchool", "chat.sugWeek", "chat.sugSpace", "chat.sugEmail"];
 
@@ -182,8 +265,18 @@ export default function ChatApp({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
-  const [input, setInput] = useState("");
+  const draftUid = guest ? "guest" : me.uid;
+  const [input, setInput] = useState(() => loadDraft(draftUid, null));
   const [sending, setSending] = useState(false);
+  // QoL 12 Dec: ⏹ Stop generating, ✏️ edit, 🔍 chat search, offline notice, scroll-to-bottom.
+  const abortRef = useRef<AbortController | null>(null);
+  const [streaming, setStreaming] = useState(false); // a reply is coming in and can be stopped
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [chatQuery, setChatQuery] = useState("");
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  const [backOnline, setBackOnline] = useState(false);
+  const [showJump, setShowJump] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [searchOn, setSearchOn] = useState(false); // 🔎 stays on until tapped off, like ChatGPT
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -228,6 +321,62 @@ export default function ChatApp({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
+  const activeIdRef = useRef<string | null>(null);
+  activeIdRef.current = activeId;
+  const sendingRef = useRef(false);
+  sendingRef.current = sending;
+  const chatsRef = useRef<Chat[]>([]);
+  chatsRef.current = chats;
+
+  // ---- QoL 12 Dec: opened chats are kept in page memory, so switching back doesn't read every message again ----
+  // An entry is used only while the chat's updated_at (from the chat list) is unchanged and it has no 🤖 unread
+  // result; anything newer (another device, an automation) is read again. At most 12 chats are kept.
+  const msgCache = useRef(new Map<string, { stamp: string | null; lang: string | null; messages: Message[] }>());
+  const cacheMessages = (id: string, msgs: Message[], lang: string | null, stamp?: string | null) => {
+    const c = msgCache.current;
+    const prev = c.get(id);
+    c.delete(id);
+    c.set(id, { stamp: stamp !== undefined ? stamp : prev?.stamp ?? null, lang, messages: msgs });
+    while (c.size > 12) c.delete(c.keys().next().value as string);
+  };
+
+  // ---- QoL 12 Dec: drafts (per chat, this browser) ----
+  useEffect(() => {
+    saveDraft(draftUid, activeId === "guest" ? null : activeId, input);
+  }, [input, activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const restoreDraft = (id: string | null) => {
+    const text = loadDraft(draftUid, id);
+    setInput(text);
+    setTimeout(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.style.height = "auto";
+      if (text) el.style.height = Math.min(el.scrollHeight, 200) + "px";
+    }, 0);
+  };
+
+  // ---- QoL 12 Dec: offline / back online ----
+  useEffect(() => {
+    let timer: number | undefined;
+    const off = () => {
+      setOnline(false);
+      setBackOnline(false);
+    };
+    const on = () => {
+      setOnline(true);
+      setBackOnline(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setBackOnline(false), 3000);
+      if (!isGuest) refreshChats();
+    };
+    window.addEventListener("offline", off);
+    window.addEventListener("online", on);
+    return () => {
+      window.removeEventListener("offline", off);
+      window.removeEventListener("online", on);
+      window.clearTimeout(timer);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- Weather: location only from the browser's permission, kept in memory ----
   const coordsRef = useRef<Coords | null>(null);
@@ -403,7 +552,12 @@ export default function ChatApp({
   }, [view]);
   useEffect(() => {
     if (isGuest) return;
-    const onVis = () => document.visibilityState === "visible" && refreshChats();
+    // QoL 12 Dec: only after the tab was away for over a minute (a quick tab switch no longer reads the whole list).
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 60_000) refreshChats();
+    };
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
@@ -547,13 +701,58 @@ export default function ChatApp({
     send(c.prompt, { fastAsk: true });
   }
 
-  // Scroll to the bottom only when a message is added or a reply is streaming in.
-  // Ticking a checklist / answering a quiz only changes `ui`, so it no longer jumps the page.
+  // ---- QoL 12 Dec (Max): keep the view at the TOP of the latest reply ----
+  // When a reply arrives (or a chat opens on a saved reply) the page no longer jumps to the reply's bottom.
+  // The view follows a new reply only until the reply's top (with the end of your question just above it)
+  // reaches the top of the screen; after that it stays put and you scroll yourself (or tap ↓).
+  // Ticking a checklist / answering a quiz only changes `ui`, so it never moves the page.
+  const autoScroll = useRef(true); // off once the user scrolls by hand, back on when they send or open a chat
+  const ownScroll = useRef(false);
   const last = messages[messages.length - 1];
   const scrollKey = `${messages.length}:${last?.id ?? ""}:${last?.content.length ?? 0}:${last?.image ? 1 : 0}`;
+  function anchorTop(box: HTMLElement): number | null {
+    const msgs = messagesRef.current;
+    let i = msgs.length - 1;
+    if (i < 0 || msgs[i].role !== "assistant") return null; // last is your own message → just show the bottom
+    const reply = box.querySelector<HTMLElement>(`[data-mid="${msgs[i].id}"]`);
+    if (!reply) return null;
+    const boxTop = box.getBoundingClientRect().top;
+    const y = (el: HTMLElement) => el.getBoundingClientRect().top - boxTop + box.scrollTop;
+    let top = y(reply) - 12;
+    const prev = msgs[i - 1];
+    const asked = prev?.role === "user" ? box.querySelector<HTMLElement>(`[data-mid="${prev.id}"]`) : null;
+    if (asked) top = Math.max(y(asked) - 12, top - box.clientHeight * 0.3); // keep (the end of) your question in view
+    return Math.max(0, top);
+  }
+  function placeView() {
+    const box = messagesBoxRef.current;
+    if (!box || !autoScroll.current) return;
+    const bottom = box.scrollHeight - box.clientHeight;
+    const anchor = anchorTop(box);
+    const target = anchor === null ? bottom : Math.min(bottom, anchor);
+    if (Math.abs(box.scrollTop - target) < 2) return;
+    ownScroll.current = true;
+    box.scrollTop = target;
+  }
+  useLayoutEffect(placeView, [scrollKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pictures and saved files load a moment later and change heights: place the view again while it's ours.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [scrollKey]);
+    const box = messagesBoxRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => placeView());
+    box.querySelectorAll(".msg").forEach((el) => ro.observe(el));
+    return () => ro.disconnect();
+  }, [messages.length, activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  function jumpToBottom() {
+    const box = messagesBoxRef.current;
+    if (!box) return;
+    autoScroll.current = false;
+    box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+  }
+  // Hand scrolling (wheel, touch, keys, scrollbar) stops the view from moving on its own.
+  const stopAuto = () => {
+    autoScroll.current = false;
+  };
 
   // ---- 4.4w fixes: automatic translation of the open chat and of chat titles ----
   const [trLang, setTrLang] = useState<TLang | null>(null); // language the messages' cached translations were loaded for
@@ -587,7 +786,10 @@ export default function ChatApp({
   const messagesBoxRef = useRef<HTMLDivElement>(null);
   function onMessagesScroll() {
     const el = messagesBoxRef.current;
-    if (el && el.scrollTop < 200) tx.loadOlder();
+    if (!el) return;
+    if (el.scrollTop < 200) tx.loadOlder();
+    if (ownScroll.current) ownScroll.current = false;
+    setShowJump(el.scrollHeight - el.clientHeight - el.scrollTop > 320);
   }
 
   async function openChat(id: string) {
@@ -602,22 +804,67 @@ export default function ChatApp({
       setChats((cs) => cs.map((c) => (c.id === id ? { ...c, unread: undefined } : c)));
       api(`/api/chats/${id}/read`, { method: "PUT" }).catch(() => {});
     }
+    setEditing(null);
+    autoScroll.current = true;
+    if (id !== activeIdRef.current) restoreDraft(id);
+    const listed = chats.find((c) => c.id === id);
+    const hit = msgCache.current.get(id);
+    if (hit && listed && !listed.unread && hit.stamp === (listed.updated_at ?? null) && hit.lang === lang) {
+      // QoL 12 Dec: nothing changed since it was last open: no Firestore reads.
+      setMessagesLoading(false);
+      setMessages(hit.messages);
+      setTrLang(lang as TLang);
+      return;
+    }
     setMessagesLoading(true);
     setMessages([]);
     try {
       const loadLang = lang;
       const data = await api<{ messages: (Message & { ui_state?: UiState })[] }>(`/api/chats/${id}/messages`);
-      setMessages(data.messages.map(({ ui_state, ...m }) => ({ ...m, savedId: m.id, ui: ui_state || {} })));
+      const loaded = data.messages.map(({ ui_state, ...m }) => ({ ...m, savedId: m.id, ui: ui_state || {} }));
+      cacheMessages(id, loaded, loadLang, listed?.updated_at ?? null);
+      if (activeIdRef.current !== id) return; // switched to another chat while this one loaded
+      setMessages(loaded);
       setTrLang(loadLang as TLang);
     } catch (e: any) {
-      setError(e.message);
+      setError(friendlyError(e));
     } finally {
-      setMessagesLoading(false);
+      if (activeIdRef.current === id) setMessagesLoading(false);
     }
   }
 
+  /** Re-reads the open chat from the server (after ⏹ Stop or a failed edit), keeping what the server saved. */
+  async function syncFromServer(chatId: string) {
+    if (activeIdRef.current !== chatId || sendingRef.current) return;
+    try {
+      const data = await api<{ messages: (Message & { ui_state?: UiState })[] }>(`/api/chats/${chatId}/messages`);
+      if (activeIdRef.current !== chatId || sendingRef.current) return;
+      const loaded = data.messages.map(({ ui_state, ...m }) => ({ ...m, savedId: m.id, ui: ui_state || {} }));
+      const shown = messagesRef.current;
+      // Keep the "stopped" note on the last reply if it's the same one.
+      const lastShown = shown[shown.length - 1];
+      const lastLoaded = loaded[loaded.length - 1];
+      if (lastShown?.stopped && lastLoaded?.role === "assistant") lastLoaded.stopped = true;
+      for (const m of loaded) liveIds.current.add(m.id); // already in the user's language
+      setMessages(loaded);
+      setTrLang(lang as TLang);
+    } catch {
+      /* the chat shows what it had; reopening it reads it again */
+    }
+  }
+
+  // QoL 12 Dec: the open chat's cache entry follows what's on screen (ticks, new replies, edits).
+  useEffect(() => {
+    if (isGuest || !activeId || activeId === "guest" || messagesLoading || sending) return;
+    if (messages.some((m) => m.streaming)) return;
+    cacheMessages(activeId, messages, trLang);
+  }, [messages, sending, messagesLoading]); // eslint-disable-line react-hooks/exhaustive-deps
+
   function newChat() {
     if (isGuest && sending) return;
+    if (activeIdRef.current !== null || view !== "chat") restoreDraft(null);
+    setEditing(null);
+    autoScroll.current = true;
     setView("chat");
     setNewChatProject(null);
     setActiveId(null);
@@ -664,10 +911,41 @@ export default function ChatApp({
     inputRef.current?.focus();
   }
 
-  const replyHandlers = (replyId: string) => ({
+  const replyHandlers = (replyId: string, signal?: AbortSignal) => ({
     onDelta: (delta: string) => setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, content: msg.content + delta } : msg))),
     onImage: (img: string) => setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, image: img, type: "image" } : msg))),
+    // 12 Dec: Rosen's search router chose a web search (the patterns here didn't): show "Searching the web…".
+    onSearching: () =>
+      setMessages((m) => m.map((msg) => (msg.id === replyId && msg.streaming && !msg.content ? { ...msg, reading: t("chat.searchingWeb") } : msg))),
+    ...(signal ? { signal } : {}),
   });
+
+  // ---- QoL 12 Dec: ⏹ Stop generating ----
+  /** A new stoppable reply: returns its signal. */
+  function startStream(): AbortSignal {
+    abortRef.current?.abort();
+    const ctl = new AbortController();
+    abortRef.current = ctl;
+    setStreaming(true);
+    return ctl.signal;
+  }
+  function endStream(signal: AbortSignal) {
+    if (abortRef.current?.signal === signal) {
+      abortRef.current = null;
+      setStreaming(false);
+    }
+  }
+  function stopGenerating() {
+    abortRef.current?.abort();
+  }
+  /** After ⏹: keep what arrived (an empty reply is dropped) and mark it "stopped". */
+  function markStopped(replyId: string) {
+    setMessages((m) =>
+      m
+        .filter((msg) => !(msg.id === replyId && !msg.content && !msg.image))
+        .map((msg) => (msg.id === replyId ? { ...msg, streaming: false, reading: undefined, stopped: true } : msg.streaming ? { ...msg, streaming: false } : msg)),
+    );
+  }
   const finishReply = (replyId: string, caption?: string, sources?: ReplyDone["sources"], savedId?: string) =>
     setMessages((m) =>
       m.map((msg) =>
@@ -739,14 +1017,20 @@ export default function ChatApp({
     if (!content) content = t("chat.analyzeFiles");
     setError("");
     setSending(true);
+    setEditing(null);
+    autoScroll.current = true;
     setTranscriptShown(false);
     if (text === undefined) {
       setInput("");
+      saveDraft(draftUid, activeId === "guest" ? null : activeId, ""); // sent → this chat's draft is done
       setPending([]);
       if (inputRef.current) inputRef.current.style.height = "auto";
     }
     if (guest) return sendAsGuest(content, files, opts.fastAsk);
     let chatId = activeId;
+    const wasNew = !chatId;
+    const signal = startStream();
+    let replyId = "";
     try {
       if (!chatId) {
         // 4.3w Pro Phase 2: a chat started from a project page goes into that project (the Worker checks Pro).
@@ -761,26 +1045,97 @@ export default function ChatApp({
         setChats((c) => [{ id: created.id, title: "New Chat", updated_at: new Date().toISOString(), ...(inProject ? { project_id: inProject } : {}) }, ...c]);
       }
       const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
-      const replyId = `a-${Date.now()}`;
+      replyId = `a-${Date.now()}`;
       const live = await liveInfo(content, files);
       liveIds.current.add(userMsg.id).add(replyId);
       setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
-      const done = await sendMessage(chatId, content, files, replyHandlers(replyId), live);
+      const done = await sendMessage(chatId, content, files, replyHandlers(replyId, signal), live);
       finishReply(replyId, done.caption, done.sources, done.messageId);
+      if (done.userMessageId) setMessages((m) => m.map((msg) => (msg.id === userMsg.id ? { ...msg, savedId: done.userMessageId } : msg)));
       if (done.notesPermission) setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, type: "notes_permission" } : msg)));
       flushWaitingUi(replyId, done.messageId);
       const resumeChat = chatId;
       if (done.needLocation) setTimeout(() => afterReply(done, content, resumeChat), 0);
-      // Pick up the generated title (made in the background on the first message).
-      setTimeout(refreshChats, 1500);
+      if (wasNew) {
+        // Pick up the generated title (made in the background on the first message).
+        setTimeout(() => {
+          refreshChats().then(() => {
+            if (chatsRef.current.find((c) => c.id === chatId)?.title === DEFAULT_TITLE) setTimeout(refreshChats, 4000);
+          });
+        }, 1500);
+      } else {
+        // QoL 12 Dec: no full list reload after every message (up to 50 reads): just move this chat to the top.
+        const id = chatId;
+        setChats((cs) => {
+          const i = cs.findIndex((c) => c.id === id);
+          return i <= 0 ? cs : [cs[i], ...cs.slice(0, i), ...cs.slice(i + 1)];
+        });
+      }
     } catch (e: any) {
+      if (isAbort(e, signal)) {
+        if (replyId) markStopped(replyId);
+        const id = chatId;
+        if (id) setTimeout(() => syncFromServer(id), 2000); // pick up the saved ids (and the part the server kept)
+        return;
+      }
       setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
-      setError(e.message);
+      setError(friendlyError(e));
       if (!activeId && !chatId && !opts.fastAsk) {
         setInput(content);
         setPending(files);
       }
     } finally {
+      endStream(signal);
+      setSending(false);
+    }
+  }
+
+  // ---- QoL 12 Dec: ✏️ edit one of your messages and send it again ----
+  // Everything after it is replaced (Rosen answers again from there), incl. any ‹ 1/2 › versions of later replies.
+  const canEdit = (m: Message) => m.role === "user" && !m.files?.length && !m.attachments && (isGuest || Boolean(m.savedId));
+  function lastEditable(): Message | undefined {
+    return [...messagesRef.current].reverse().find((m) => m.role === "user");
+  }
+  async function submitEdit(m: Message, text: string) {
+    const content = text.trim();
+    if (!content || sending || preparing) return;
+    if (content === m.content.trim()) return setEditing(null);
+    const idx = messagesRef.current.findIndex((x) => x.id === m.id);
+    if (idx < 0) return setEditing(null);
+    const base = messagesRef.current.slice(0, idx);
+    setEditing(null);
+    setError("");
+    setSending(true);
+    autoScroll.current = true;
+    if (isGuest) return sendAsGuest(content, [], true, base);
+    const chatId = activeId;
+    if (!chatId || !m.savedId) {
+      setSending(false);
+      return;
+    }
+    const signal = startStream();
+    const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content };
+    const replyId = `a-${Date.now()}`;
+    liveIds.current.add(userMsg.id).add(replyId);
+    setMessages([...base, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, [], searchOn) }]);
+    try {
+      const live = await liveInfo(content, []);
+      const done = await editMessage(chatId, m.savedId, content, replyHandlers(replyId, signal), live);
+      finishReply(replyId, done.caption, done.sources, done.messageId);
+      if (done.notesPermission) setMessages((ms) => ms.map((x) => (x.id === replyId ? { ...x, type: "notes_permission" } : x)));
+      if (done.userMessageId) setMessages((ms) => ms.map((x) => (x.id === userMsg.id ? { ...x, savedId: done.userMessageId } : x)));
+      flushWaitingUi(replyId, done.messageId);
+      if (done.needLocation) setTimeout(() => afterReply(done, content, chatId), 0);
+    } catch (e: any) {
+      if (isAbort(e, signal)) markStopped(replyId);
+      else {
+        setMessages((ms) => ms.filter((x) => !(x.streaming && !x.content)).map((x) => ({ ...x, streaming: false })));
+        setError(friendlyError(e));
+      }
+      // The server may already have replaced the old messages: show what it actually has.
+      setTimeout(() => syncFromServer(chatId), isAbort(e, signal) ? 2000 : 400);
+    } finally {
+      endStream(signal);
       setSending(false);
     }
   }
@@ -797,39 +1152,53 @@ export default function ChatApp({
     const replyId = `a-${Date.now()}`;
     liveIds.current.add(replyId);
     setMessages((all) => [...all, { id: replyId, role: "assistant", content: "", streaming: true, reading: choice === "deny" ? "" : t("chat.readingNotes") }]);
+    autoScroll.current = true;
+    const signal = startStream();
     try {
-      const done = await answerNotesCard(chatId, savedId, choice, replyHandlers(replyId));
+      const done = await answerNotesCard(chatId, savedId, choice, replyHandlers(replyId, signal));
       finishReply(replyId, done.caption, done.sources, done.messageId);
       flushWaitingUi(replyId, done.messageId);
     } catch (e: any) {
+      if (isAbort(e, signal)) {
+        markStopped(replyId);
+        setTimeout(() => syncFromServer(chatId), 2000);
+        return;
+      }
       setMessages((all) => all.filter((x) => !(x.streaming && !x.content)).map((x) => ({ ...x, streaming: false })));
       if (e.data?.answered) setMessages((all) => all.map((x) => (x.id === m.id ? { ...x, ui: { ...(x.ui || {}), notes: "expired" } } : x)));
       else setMessages((all) => all.map((x) => (x.id === m.id ? { ...x, ui: { ...(x.ui || {}), notes: "" } } : x)));
-      setError(e.message);
+      setError(friendlyError(e));
     } finally {
+      endStream(signal);
       setSending(false);
     }
   }
 
-  async function sendAsGuest(content: string, files: Upload[], fastAsk = false) {
-    const history = messages.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
+  /** Guests: nothing is saved; `base` = the messages to continue from (✏️ edit cuts the chat there). */
+  async function sendAsGuest(content: string, files: Upload[], fastAsk = false, base?: Message[]) {
+    const from = base ?? messagesRef.current;
+    const history = from.filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }));
     const replyId = `a-${Date.now()}`;
     const live = await liveInfo(content, files);
-    setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content, files }, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
+    const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
+    const reply: Message = { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) };
+    setMessages((m) => [...(base ?? m), userMsg, reply]);
     setActiveId("guest");
+    const signal = startStream();
     try {
-      const done = await sendGuestMessage(guest!.token, history, content, files, replyHandlers(replyId), live);
+      const done = await sendGuestMessage(guest!.token, history, content, files, replyHandlers(replyId, signal), live);
       finishReply(replyId, done.caption, done.sources);
       if (done.usage) onGuestUpdate?.({ ...guest!, usage: done.usage });
       if (done.needLocation) setTimeout(() => afterReply(done, content, null), 0);
     } catch (e: any) {
+      if (isAbort(e, signal)) return markStopped(replyId);
       setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
       if (e.status === 401) {
         onGuestUpdate?.(null);
         return;
       }
       if (e.data?.usage) onGuestUpdate?.({ ...guest!, usage: e.data.usage });
-      setError(e.message);
+      setError(friendlyError(e));
       setMessages((m) => (m.length && m[m.length - 1].role === "user" && m[m.length - 1].content === content ? m.slice(0, -1) : m));
       if (!fastAsk) {
         // A FastAsk tap never puts its prompt in the message box (Max, 9 Dec), not even after an error.
@@ -837,6 +1206,7 @@ export default function ChatApp({
         setPending(files);
       }
     } finally {
+      endStream(signal);
       setSending(false);
     }
   }
@@ -866,13 +1236,22 @@ export default function ChatApp({
     setSending(true);
     liveIds.current.add(id); // the new version is already in the user's language
     setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, content: "", streaming: true, ui: {}, tr: undefined } : x)));
+    autoScroll.current = true;
+    const signal = startStream();
     try {
-      const done = await regenerateMessage(chatId, m.savedId, replyHandlers(id));
+      const done = await regenerateMessage(chatId, m.savedId, replyHandlers(id, signal));
       setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, streaming: false, versions: done.versions ?? x.versions, version: done.version ?? x.version } : x)));
     } catch (e: any) {
+      if (isAbort(e, signal)) {
+        // Stopped before any text: the old version stays. Otherwise keep the part that arrived.
+        setMessages((ms) => ms.map((x) => (x.id === id ? (x.content ? { ...x, streaming: false, stopped: true } : { ...x, ...prev, streaming: false }) : x)));
+        setTimeout(() => syncFromServer(chatId), 2000);
+        return;
+      }
       setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, ...prev, streaming: false } : x)));
-      setError(e.message);
+      setError(friendlyError(e));
     } finally {
+      endStream(signal);
       setSending(false);
     }
   }
@@ -909,6 +1288,8 @@ export default function ChatApp({
     setConfirmDelete(null);
     setMenuFor(null);
     setChats((c) => c.filter((ch) => ch.id !== id));
+    msgCache.current.delete(id);
+    saveDraft(draftUid, id, "");
     if (activeId === id) newChat();
     try {
       await api(`/api/chats/${id}`, { method: "DELETE" });
@@ -917,6 +1298,59 @@ export default function ChatApp({
       refreshChats();
     }
   }
+
+  // ---- QoL 12 Dec: PC keyboard shortcuts — Ctrl/⌘+K new chat · Esc stop generating · ↑ (empty box) edit last message ----
+  const keysRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keysRef.current = (e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (!(isGuest && sending)) newChat();
+      return;
+    }
+    if (e.key === "Escape" && streaming && !e.defaultPrevented) {
+      // Not while a dialog, menu or an edit box is open (Esc closes those first).
+      if (guideOpen || tplOpen || faOpen || zoom || moreOpen || editing || renaming || menuFor) return;
+      e.preventDefault();
+      stopGenerating();
+    }
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keysRef.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // 📋 Copy on code blocks (the buttons are inside the rendered Markdown, so one click handler on the list).
+  function onMessagesClick(e: ReactMouseEvent) {
+    const btn = (e.target as HTMLElement).closest?.(".code-copy") as HTMLButtonElement | null;
+    if (!btn) return;
+    const code = btn.parentElement?.querySelector("pre")?.textContent || "";
+    copyText(code).then((ok) => {
+      btn.textContent = ok ? t("chat.copied") : t("chat.copyFailed");
+      btn.classList.toggle("done", ok);
+      window.setTimeout(() => {
+        btn.textContent = t("chat.copyCode");
+        btn.classList.remove("done");
+      }, 1600);
+    });
+  }
+  function copyReply(m: Message) {
+    copyText(copyableText(tx.textFor(m))).then((ok) => {
+      if (!ok) return setError(t("chat.copyFailed"));
+      setCopiedId(m.id);
+      window.setTimeout(() => setCopiedId((c) => (c === m.id ? null : c)), 1600);
+    });
+  }
+
+  // 🔍 Chat search: titles, plus the text of chats already opened in this session (no extra Firestore reads).
+  const q = chatQuery.trim().toLocaleLowerCase();
+  const matchesQuery = (c: Chat) => {
+    if (!q) return true;
+    if (`${chatTitle(c) || ""} ${c.title || ""}`.toLocaleLowerCase().includes(q)) return true;
+    const cached = c.id === activeId ? messages : msgCache.current.get(c.id)?.messages;
+    return Boolean(cached?.some((m) => m.content.toLocaleLowerCase().includes(q)));
+  };
+  const shownChats = [...chats].sort(pinnedFirst).filter(matchesQuery);
 
   const firstName = (me.name || me.email).split(/[ @]/)[0];
   const initials = (me.name || me.email).split(/[ @.]/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join("");
@@ -1020,10 +1454,24 @@ export default function ChatApp({
         <div className="section-label">{t("chat.chatsLabel")} <span className="count" translate="no" key={`count-${chats.length}`}>{`${chats.length}/${maxChats}`}</span></div>
           {!pro && chats.length > maxChats && <p className="muted small pad pro-note">{t("pro.overLimit", { n: maxChats })}</p>}
           {!pro && chats.length === maxChats && <ProLock className="pad" text={t("pro.chatsFull", { n: 25 })} />}
+          {chats.length > 0 && (
+            <div className="chat-search">
+              <input
+                type="search"
+                value={chatQuery}
+                onChange={(e) => setChatQuery(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setChatQuery("")}
+                placeholder={t("chat.searchChats")}
+                aria-label={t("chat.searchChats")}
+                maxLength={80}
+              />
+            </div>
+          )}
           <div className="chat-list">
             {chatsLoading && [0, 1, 2].map((i) => <div key={i} className="skeleton" />)}
             {!chatsLoading && chats.length === 0 && <p className="muted small pad">{t("chat.noChats")}</p>}
-            {[...chats].sort(pinnedFirst).map((c) => (
+            {q && chats.length > 0 && shownChats.length === 0 && <p className="muted small pad">{t("chat.noChatsMatch")}</p>}
+            {shownChats.map((c) => (
               <div key={c.id} className={`chat-item ${c.id === activeId ? "active" : ""} ${c.pinned ? "pinned" : ""} ${c.unread ? "unread" : ""}`}>
                 {renaming?.id === c.id ? (
                   <input
@@ -1111,6 +1559,7 @@ export default function ChatApp({
           if (view === "chat") addFiles(e.dataTransfer.files);
         }}
       >
+        <Suspense fallback={<div className="page-loading muted small" role="status">{t("common.loading")}</div>}>
         {view === "admin" ? (
           <AdminPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "updates" ? (
@@ -1182,7 +1631,19 @@ export default function ChatApp({
           </div>
         )}
 
-        <div className="messages" ref={messagesBoxRef} onScroll={onMessagesScroll}>
+        {!online && <div className="net-bar offline" role="status">{t("chat.offline")}</div>}
+        {online && backOnline && <div className="net-bar online" role="status">{t("chat.backOnline")}</div>}
+
+        <div
+          className="messages"
+          ref={messagesBoxRef}
+          onScroll={onMessagesScroll}
+          onWheel={stopAuto}
+          onTouchMove={stopAuto}
+          onKeyDown={(e) => ["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(e.key) && stopAuto()}
+          onMouseDown={(e) => e.target === e.currentTarget && stopAuto()}
+          onClick={onMessagesClick}
+        >
           {isGuest && (
             <div className="guest-banner">
               <strong>{t("chat.guestMode")}</strong> · {tp("chat.guestBanner", Math.max(usage!.limits.messages - usage!.messages, 0))}
@@ -1202,7 +1663,7 @@ export default function ChatApp({
           )}
           {messagesLoading && <div className="center-inline"><div className="spinner" /></div>}
           {messages.map((m, mi) => (
-            <div key={m.id} className={`msg ${m.role}`}>
+            <div key={m.id} data-mid={m.id} className={`msg ${m.role}${editing?.id === m.id ? " editing" : ""}`}>
               {m.role === "assistant" && <div className="msg-avatar">Р</div>}
               <div className="bubble">
                 {m.files && m.files.length > 0 && <FileStrip files={m.files.map((f) => ({ name: f.name, data: f.kind === "image" ? f.data : null }))} onZoom={setZoom} />}
@@ -1232,9 +1693,44 @@ export default function ChatApp({
                       {m.streaming && m.reading && <span className="reading">{m.reading}</span>}
                     </div>
                   )
+                ) : editing?.id === m.id ? (
+                  <div className="edit-box">
+                    <textarea
+                      autoFocus
+                      value={editing.text}
+                      aria-label={t("chat.editMessage")}
+                      maxLength={20000}
+                      rows={Math.min(8, Math.max(2, editing.text.split("\n").length))}
+                      onChange={(e) => setEditing({ id: m.id, text: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setEditing(null);
+                        } else if (e.key === "Enter" && !e.shiftKey && !isTouch()) {
+                          e.preventDefault();
+                          submitEdit(m, editing.text);
+                        }
+                      }}
+                    />
+                    <p className="muted small edit-hint">{t("chat.editHint")}</p>
+                    <div className="edit-btns">
+                      <button type="button" className="btn small-btn" onClick={() => setEditing(null)}>{t("common.cancel")}</button>
+                      <button type="button" className="btn primary small-btn" disabled={sending || !editing.text.trim()} onClick={() => submitEdit(m, editing.text)}>
+                        {t("chat.editSend")}
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <div className="plain">{tx.textFor(m)}</div>
                 )}
+                {m.role === "user" && !editing && !sending && canEdit(m) && (
+                  <div className="msg-tools user-tools">
+                    <button type="button" className="tool-btn" aria-label={t("chat.editMessage")} title={t("chat.editMessage")} onClick={() => setEditing({ id: m.id, text: m.content })}>
+                      <span aria-hidden="true">✏️</span>
+                    </button>
+                  </div>
+                )}
+                {m.role === "assistant" && m.stopped && <div className="stopped-note muted small">{t("chat.stoppedNote")}</div>}
                 {!isGuest && m.role === "assistant" && !m.streaming && ((m.versions || 0) > 1 || canRegenerate(messages, mi)) && (
                   <div className="versions-row">
                     {(m.versions || 0) > 1 && (
@@ -1255,7 +1751,16 @@ export default function ChatApp({
                     ))}
                   </div>
                 )}
-                <SpeakButton chatId={activeId || "guest"} message={m} />
+                {m.role === "assistant" && !m.streaming && m.content && m.type !== "notes_permission" && !m.image && !m.content.startsWith("Generated image:") ? (
+                  <div className="msg-tools">
+                    <button type="button" className={`tool-btn${copiedId === m.id ? " done" : ""}`} aria-label={t("chat.copyReply")} title={copiedId === m.id ? t("chat.copied") : t("chat.copyReply")} onClick={() => copyReply(m)}>
+                      <span aria-hidden="true">{copiedId === m.id ? "✓" : "📋"}</span>
+                    </button>
+                    <SpeakButton chatId={activeId || "guest"} message={m} />
+                  </div>
+                ) : (
+                  <SpeakButton chatId={activeId || "guest"} message={m} />
+                )}
                 {m.sources && m.sources.length > 0 && (
                   <div className="sources">
                     {m.sources.slice(0, 6).map((s, i) => (
@@ -1272,6 +1777,11 @@ export default function ChatApp({
         </div>
 
         <div className="composer-wrap">
+          {showJump && messages.length > 0 && (
+            <button type="button" className="jump-btn" aria-label={t("chat.jumpToBottom")} title={t("chat.jumpToBottom")} onClick={jumpToBottom}>
+              <span aria-hidden="true">↓</span>
+            </button>
+          )}
           {error && <div className="error-bar">{error}</div>}
           {!isGuest && projectOf(activeId ? activeChat?.project_id : newChatProject) && (
             <ProjectCommandsBar commands={projectOf(activeId ? activeChat?.project_id : newChatProject)!.commands} disabled={sending || preparing > 0} onRun={runCommand} />
@@ -1415,6 +1925,13 @@ export default function ChatApp({
                 if (e.key === "Enter" && !e.shiftKey && !("ontouchstart" in window)) {
                   e.preventDefault();
                   send();
+                } else if (e.key === "ArrowUp" && !input && !pending.length && !sending && !isTouch()) {
+                  // QoL 12 Dec: ↑ in an empty box edits your last message.
+                  const m = lastEditable();
+                  if (m && canEdit(m)) {
+                    e.preventDefault();
+                    setEditing({ id: m.id, text: m.content });
+                  }
                 }
               }}
             />
@@ -1454,12 +1971,19 @@ export default function ChatApp({
                 )}
               </button>
             )}
-            <button className="send" onClick={() => send()} disabled={sending || preparing > 0 || (!input.trim() && !pending.length)} aria-label={t("chat.send")}>↑</button>
+            {streaming ? (
+              <button type="button" className="send stop" onClick={stopGenerating} aria-label={t("chat.stopGenerating")} title={t("chat.stopGeneratingTitle")}>
+                <span className="stop-square" aria-hidden="true" />
+              </button>
+            ) : (
+              <button className="send" onClick={() => send()} disabled={sending || preparing > 0 || (!input.trim() && !pending.length)} aria-label={t("chat.send")}>↑</button>
+            )}
           </div>
           <div className="fineprint">{t("chat.fineprint")}</div>
         </div>
         </>
         )}
+        </Suspense>
       </main>
       {zoom && (
         <div className="lightbox" onClick={() => setZoom(null)}>
@@ -1469,6 +1993,7 @@ export default function ChatApp({
       )}
       {guideOpen && <Guide guest={isGuest} onClose={closeGuide} />}
       {tplOpen && !isGuest && (
+        <Suspense fallback={null}>
         <TemplatesDialog
           templates={tplList}
           custom={tplCustom}
@@ -1480,6 +2005,7 @@ export default function ChatApp({
           onRetry={() => loadTemplates(true)}
           onClose={() => setTplOpen(null)}
         />
+        </Suspense>
       )}
       {faOpen && (
         <FastAskManager

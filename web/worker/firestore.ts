@@ -19,6 +19,9 @@ export interface Env {
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_PRICE_ID?: string;
   APP_URL?: string;
+  // 12 Dec 2026: automatic search router (optional). SEARCH_ROUTER=off turns it off; SEARCH_ROUTER_MODEL picks another model.
+  SEARCH_ROUTER?: string;
+  SEARCH_ROUTER_MODEL?: string;
 }
 
 type Json = null | boolean | number | string | Date | Bytes | Json[] | { [k: string]: Json };

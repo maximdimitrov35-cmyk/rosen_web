@@ -17,7 +17,10 @@ export type StatKey =
   | "searches"
   | "images"
   | "automation_runs"
-  | "emails";
+  | "emails"
+  | "router_calls"
+  | "router_searches"
+  | "router_tokens";
 
 export interface AdminStatsData {
   day: string;
@@ -147,6 +150,18 @@ export function AdminStatsPanel({ onClose }: { onClose: () => void }) {
                     <span style={{ width: `${Math.min(100, pct)}%` }} />
                   </span>
                 )}
+              </dd>
+            </div>
+            <div className="as-row as-router">
+              <dt><span aria-hidden="true">🧭</span> {t("stats.routerChecks")}</dt>
+              <dd>
+                <strong className="as-num" data-stat="router_calls">{show(c.router_calls)}</strong>
+                <span className="as-sub muted small">
+                  {t("stats.routerSub", {
+                    yes: num(typeof c.router_searches === "number" ? c.router_searches : 0),
+                    tokens: num(typeof c.router_tokens === "number" ? c.router_tokens : 0),
+                  })}
+                </span>
               </dd>
             </div>
             {ROWS.map((r) => (

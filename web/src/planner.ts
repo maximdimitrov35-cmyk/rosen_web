@@ -1,7 +1,7 @@
 // Rosen 5.0w Phase 4 — shared helpers for the Tasks and Calendar pages.
 // Everything is shown in the browser's own timezone.
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, cachedApi } from "./api";
 import { dateLocale, t as tr, tp, type TKey } from "./i18n";
 
 export type Priority = "none" | "low" | "medium" | "high";
@@ -64,12 +64,12 @@ export const REPEAT_LABEL: Record<Repeat, string> = liveLabels<Repeat>({
 });
 
 // ---------- API ----------
-export const loadTasks = () => api<{ tasks: Task[] }>("/api/tasks").then((d) => d.tasks);
+export const loadTasks = () => cachedApi<{ tasks: Task[] }>("/api/tasks").then((d) => d.tasks); // QoL 12 Dec: cached ~2 min
 export const addTask = (t: Partial<Task>) => api<{ task: Task }>("/api/tasks", { method: "POST", body: JSON.stringify(t) }).then((d) => d.task);
 export const patchTask = (id: string, t: Partial<Task>) =>
   api<{ task: Task }>(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(t) }).then((d) => d.task);
 export const removeTask = (id: string, keepalive = false) => api(`/api/tasks/${id}`, { method: "DELETE", keepalive });
-export const loadEvents = () => api<{ events: CalEvent[] }>("/api/events").then((d) => d.events);
+export const loadEvents = () => cachedApi<{ events: CalEvent[] }>("/api/events").then((d) => d.events);
 export const addEvent = (e: EventInput) => api<{ event: CalEvent }>("/api/events", { method: "POST", body: JSON.stringify(e) }).then((d) => d.event);
 export const saveEvent = (id: string, e: EventInput) =>
   api<{ event: CalEvent }>(`/api/events/${id}`, { method: "PATCH", body: JSON.stringify(e) }).then((d) => d.event);

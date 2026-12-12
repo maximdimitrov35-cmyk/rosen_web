@@ -50,18 +50,96 @@ const SEARCH_TIME_QUESTION = new RegExp(
   `(?<!${L})(?:what|who|which|when|where|how|is|are|was|did|does)(?!${L}).{0,60}(?<!${L})(?:right now|currently|today|this week|these days|recently|at the moment)(?!${L})`,
   "iu",
 );
-/** Personal/planner questions stay with Rosen's own planner, not the web. */
-const PERSONAL = new RegExp(`(?<!${L})(?:my|i|i'm|me|our)(?!${L})`, "iu");
+/** Personal/planner questions stay with Rosen's own planner, not the web (en/bg/fr/ru). */
+const PERSONAL = new RegExp(
+  `(?<!${L})(?:my|i|i'm|i've|me|our|ми|мен|моя|моят|моите|моето|моята|аз|нашия|je|j'|moi|mon|ma|mes|notre|nos|я|мне|меня|мой|моя|мои|моё|мы|наш)(?!${L})`,
+  "iu",
+);
+
+// 12 Dec 2026: more ways people ask about the world. Only used when the message isn't about the user (PERSONAL).
+// Each one is a question shape, not a single word, so everyday chat stays normal chat.
+const SEARCH_WORLD = words(
+  // English: releases / announcements ("Is GTA 6 out yet?", "When does GTA 6 come out?", "Is the iPhone 18 announced?")
+  "(?:is|are|has|have) (?:the )?[^?.!\\n]{1,40}? (?:out|released|announced|launched|confirmed|delayed|cancell?ed|available)(?: yet| already| now)?(?=\\s*(?:[?.!]|$))|" +
+  "when (?:does|do|will|is|are|did) [^?.!\\n]{1,50}?(?:come out|coming out|release|released|launch|launching|drop|premiere|be out|be released)|" +
+  "release date|(?:new|latest|newest|upcoming) [\\p{L}\\p{N}' ]{0,30}?(?:update|patch|version|season|trailer|album|dlc|iphone|console|gpu|movie)|" +
+  // what happened / is happening
+  "what happened (?:in|at|to|with|during) (?:the )?[^?.!\\n]{0,30}?(?:game|match|election|super bowl|world cup|final|finals|olympics|grammys|oscars|race|fight|war|summit|trial)|" +
+  "what happened (?:yesterday|today|last night|this week|this morning)|what(?:'s| is) (?:going on|happening) (?:in|with|to|at)|" +
+  // who holds an office / title now
+  "who(?:'s| is) (?:the )?(?:current |new )?(?:president|vice president|prime minister|pm|ceo|king|queen|chancellor|mayor|governor|pope|champion|coach|owner|leader|richest)|" +
+  "(?:best|top|fastest|cheapest|newest) [^?.!\\n]{1,40}? (?:in|of|for) 20(?:2[5-9]|3\\d)|" +
+  "did (?:the )?[^?.!\\n]{1,30}? (?:win|lose)(?=\\s*(?:[?.!]|$| (?:yesterday|today|last night|the)))|" +
+  "is [^?.!\\n]{1,30}? (?:down|still alive|still open|still touring|retired)(?=\\s*(?:[?.!]|$))|" +
+  // Bulgarian
+  "какво (?:стана|става|се случи|се случва|ново)|кога (?:излиза|ще излезе|излезе|пускат|ще пуснат|е премиерата)|излезе ли|излязъл ли е|излязла ли е|пуснаха ли|обявиха ли|обявен ли е|" +
+  "кой (?:е|ще е) (?:сегашният |настоящият |новият )?(?:президент|премиер|министър|кмет|шампион)|кой (?:спечели|победи|води)|колко струва|цената на|курс(?:ът|а)? на|" +
+  // French
+  "(?<!bonnes |mauvaises |de |des )nouvelles|actualité|quoi de neuf (?:dans|en|sur|avec|chez)|qu'est-ce qui (?:s'est passé|se passe)|que s'est-il passé|" +
+  "quand (?:sort|sortira|est-ce que [^?.!\\n]{1,40}? sort)|date de sortie|est-(?:il|elle) (?:sorti|sortie|annoncé|annoncée)|qui a gagné|combien coûte|prix d[eu]|qui est (?:le |la )?(?:président|première ministre|premier ministre|maire)|" +
+  // Russian
+  "новост[ьиейям]*|что (?:нового|случилось|произошло|происходит)|когда (?:выйдет|выходит|выйдут|релиз)|вышл[аои]? ли|вышел ли|кто (?:выиграл|победил)|сколько стоит|цена на|курс (?:доллара|евро|рубля|валют)|кто (?:сейчас )?(?:президент|премьер)|найди в интернете|поищи|загугли",
+);
+const SEARCH_TIME_QUESTION_INTL = new RegExp(
+  `(?<!${L})(?:какво|кой|коя|кога|къде|колко|има ли|quel|quelle|quels|quelles|qui|quand|où|combien|est-ce|что|кто|когда|где|сколько|какие|какой|какая)(?!${L}).{0,60}(?<!${L})(?:днес|сега|в момента|тази седмица|напоследък|aujourd'hui|en ce moment|actuellement|cette semaine|сегодня|сейчас|в данный момент|на этой неделе)(?!${L})`,
+  "iu",
+);
+/** "Tell me about…", "can you show me…" are about the world, not the user. */
+const ASK_ME = new RegExp(
+  `(?<!${L})(?:can you |could you )?(?:tell|show|give|find|get|send) me|let me know|кажи ми|покажи ми|дай ми|намери ми|dis-moi|montre-moi|donne-moi|скажи мне|покажи мне|расскажи мне|найди мне(?!${L})`,
+  "giu",
+);
+const dePersonal = (m: string) => m.replace(ASK_ME, " ");
+/** Messages that are clearly about writing / code / homework help, never the web. */
+const NOT_WORLD = words(
+  "function|variable|code|coding|script|essay|paragraph|homework|worksheet|equation|python|javascript|html|css|sql|" +
+  "функция|код|есе|домашн[\\p{L}]*|fonction|dissertation|devoirs|функци[\\p{L}]*|сочинени[\\p{L}]*|домашк[\\p{L}]*",
+);
 
 export function isSearchRequest(message: string): boolean {
   if (!message) return false;
   if (SEARCH_PATTERN.test(message)) return true;
-  return SEARCH_TIME_QUESTION.test(message) && !PERSONAL.test(message);
+  if (PERSONAL.test(dePersonal(message)) || NOT_WORLD.test(message)) return false;
+  return SEARCH_TIME_QUESTION.test(message) || SEARCH_TIME_QUESTION_INTL.test(message) || SEARCH_WORLD.test(message);
 }
 
 /** A text-only, non-picture, non-weather message that sounds like it needs the web. */
 export function isSearchQuestion(message: string, hasFiles = false): boolean {
   return !hasFiles && !looksLikeImageRequest(message) && !isWeatherRequest(message) && isSearchRequest(message);
+}
+
+// ---- 12 Dec 2026: when the patterns say no, the Worker may ask a tiny model (see worker/searchrouter.ts). ----
+// These messages never go to it: small talk, very short or very long messages, writing/code/homework asks,
+// planner questions, notes/quiz/interactive asks, files, pictures and weather.
+const SMALL_TALK = new RegExp(
+  `^\\s*(?:hi|hey|hello|yo|sup|thanks|thank you|thx|ok|okay|k|lol|lmao|yes|yeah|yep|no|nope|sure|cool|nice|great|good (?:morning|night|evening)|bye|` +
+    `привет|здрасти|здравей|мерси|благодаря|добре|да|не|чао|salut|bonjour|bonsoir|merci|oui|non|d'accord|спасибо|да|нет|пока|хорошо|ладно)(?!${L})`,
+  "iu",
+);
+const DO_THIS = new RegExp(
+  `^\\s*(?:please |can you |could you |pls )?(?:write|explain|solve|calculate|compute|translate|summari[sz]e|rewrite|fix|debug|define|help me (?:write|with|understand)|make|create|draw|generate|list|give me|tell me a (?:joke|story)|` +
+    `напиши|обясни|реши|изчисли|преведи|обобщи|поправи|направи|дай ми|écris|explique|résous|calcule|traduis|résume|corrige|fais|напиши|объясни|реши|посчитай|переведи|исправь|сделай)(?!${L})`,
+  "iu",
+);
+const PLANNER = words(
+  "calendar|schedule|my day|tasks?|to-?do|reminders?|appointments?|events? (?:i|I) have|календар[\\p{L}]*|задач[\\p{L}]*|график[\\p{L}]*|напомн[\\p{L}]*|" +
+  "agenda|tâches?|rappels?|emploi du temps|календар[\\p{L}]*|расписани[\\p{L}]*|напоминани[\\p{L}]*",
+);
+
+const FIRST_PERSON = new RegExp(`^\\s*(?:j'|(?:i|i'm|im|i've|i'd|i'll|my|we|we're|our|je|moi|mon|ma|mes|аз|ние|моя|моят|моите|я|мы|мой|мои|мне)(?!${L}))`, "iu");
+
+/** True when a message is worth a quick "does this need the web?" check by the router model. */
+export function shouldAskRouter(message: string, hasFiles = false): boolean {
+  const m = (message || "").trim();
+  if (hasFiles || m.length < 12 || m.length > 600) return false;
+  if ((m.match(/[\p{L}\p{N}]+/gu) || []).length < 3) return false;
+  if (/```|[{};]\s*$|=>|<\/?[a-z]+>/i.test(m)) return false; // code
+  if (SMALL_TALK.test(m) && m.length < 40) return false;
+  if (/\d\s*[-+*/x×÷^=]\s*\d|\d+(?:\.\d+)?\s*% of/i.test(m)) return false; // maths
+  if (FIRST_PERSON.test(m)) return false; // "I'm tired…", "I have exams…": about the user, not the world
+  if (DO_THIS.test(m) || PLANNER.test(m) || NOT_WORLD.test(m)) return false;
+  if (looksLikeImageRequest(m) || isWeatherRequest(m) || isNotesRequest(m) || isQuizRequest(m) || interactiveKinds(m, true).length) return false;
+  return !isSearchRequest(m); // the patterns already said yes: no need to ask
 }
 
 // Same phrases as Streamlit's QUIZ_REQUEST_PATTERNS: "quiz me", "test me", "practice questions"…

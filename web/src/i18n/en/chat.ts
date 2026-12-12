@@ -126,6 +126,23 @@ const chat = {
   moreOptions: "More options",
   menuSearchOn: "Web search: on",
   menuVoice: "Voice message",
+  // QoL 12 Dec
+  copyCode: "Copy",
+  copied: "Copied",
+  copyFailed: "Couldn't copy that.",
+  copyReply: "Copy reply",
+  networkError: "You're offline or the connection dropped. Check your internet and try again.",
+  searchChats: "Search chats…",
+  noChatsMatch: "No chats match.",
+  offline: "You're offline. Rosen will work again when you reconnect.",
+  backOnline: "Back online.",
+  editMessage: "Edit message",
+  editHint: "Rosen will answer again from here. Later messages in this chat are replaced.",
+  editSend: "Send",
+  stoppedNote: "⏹ Stopped",
+  jumpToBottom: "Jump to the latest message",
+  stopGenerating: "Stop generating",
+  stopGeneratingTitle: "Stop generating (Esc)",
 } as const;
 
 export default chat;
