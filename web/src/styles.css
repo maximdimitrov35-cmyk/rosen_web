@@ -738,6 +738,28 @@ textarea.field { min-height: 70px; resize: vertical; }
 }
 @media (prefers-reduced-motion: reduce) { .guide-wrap, .guide, .guide-dot { animation: none; transition: none; } }
 
+/* 📰 Changelogs ("What's new" pop-up, reuses the guide sheet) */
+.guide.cl { max-width: 460px; align-items: stretch; text-align: left; gap: 8px; }
+.cl-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cl-heading { margin: 0; font-size: 19px; overflow-wrap: anywhere; }
+.cl-x { font-size: 16px; line-height: 1; padding: 6px 8px; }
+.cl-entry { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cl-title { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.cl-date { font-size: 12.5px; color: var(--muted); }
+.cl-items { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cl-item { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45; color: var(--muted); min-width: 0; }
+.cl-item strong { color: var(--text); font-weight: 600; }
+.cl-icon { flex: none; width: 22px; text-align: center; font-size: 17px; line-height: 1.3; }
+.cl-text { min-width: 0; overflow-wrap: anywhere; }
+.cl-entry.compact .cl-items { margin: 4px 0 6px; }
+.cl-older { border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.cl-older-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.cl-older-toggle { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; background: transparent; border: 1px solid var(--border); border-radius: 10px; color: var(--text); font: inherit; font-size: 13.5px; padding: 7px 10px; cursor: pointer; text-align: left; }
+.cl-older-toggle span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.cl-older-toggle:hover { border-color: var(--accent); }
+.cl-actions { margin-top: 6px; }
+@media (max-width: 480px) { .cl-actions { flex-direction: column-reverse; } .cl-item { font-size: 13.5px; } }
+
 /* Moderation: same size, alignment and spacing as Update Log & Guide */
 .updlog-btn.admin-btn { margin-top: 4px; }
 .updlog-btn.admin-btn.on { border-color: var(--accent-2); background: rgba(167,139,250,.12); }

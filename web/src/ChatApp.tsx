@@ -34,6 +34,8 @@ const VaultPage = lazy(() => import("./VaultPage"));
 import RichReply from "./RichReply";
 import SpeakButton from "./Speak";
 import Guide, { guestGuideSeen, markGuestGuideSeen } from "./Guide";
+import { guestChangelogSeen, guestFirstVisit, markGuestChangelogSeen } from "./changelogVersion";
+const Changelog = lazy(() => import("./Changelog")); // 📰 What's new pop-up (loaded only when shown)
 import type { UiState, UiValue } from "./blocks";
 import { FastAskBar, FastAskManager, fastAskError, type FastAskLoad } from "./FastAskBar";
 import { STARTER_BUTTONS, type FastAskButton } from "./fastask";
@@ -307,8 +309,35 @@ export default function ChatApp({
   // First-time guide: signed in → once per account (server remembers), guests → once per browser.
   const [guideOpen, setGuideOpen] = useState(() => (guest ? !guestGuideSeen() : me.guideSeen === false));
   const guideSaved = useRef(false);
+  // 📰 Changelogs: once per CHANGELOG_VERSION, never on top of the guide.
+  // Brand-new visitors (first guide ever) just got the whole tour, so the current changelog is marked seen for them.
+  // Anyone else whose guide pops up (a guide refresh) gets the changelog right after closing the guide.
+  const changelogUnseen = useRef(guest ? !guestChangelogSeen() : me.changelogSeen === false);
+  const firstVisit = useRef(guest ? guestFirstVisit() : me.firstVisit === true);
+  const [changelogOpen, setChangelogOpen] = useState(() => changelogUnseen.current && !(guest ? !guestGuideSeen() : me.guideSeen === false));
+  const changelogSaved = useRef(false);
+  function markChangelogSeen() {
+    if (!changelogUnseen.current) return;
+    changelogUnseen.current = false;
+    if (isGuest) return markGuestChangelogSeen();
+    if (changelogSaved.current) return;
+    changelogSaved.current = true;
+    api("/api/changelog/seen", { method: "POST", body: "{}" }).catch(() => {
+      changelogSaved.current = false;
+      changelogUnseen.current = true; // try again next time it's closed
+    });
+  }
+  function closeChangelog(toLog = false) {
+    setChangelogOpen(false);
+    markChangelogSeen();
+    if (toLog) setView("updates");
+  }
   function closeGuide() {
     setGuideOpen(false);
+    if (changelogUnseen.current) {
+      if (firstVisit.current) markChangelogSeen();
+      else setChangelogOpen(true);
+    }
     if (isGuest) return markGuestGuideSeen();
     if (me.guideSeen !== false || guideSaved.current) return;
     guideSaved.current = true;
@@ -1309,7 +1338,7 @@ export default function ChatApp({
     }
     if (e.key === "Escape" && streaming && !e.defaultPrevented) {
       // Not while a dialog, menu or an edit box is open (Esc closes those first).
-      if (guideOpen || tplOpen || faOpen || zoom || moreOpen || editing || renaming || menuFor) return;
+      if (guideOpen || changelogOpen || tplOpen || faOpen || zoom || moreOpen || editing || renaming || menuFor) return;
       e.preventDefault();
       stopGenerating();
     }
@@ -1425,6 +1454,12 @@ export default function ChatApp({
           onClick={() => { setGuideOpen(true); setSidebarOpen(false); setMenuFor(null); }}
         >
           {t("chat.guide")}
+        </button>
+        <button
+          className="btn new-chat nav-btn updlog-btn guide-btn changelog-btn"
+          onClick={() => { setChangelogOpen(true); setSidebarOpen(false); setMenuFor(null); }}
+        >
+          {t("changelog.sidebar")}
         </button>
         {me.isAdmin && !isGuest && (
           <button
@@ -1992,6 +2027,11 @@ export default function ChatApp({
         </div>
       )}
       {guideOpen && <Guide guest={isGuest} onClose={closeGuide} />}
+      {changelogOpen && !guideOpen && (
+        <Suspense fallback={null}>
+          <Changelog onClose={() => closeChangelog(false)} onFullLog={() => closeChangelog(true)} />
+        </Suspense>
+      )}
       {tplOpen && !isGuest && (
         <Suspense fallback={null}>
         <TemplatesDialog

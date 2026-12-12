@@ -130,3 +130,17 @@ A 🔊 button under each finished Rosen reply reads it aloud with the **device's
 - **What's spoken:** the whole reply with interactive blocks, code, LaTeX, HTML, URLs, emoji and Markdown symbols removed, split into pieces of up to 220 characters at sentence ends so iPhone Safari and Chrome don't cut off long replies. All pieces are queued inside the tap, which iPhone Safari requires.
 - **Languages:** the reply's language comes from a quick script check (mostly Cyrillic → Bulgarian, or Russian if it has ы/э/ё or the app is in Russian; French little words/accents → French). Rosen then picks the best matching voice on the device (natural/enhanced voices first, novelty voices never). If the device has no voice for that language, the 🔊 is dimmed and says "Your device has no Bulgarian voice" (etc.). Voices that load late are picked up via `voiceschanged`.
 - **Playback:** one reply at a time; ⏹ stops; switching chats stops it. Voice quality depends on the device (iPhone and Windows usually have English, French and Russian; Bulgarian depends on the device).
+
+## 📰 Changelogs ("What's new")
+
+A one-time pop-up whenever a big update drops, for anyone who missed the newsletter email. It can be reopened any time from **📰 What's New** in the sidebar (under ❓ Guide). Its **📜 Full Update Log** button opens the Update Log page.
+
+- Text is bundled in `src/changelog/` (`en.ts` is the source of truth; `bg.ts`, `fr.ts`, `ru.ts` are translations). No Firestore reads to load it and no Groq tokens. The pop-up is lazy-loaded.
+- Signed-in users: remembered on `users/{uid}.changelog_seen` (read in the same `/api/me` call as `guide_seen`; `POST /api/changelog/seen` saves it). Guests: `localStorage` key `rosen_changelog_seen_v<N>`.
+- Never on top of the guide. Brand-new accounts (and first-time guests) get the guide only, and the current changelog is marked seen when they close it. Existing users who get a guide refresh see the changelog right after closing the guide.
+
+**Publishing a new changelog**
+1. Add the new entry at the **top** of `src/changelog/en.ts`, with `version` = current `CHANGELOG_VERSION` + 1.
+2. Add the same entry to `bg.ts`, `fr.ts` and `ru.ts`. If a translation is missing, that language shows the English entry.
+3. Bump `CHANGELOG_VERSION` in `src/changelogVersion.ts` **and** in `worker/index.ts` (a test checks they match).
+4. Push. The push is the release: everyone sees the pop-up once.

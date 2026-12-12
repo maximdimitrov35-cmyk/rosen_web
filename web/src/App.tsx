@@ -16,6 +16,10 @@ export interface Me {
   isAdmin: boolean;
   /** false = first sign-in, show the guide. Missing (older server) = don't show. */
   guideSeen?: boolean;
+  /** 📰 false = a changelog this account hasn't seen yet. Missing (older server) = don't show. */
+  changelogSeen?: boolean;
+  /** 📰 true = brand-new account (never closed any guide): the current changelog is skipped for them. */
+  firstVisit?: boolean;
   /** 4.4w: saved app language/theme (missing = not chosen yet). */
   settings?: { language?: string; theme?: string; personality?: string; personalityCustom?: string };
   /** 4.3w Rosen Pro (the server decides; missing = older server = free). */

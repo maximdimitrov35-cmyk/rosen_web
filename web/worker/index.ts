@@ -83,6 +83,8 @@ import {
 
 /** Bump to show the first-time guide again to everyone (e.g. after a big update). */
 const GUIDE_VERSION = 2; // keep in step with src/Guide.tsx
+/** 📰 Bump (with a new entry in src/changelog/) to show the "What's new" pop-up once to everyone. */
+const CHANGELOG_VERSION = 1; // keep in step with src/changelogVersion.ts
 
 // 4.4w: allowed values for the app language and theme (anything else is rejected or ignored).
 const UI_LANGS = ["en", "bg", "fr", "ru"];
@@ -187,10 +189,13 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     let readFailed = false;
     // 4.2w: the personality default and custom text come along in the same read.
     const prof = await db
-      .get(`users/${user.uid}`, ["guide_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ...STRIPE_FIELD_LIST, SIGNUP_FIELD])
+      .get(`users/${user.uid}`, ["guide_seen", "changelog_seen", "ui_language", "ui_theme", ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ...STRIPE_FIELD_LIST, SIGNUP_FIELD])
       .catch(() => ((readFailed = true), null));
     if (!readFailed && prof?.data?.[SIGNUP_FIELD] !== true) checkSignup(env, db, user.uid); // 📊 once per account, in the background
     const guideSeen = readFailed ? true : Number(prof?.data?.guide_seen || 0) >= GUIDE_VERSION;
+    // 📰 Changelogs (same read, no extra cost). A failed read says "seen" so nobody gets nagged.
+    const changelogSeen = readFailed ? true : Number(prof?.data?.changelog_seen || 0) >= CHANGELOG_VERSION;
+    const firstVisit = !readFailed && !(Number(prof?.data?.guide_seen || 0) > 0);
     const settings = cleanSettings({
       language: prof?.data?.ui_language,
       theme: prof?.data?.ui_theme,
@@ -201,7 +206,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const pro = proInfo(prof?.data);
     // Stripe billing summary (no ids, no prices) from the same read.
     const billing = billingInfo(env, prof?.data);
-    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, settings, moderation, pro, limits: limitsFor(pro.active), billing });
+    return json({ uid: user.uid, email: user.email, name: user.name, isAdmin: user.isAdmin, guideSeen, changelogSeen, firstVisit, settings, moderation, pro, limits: limitsFor(pro.active), billing });
   }
   // POST /api/guide/seen — remember the first-time guide was closed. updateMask keeps every other field.
   if (pathname === "/api/guide/seen" && method === "POST") {
@@ -210,6 +215,17 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         update: { name: db.docName(`users/${user.uid}`), fields: toFields({ guide_seen: GUIDE_VERSION }) },
         updateMask: { fieldPaths: ["guide_seen"] },
         updateTransforms: [serverTime("guide_seen_at")],
+      },
+    ]);
+    return json({ ok: true });
+  }
+  // POST /api/changelog/seen — remember the "What's new" pop-up was closed (📰 Changelogs). updateMask keeps every other field.
+  if (pathname === "/api/changelog/seen" && method === "POST") {
+    await db.commit([
+      {
+        update: { name: db.docName(`users/${user.uid}`), fields: toFields({ changelog_seen: CHANGELOG_VERSION }) },
+        updateMask: { fieldPaths: ["changelog_seen"] },
+        updateTransforms: [serverTime("changelog_seen_at")],
       },
     ]);
     return json({ ok: true });
