@@ -144,6 +144,8 @@ export interface Meter {
   emails: number;
   tokens: number;
   globalSent?: number; // today's app-wide automation email count, read at most once per tick
+  apps?: number; // 📨 results delivered to Discord / Telegram (worker/messaging.ts)
+  appCalls?: number; // 📨 Discord/Telegram requests made so far this tick (capped by MSG_LIMITS.callsPerTick)
 }
 export const newMeter = (): Meter => ({ runs: 0, emails: 0, tokens: 0 });
 

@@ -75,6 +75,9 @@ Set these in Cloudflare → Worker → Settings → Variables and Secrets, or in
 | `FIREBASE_SERVICE_ACCOUNT` | Secret | Service-account JSON for Firestore / Identity Toolkit |
 | `ROSEN_EMAIL_APP_PASSWORD` | Secret | Gmail app password for sign-up / reset codes |
 | `GOOGLE_API_KEY` | Secret | PDFs (Gemma) and big files (Gemini Flash-Lite) |
+| `TELEGRAM_BOT_TOKEN` | Secret | 📨 Rosen's Telegram bot (from @BotFather). Optional: without it Telegram shows "isn't set up" |
+| `TELEGRAM_BOT_USERNAME` | Text | 📨 The bot's username, without the @ (used for the t.me link) |
+| `TELEGRAM_WEBHOOK_SECRET` | Secret | 📨 Optional. 16–256 of `A–Z a–z 0–9 _ -`. If missing, one is derived from the bot token |
 
 Optional: `FIREBASE_AUTH_DOMAIN` (Text, defaults to `<project>.firebaseapp.com`) and `ROSEN_EMAIL_ADDRESS` (Text, defaults to the noreply Gmail). The `AI` binding (Workers AI) is in `wrangler.jsonc`.
 
@@ -90,6 +93,8 @@ Optional: `FIREBASE_AUTH_DOMAIN` (Text, defaults to `<project>.firebaseapp.com`)
 | `users/{uid}/calendar_events` | `title`, `all_day`, `start`/`end` or `start_date`/`end_date`, `color`, `location`, `notes`, `repeat` |
 | `user_moderation/{uid}` (+ `/actions`) | Moderation status and audit log |
 | `email_verifications`, `guest_sessions` | Sign-up/reset codes, and guest counters |
+| `users/{uid}` `msg_*` fields | 📨 Discord webhook link (server-only), Telegram chat id, status, today's counts (`msg_day`, `msg_discord_n`, `msg_tg_n`) |
+| `tg_links/{code}` | 📨 One-time Telegram link codes (`uid`, `expires_at`, 10 minutes, deleted when used) |
 
 Only single-field ordering is used, so no composite indexes are needed.
 
@@ -144,3 +149,15 @@ A one-time pop-up whenever a big update drops, for anyone who missed the newslet
 2. Add the same entry to `bg.ts`, `fr.ts` and `ru.ts`. If a translation is missing, that language shows the English entry.
 3. Bump `CHANGELOG_VERSION` in `src/changelogVersion.ts` **and** in `worker/index.ts` (a test checks they match).
 4. Push. The push is the release: everyone sees the pop-up once.
+
+## 📨 Messaging apps (automations → Discord / Telegram)
+
+Pro users can have 🤖 automation results also posted to **Discord** (a channel webhook) or **Telegram** (Rosen's bot). Automations only — normal chats are never sent anywhere. Set up in **🤖 Automations → 📨 Messaging apps**, then tick **💬 Also send to Discord** / **✈️ Also send to Telegram** on an automation (off by default).
+
+- **Code:** `worker/messaging.ts` (senders, routes, Telegram webhook), `src/messaging.ts` (limits, Discord link check), `src/MessagingCard.tsx` (UI). Sending happens in `deliver()` in `worker/automations.ts`, right after the result is saved in the chat and the 📧 email. A failed send never fails the run; the job gets `last_discord_status` / `last_telegram_status`.
+- **Limits:** 12 messages per app per user per day (UTC; tests count too); each result is at most 2 messages per app (Discord 2,000 chars, Telegram ~3,500 before formatting), the second ending with a link to Rosen. Interactive blocks are stripped. No Groq tokens.
+- **Discord:** the webhook link is checked (discord.com / discordapp.com / ptb / canary), a test message is posted, and the link is kept only on the server — the browser sees a masked version. 404/401/403 → marked disconnected.
+- **Telegram:** `Connect Telegram` makes a one-time 10-minute code and a `t.me/<bot>?start=<code>` link. Telegram calls `POST /api/telegram/webhook` (checked with the `X-Telegram-Bot-Api-Secret-Token` header); the chat is linked and the bot confirms. `/stop` unlinks. A blocked bot (403) → disconnected. Private chats only.
+- **One-time setup (admin):** add the Telegram settings above, deploy, then press **🛠️ Set up the Telegram webhook (admin)** on the 📨 card (calls `getMe` + `setWebhook` through `POST /api/admin/telegram/setup`). Run it again if the bot token or `APP_URL` changes.
+- **📊:** delivered messages count as `app_messages` in admin stats.
+

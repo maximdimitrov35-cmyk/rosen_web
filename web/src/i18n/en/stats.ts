@@ -21,6 +21,7 @@ const stats = {
   images: "Images generated",
   automationRuns: "Automation runs",
   emails: "Emails sent",
+  appMessages: "Sent to Discord / Telegram",
   routerChecks: "Auto-search checks",
   routerSub: "{yes} sent to search · {tokens} tokens (own ~200K a day)",
   proUsers: "Pro users right now",

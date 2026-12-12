@@ -22,6 +22,10 @@ export interface Env {
   // 12 Dec 2026: automatic search router (optional). SEARCH_ROUTER=off turns it off; SEARCH_ROUTER_MODEL picks another model.
   SEARCH_ROUTER?: string;
   SEARCH_ROUTER_MODEL?: string;
+  // 12 Dec 2026: 📨 automations → Telegram (optional; missing = the Telegram option says "not set up yet").
+  TELEGRAM_BOT_TOKEN?: string; // secret, from @BotFather
+  TELEGRAM_BOT_USERNAME?: string; // text variable, the bot's @username without the @
+  TELEGRAM_WEBHOOK_SECRET?: string; // optional secret; if missing, one is derived from the bot token
 }
 
 type Json = null | boolean | number | string | Date | Bytes | Json[] | { [k: string]: Json };

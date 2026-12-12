@@ -42,6 +42,7 @@ import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type Pro
 import { handleTemplates } from "./templates";
 import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
 import { handleShares } from "./shares";
+import { handleMessaging, handleTelegramWebhook, setupTelegram } from "./messaging"; // 📨 automations → Discord / Telegram
 import { ACTIVE_FIELD, SIGNUP_FIELD, adminStats, count as countStat, countGroq, countMessage, checkSignup, groqTokens, withStatsCtx } from "./statsAdmin"; // 📊 admin stats
 import { STRIPE_FIELDS, STRIPE_FIELD_LIST, StripeError, billingInfo, createCheckout, createPortal, handleWebhook, paymentsEnabled } from "./stripe";
 import { PROJECT_LIMITS, isProjectId } from "../src/projects";
@@ -154,6 +155,8 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // 4.3w Rosen Pro payments: Stripe's webhook. Public — the Stripe-Signature check is the gate.
   if (pathname === "/api/stripe/webhook" && method === "POST") return handleWebhook(request, env);
+  // 📨 Telegram bot webhook (automations → Telegram). Public — the X-Telegram-Bot-Api-Secret-Token check is the gate.
+  if (pathname === "/api/telegram/webhook" && method === "POST") return handleTelegramWebhook(request, env);
 
   // Public: account creation, password codes and guest mode (no sign-in needed).
   if (method === "POST" && /^\/api\/(signup|reset|guest)\//.test(pathname)) {
@@ -364,6 +367,11 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     if (pathname === "/api/admin/users" && method === "GET") return json({ users: await listUsers(db, env) });
     if (pathname === "/api/admin/log" && method === "GET") return json({ log: await recentLog(db) });
     if (pathname === "/api/admin/stats" && method === "GET") return json(await adminStats(db)); // 📊 today's numbers
+    // 📨 One-time Telegram setup: checks the bot token (getMe) and registers Rosen's webhook (setWebhook).
+    if (pathname === "/api/admin/telegram/setup" && method === "POST") {
+      const r = await setupTelegram(env);
+      return json(r.body, r.status);
+    }
     const am = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]{1,128})\/(actions|action|pro)$/);
     // 4.3w: POST /api/admin/users/:uid/pro {pro: true|false, reason?} — grant / remove Rosen Pro (logged).
     if (am && am[2] === "pro" && method === "POST") {
@@ -445,6 +453,24 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       }
     }
     const r = await handleTemplates(db, user.uid, method, body, (await readPro(db, user.uid)).pro);
+    return json(r.body, r.status);
+  }
+
+  // 📨 Messaging apps for automations (Discord webhook / Telegram bot). Connecting and testing = Pro; disconnecting = everyone.
+  const msgRoute = pathname.match(/^\/api\/messaging(\/(?:discord|telegram)(?:\/(?:test|link))?)?$/);
+  if (msgRoute) {
+    let body: any = {};
+    if (method === "PUT" || method === "POST") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 2_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
+    }
+    const r = await handleMessaging(db, env, { uid: user.uid, isAdmin: user.isAdmin }, method, msgRoute[1] || "", body, (await readPro(db, user.uid)).pro);
     return json(r.body, r.status);
   }
 

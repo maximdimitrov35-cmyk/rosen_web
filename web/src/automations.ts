@@ -43,6 +43,11 @@ export interface Automation {
   last_status: string | null; // ok | missed | busy | paused_pro | paused_moderation | daily_cap | error | gone
   email_result: boolean; // 📧 "Also email me the result" (off by default)
   last_email_status: string | null; // sent | failed | cap_user | cap_global | no_email (null = email off / never tried)
+  // 📨 Messaging apps (12 Dec 2026): also send the result to Discord / Telegram (off by default; connect first).
+  send_discord: boolean;
+  send_telegram: boolean;
+  last_discord_status: string | null; // sent | failed | cap | busy | disconnected | not_connected (null = off / never tried)
+  last_telegram_status: string | null;
 }
 
 /** Cost protection. All of these are enforced by the Worker; Max can change them here. */
@@ -144,6 +149,8 @@ export interface AutomationInput {
   chat_id: string | null;
   link: AutoLink | null;
   email_result: boolean;
+  send_discord: boolean;
+  send_telegram: boolean;
 }
 
 /** Checks everything the user can send. The Worker also checks that the next run is in the future. */
@@ -184,6 +191,8 @@ export function cleanAutomation(body: any): Clean<AutomationInput> {
       chat_id: chat,
       link,
       email_result: body?.email_result === true,
+      send_discord: body?.send_discord === true,
+      send_telegram: body?.send_telegram === true,
     },
   };
 }

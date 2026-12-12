@@ -20,6 +20,7 @@ const stats: Shape<typeof en> = {
   images: "Создано картинок",
   automationRuns: "Запуски автоматизаций",
   emails: "Отправлено писем",
+  appMessages: "Отправлено в Discord / Telegram",
   routerChecks: "Проверки автопоиска",
   routerSub: "{yes} отправлено в поиск · {tokens} токенов (отдельно ~200K в день)",
   proUsers: "Pro-пользователи сейчас",

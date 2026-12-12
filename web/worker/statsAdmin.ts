@@ -125,6 +125,7 @@ export const STAT_KEYS: StatKey[] = [
   "router_calls",
   "router_searches",
   "router_tokens",
+  "app_messages",
 ];
 /** Groq's free daily token allowance the panel compares against (approximate, shared by every model). */
 export const GROQ_DAILY_ALLOWANCE = 200_000;

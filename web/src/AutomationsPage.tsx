@@ -6,6 +6,8 @@ import { SettingsButton } from "./Settings";
 import { useT, type TKey } from "./i18n";
 import { ProBadge, ProLock, usePro } from "./ProBits";
 import { AUTOMATION_LIMITS as L, cleanAutomation, nextRun, type AutoKind, type Automation, type RepeatType } from "./automations";
+import MessagingCard from "./MessagingCard";
+import type { MessagingState } from "./messaging";
 
 interface ListData {
   automations: Automation[];
@@ -26,6 +28,8 @@ interface Draft {
   search: boolean;
   chat_id: string;
   email_result: boolean;
+  send_discord: boolean;
+  send_telegram: boolean;
 }
 
 export const browserTz = () => {
@@ -45,11 +49,11 @@ export function fmtWhen(iso: string | null, locale?: string) {
 
 function draftFrom(a: Automation | null, kind: AutoKind, t: (k: TKey) => string): Draft {
   if (a)
-    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "", email_result: a.email_result === true };
+    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "", email_result: a.email_result === true, send_discord: a.send_discord === true, send_telegram: a.send_telegram === true };
   const tz = browserTz();
-  if (kind === "briefing") return { id: null, kind, title: t("automations.briefingName"), prompt: "", type: "daily", times: ["07:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false };
-  if (kind === "weekly") return { id: null, kind, title: t("automations.weeklyName"), prompt: "", type: "weekly", times: ["18:00"], days: [0], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false };
-  return { id: null, kind, title: "", prompt: "", type: "daily", times: ["08:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false };
+  if (kind === "briefing") return { id: null, kind, title: t("automations.briefingName"), prompt: "", type: "daily", times: ["07:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false };
+  if (kind === "weekly") return { id: null, kind, title: t("automations.weeklyName"), prompt: "", type: "weekly", times: ["18:00"], days: [0], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false };
+  return { id: null, kind, title: "", prompt: "", type: "daily", times: ["08:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false };
 }
 
 export function bodyFrom(d: Draft, tz: string, link?: Automation["link"]) {
@@ -63,6 +67,8 @@ export function bodyFrom(d: Draft, tz: string, link?: Automation["link"]) {
     search: d.kind === "custom" && d.search,
     chat_id: d.chat_id || null,
     email_result: d.email_result === true,
+    send_discord: d.send_discord === true,
+    send_telegram: d.send_telegram === true,
     ...(link ? { link } : {}),
   };
 }
@@ -77,10 +83,13 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
   const [draft, setDraft] = useState<Draft | null>(null);
   // ▶️ Run now: per-automation feedback (running / done note / error). Not saved anywhere: it's just this visit.
   const [runs, setRuns] = useState<Record<string, { state: "running" | "done" | "error"; text: string }>>({});
+  // 📨 Discord / Telegram connections (null until loaded; a failed load just hides the card).
+  const [msg, setMsg] = useState<MessagingState | null>(null);
 
   async function load() {
     setLoadErr(false);
     try {
+      api<MessagingState>("/api/messaging").then(setMsg, () => {});
       setData(await api<ListData>("/api/automations"));
     } catch {
       setLoadErr(true);
@@ -169,13 +178,14 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
               <span className="muted small" translate="no">{`${data.automations.length}/${data.limit}`}</span>
               {pro && <ProBadge />}
             </div>
+            {msg && (canEdit || msg.discord.connected || msg.telegram.connected) && <MessagingCard state={msg} setState={setMsg} pro={canEdit} />}
             {!canEdit && <ProLock text={data.automations.length ? t("automations.keptLocked") : t("automations.locked")} />}
             {data.automations.length === 0 && !draft && <p className="muted small">{t("automations.empty")}</p>}
             <ul className="auto-list">
               {data.automations.map((a) =>
                 draft?.id === a.id ? (
                   <li key={a.id} className="memory-card">
-                    <Editor draft={draft} setDraft={setDraft} chats={chats} busy={busy} onSave={save} onCancel={() => setDraft(null)} tz={a.tz} />
+                    <Editor draft={draft} setDraft={setDraft} chats={chats} busy={busy} onSave={save} onCancel={() => setDraft(null)} tz={a.tz} msg={msg} />
                   </li>
                 ) : (
                   <li key={a.id} className={`auto-item memory-card ${a.enabled && a.status === "active" ? "" : "off"}`}>
@@ -194,10 +204,14 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
                       {a.city && <> · ☁️ {a.city.name}</>}
                       {a.search && <> · 🔎</>}
                       {a.email_result && <> · <span role="img" aria-label={t("automations.emailOn")} title={t("automations.emailOn")}>📧</span></>}
+                      {a.send_discord && <> · <span role="img" aria-label={t("automations.discordOn")} title={t("automations.discordOn")}>💬</span></>}
+                      {a.send_telegram && <> · <span role="img" aria-label={t("automations.telegramOn")} title={t("automations.telegramOn")}>✈️</span></>}
                     </div>
                     {a.enabled && a.next_run_at && <div className="small">{t("automations.next", { when: fmtWhen(a.next_run_at, locale) })}</div>}
                     {a.last_status && <div className="muted small">{lastText(a.last_status, t)}{a.last_run_at ? ` ${t("automations.lastRun", { when: fmtWhen(a.last_run_at, locale) })}` : ""}</div>}
                     {a.email_result && a.last_email_status && a.last_email_status !== "sent" && <div className="muted small">{emailText(a.last_email_status, t)}</div>}
+                    {a.send_discord && a.last_discord_status && a.last_discord_status !== "sent" && <div className="muted small">{appText("Discord", a.last_discord_status, t)}</div>}
+                    {a.send_telegram && a.last_telegram_status && a.last_telegram_status !== "sent" && <div className="muted small">{appText("Telegram", a.last_telegram_status, t)}</div>}
                     <div className="auto-actions">
                       {canEdit && (
                         <button
@@ -230,7 +244,7 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
             </ul>
             {canEdit && draft && draft.id === null && (
               <div className="memory-card">
-                <Editor draft={draft} setDraft={setDraft} chats={chats} busy={busy} onSave={save} onCancel={() => setDraft(null)} tz={browserTz()} />
+                <Editor draft={draft} setDraft={setDraft} chats={chats} busy={busy} onSave={save} onCancel={() => setDraft(null)} tz={browserTz()} msg={msg} />
               </div>
             )}
             {canEdit && !draft && (
@@ -266,13 +280,17 @@ function emailText(status: string, t: (k: TKey) => string) {
   if (status === "no_email") return t("automations.email_none");
   return t("automations.email_failed");
 }
+function appText(app: string, status: string, t: (k: TKey, v?: Record<string, string | number>) => string) {
+  const known = ["failed", "cap", "busy", "disconnected", "not_connected"];
+  return t((known.includes(status) ? `automations.app_${status}` : "automations.app_failed") as TKey, { app });
+}
 function lastText(status: string, t: (k: TKey) => string) {
   const key = `automations.last_${status}` as TKey;
   const known = ["ok", "busy", "daily_cap", "paused_pro", "paused_moderation", "gone", "error", "missed"];
   return t(known.includes(status) ? key : "automations.last_error");
 }
 
-function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz }: { draft: Draft; setDraft: (d: Draft) => void; chats: { id: string; title: string }[]; busy: boolean; onSave: () => void; onCancel: () => void; tz: string }) {
+function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { draft: Draft; setDraft: (d: Draft) => void; chats: { id: string; title: string }[]; busy: boolean; onSave: () => void; onCancel: () => void; tz: string; msg?: MessagingState | null }) {
   const { t, locale } = useT();
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
   const custom = draft.kind === "custom";
@@ -366,6 +384,17 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz }: { draft:
           <span className="muted small auto-hint">{t("automations.emailHint")}</span>
         </span>
       </label>
+      {(msg?.discord.connected || draft.send_discord) && (
+        <label className="auto-check">
+          <input type="checkbox" checked={draft.send_discord} onChange={(e) => set({ send_discord: e.target.checked })} /> {t("automations.sendDiscordLabel")}
+        </label>
+      )}
+      {(msg?.telegram.connected || draft.send_telegram) && (
+        <label className="auto-check">
+          <input type="checkbox" checked={draft.send_telegram} onChange={(e) => set({ send_telegram: e.target.checked })} /> {t("automations.sendTelegramLabel")}
+        </label>
+      )}
+      {msg && !msg.discord.connected && !msg.telegram.connected && !draft.send_discord && !draft.send_telegram && <p className="muted small">{t("automations.sendAppsHint")}</p>}
       <label className="auto-field">
         {t("automations.chatLabel")}
         <select value={draft.chat_id} onChange={(e) => set({ chat_id: e.target.value })}>

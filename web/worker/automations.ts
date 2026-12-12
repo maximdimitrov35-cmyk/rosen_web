@@ -14,6 +14,7 @@
 //   DELETE /api/automations/:id      everyone
 //   POST   /api/automations/:id/run  Pro      → ▶️ Run now (runAutomationNow): counts toward the daily runs, 60 s cooldown
 // 📧 "Also email me the result" (email_result, off by default) is sent after a successful run: worker/automail.ts.
+// 📨 "Also send to Discord / Telegram" (send_discord / send_telegram, off by default) right after it: worker/messaging.ts.
 // The cron (`scheduled()` in index.ts, every 15 minutes) calls runDueAutomations().
 import { Firestore, serverTime, toFields, type Doc, type Env } from "./firestore";
 import { adminEmails } from "./auth";
@@ -25,6 +26,7 @@ import { systemPrompt, searchSystemPrompt } from "./rosen";
 import { runSearch, SearchError, type Source } from "./search";
 import { geocodeCity, weatherContext, weatherLine } from "./live";
 import { emailResult, newMeter, type MailResult, type Meter } from "./automail";
+import { MSG_FIELDS, sendToApps, type AppsResult } from "./messaging"; // 📨 Discord / Telegram
 import { bump, bumpStats } from "./stats";
 import {
   AUTOMATION_LIMITS as L,
@@ -74,6 +76,10 @@ export function jobOut(d: Doc): Automation {
     last_status: typeof x.last_status === "string" ? x.last_status : null,
     email_result: x.email_result === true,
     last_email_status: typeof x.last_email_status === "string" ? x.last_email_status : null,
+    send_discord: x.send_discord === true,
+    send_telegram: x.send_telegram === true,
+    last_discord_status: typeof x.last_discord_status === "string" ? x.last_discord_status : null,
+    last_telegram_status: typeof x.last_telegram_status === "string" ? x.last_telegram_status : null,
   };
 }
 
@@ -130,6 +136,8 @@ async function fieldsFrom(input: ReturnType<typeof cleanAutomation> & { ok: true
     chat_id: v.chat_id,
     link: v.link as any,
     email_result: v.email_result,
+    send_discord: v.send_discord,
+    send_telegram: v.send_telegram,
   };
 }
 
@@ -392,14 +400,18 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number, met
     await finish(db, claimed, j, occurrence, now, "error", false);
     return "error";
   }
-  const { mail } = await deliver(db, env, job, j, uid, String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter);
-  await finish(db, claimed, j, occurrence, now, "ok", true, { uid, day, runs: runsToday + 1 }, mailMore(mail));
+  const { mail, apps } = await deliver(db, env, job, j, uid, String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter);
+  await finish(db, claimed, j, occurrence, now, "ok", true, { uid, day, runs: runsToday + 1 }, mailMore(mail, apps));
   return "ok";
 }
 
-const ACCOUNT_FIELDS = ["ui_language", "auto_day", "auto_runs", "auto_mail_day", "auto_mails"];
+const ACCOUNT_FIELDS = ["ui_language", "auto_day", "auto_runs", "auto_mail_day", "auto_mails", ...MSG_FIELDS];
 
-const mailMore = (mail: MailResult): More => ({ jobFields: mail.status ? { last_email_status: mail.status } : {}, userFields: mail.userFields, writes: mail.writes });
+const mailMore = (mail: MailResult, apps?: AppsResult): More => ({
+  jobFields: { ...(mail.status ? { last_email_status: mail.status } : {}), ...(apps?.jobFields || {}) },
+  userFields: { ...mail.userFields, ...(apps?.userFields || {}) },
+  writes: mail.writes,
+});
 
 /** Makes the result text (no writes). Shared by the cron and ▶️ Run now. */
 async function produce(db: Firestore, env: Env, job: Doc, j: Automation, uid: string, now: number, lang: BLang, lastTry: boolean, meter: Meter): Promise<{ text: string; sources: Source[] } | { busy: true } | { error: string }> {
@@ -426,7 +438,7 @@ async function deliver(
   account: Record<string, any> | undefined,
   now: number,
   meter: Meter,
-): Promise<{ target: string; mail: MailResult }> {
+): Promise<{ target: string; mail: MailResult; apps: AppsResult }> {
   const heading = j.kind === "custom" ? `🤖 **${j.title.replace(/\*/g, "")}**\n\n` : "";
   // The chosen chat, or the 🤖 Automations chat (also when the chosen chat was deleted meanwhile).
   let target = j.chat_id || (await ensureAutomationsChat(db, uid));
@@ -440,7 +452,20 @@ async function deliver(
   meter.runs++;
   // The result is in the chat now; the email is extra and can't fail the run.
   const mail = await emailResult(db, env, { job: j, to, content, sources, lang, day, account, now, meter });
-  return { target, mail };
+  // 📨 Discord / Telegram: also extra, also can't fail the run.
+  let apps: AppsResult = { discord: null, telegram: null, jobFields: {}, userFields: {}, sent: 0 };
+  try {
+    const spend = { calls: meter.appCalls || 0 }; // one budget for the whole tick
+    try {
+      apps = await sendToApps(env, { job: j, account, content, sources, lang, now }, spend);
+    } finally {
+      meter.appCalls = spend.calls;
+    }
+  } catch (err) {
+    console.error("Automation messaging failed", job.id, String(err).slice(0, 120));
+  }
+  meter.apps = (meter.apps || 0) + apps.sent;
+  return { target, mail, apps };
 }
 
 async function customFor(db: Firestore, env: Env, uid: string, j: Automation, isAdmin: boolean, meter: Meter): Promise<{ text: string; sources: Source[] } | { busy: true } | { error: string }> {
@@ -520,7 +545,7 @@ export async function runDueAutomations(env: Env, now = Date.now()): Promise<Tic
       break;
     }
   }
-  if (meter.runs || meter.tokens) await bumpStats(env, { automation_runs: meter.runs, emails: meter.emails, groq_tokens: meter.tokens }, now, db);
+  if (meter.runs || meter.tokens) await bumpStats(env, { automation_runs: meter.runs, emails: meter.emails, groq_tokens: meter.tokens, app_messages: meter.apps || 0 }, now, db);
   return out;
 }
 
@@ -584,6 +609,7 @@ export async function runAutomationNow(
   const meter = newMeter();
   let target = "";
   let mail: MailResult;
+  let apps: AppsResult | undefined;
   try {
     const r = await produce(db, env, job, j, uid, now, lang, true, meter);
     if ("busy" in r) {
@@ -595,7 +621,7 @@ export async function runAutomationNow(
       await unclaim();
       return no("Something went wrong running this automation. Try again later.", 502);
     }
-    ({ target, mail } = await deliver(db, env, job, j, uid, user.email || String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter));
+    ({ target, mail, apps } = await deliver(db, env, job, j, uid, user.email || String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter));
   } catch (err) {
     console.error("Run now failed", id, String(err).slice(0, 200));
     await unclaim();
@@ -605,6 +631,7 @@ export async function runAutomationNow(
 
   const fields: Record<string, any> = { last_status: "ok", last_run_at: new Date(now).toISOString() };
   if (mail.status) fields.last_email_status = mail.status;
+  Object.assign(fields, apps?.jobFields || {});
   const remove: string[] = [];
   if (j.schedule.type === "once" && j.enabled && j.status === "active") {
     Object.assign(fields, { status: "done", next_run_at: null, attempts: 0 });
@@ -615,13 +642,13 @@ export async function runAutomationNow(
     if (next) fields.due_at = new Date(next);
     else remove.push("due_at");
   }
-  const userFields = { auto_day: day, auto_runs: runsToday + 1, ...mail.userFields };
+  const userFields = { auto_day: day, auto_runs: runsToday + 1, ...mail.userFields, ...(apps?.userFields || {}) };
   await db.commit([
     { update: { name: job.name, fields: toFields(fields as any) }, updateMask: { fieldPaths: [...Object.keys(fields), ...remove] }, currentDocument: { exists: true }, updateTransforms: [serverTime("updated_at")] },
     { update: { name: db.docName(`users/${uid}`), fields: toFields(userFields) }, updateMask: { fieldPaths: Object.keys(userFields) } },
     ...mail.writes,
   ]);
-  bump(env, { automation_runs: meter.runs, emails: meter.emails, groq_tokens: meter.tokens }, ctx, db);
+  bump(env, { automation_runs: meter.runs, emails: meter.emails, groq_tokens: meter.tokens, app_messages: meter.apps || 0 }, ctx, db);
   const fresh = await db.get(`${AUTOMATIONS}/${id}`);
-  return ok({ automation: fresh ? jobOut(fresh) : { ...j, ...fields }, chat_id: target, automations_chat: target !== j.chat_id, email: mail.status });
+  return ok({ automation: fresh ? jobOut(fresh) : { ...j, ...fields }, chat_id: target, automations_chat: target !== j.chat_id, email: mail.status, discord: apps?.discord ?? null, telegram: apps?.telegram ?? null });
 }

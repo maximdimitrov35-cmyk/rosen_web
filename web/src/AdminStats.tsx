@@ -20,7 +20,8 @@ export type StatKey =
   | "emails"
   | "router_calls"
   | "router_searches"
-  | "router_tokens";
+  | "router_tokens"
+  | "app_messages";
 
 export interface AdminStatsData {
   day: string;
@@ -39,6 +40,7 @@ const ROWS: { key: StatKey; label: TKey; icon: string }[] = [
   { key: "images", label: "stats.images", icon: "🎨" },
   { key: "automation_runs", label: "stats.automationRuns", icon: "🤖" },
   { key: "emails", label: "stats.emails", icon: "✉️" },
+  { key: "app_messages", label: "stats.appMessages", icon: "📨" },
 ];
 
 /** 📊 next to the ⚙️ gear. Render it only for admins. Icon-only on phones. */

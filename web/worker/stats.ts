@@ -17,7 +17,8 @@ export type StatKey =
   | "emails"
   | "router_calls"
   | "router_searches"
-  | "router_tokens";
+  | "router_tokens"
+  | "app_messages"; // 📨 automation results (and test messages) sent to Discord / Telegram
 
 export const STATS_TZ = "America/New_York";
 
