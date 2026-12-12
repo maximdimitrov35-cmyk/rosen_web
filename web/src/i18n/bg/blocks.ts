@@ -34,6 +34,8 @@ const blocks: Shape<typeof en> = {
   addTask: "＋ Добави като задача",
   allDay: "цял ден",
   addCalendar: "＋ Добави в календара",
+  broken: "Тази интерактивна част не можа да се покаже.",
+  brokenShow: "Покажи какво написа Rosen",
 };
 
 export default blocks;

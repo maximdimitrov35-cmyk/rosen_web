@@ -35,6 +35,8 @@ const blocks = {
   addTask: "＋ Add as task",
   allDay: "all day",
   addCalendar: "＋ Add to calendar",
+  broken: "This interactive part couldn't be shown.",
+  brokenShow: "Show what Rosen wrote",
 } as const;
 
 export default blocks;

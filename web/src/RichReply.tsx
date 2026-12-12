@@ -55,9 +55,27 @@ export default function RichReply({ content, streaming, ui = {}, onUi, canPlan, 
               <div className="typing"><span /><span /><span /></div> {t("blocks.building")}
             </div>
           );
+        if (s.type === "broken") return <BrokenBlock key={i} raw={s.kind === "quiz" ? "" : s.raw} />;
         const key = `b${s.index}`;
         return <BlockView key={i} block={s.block} value={ui[key]} onChange={set(key)} canPlan={canPlan} />;
       })}
+    </div>
+  );
+}
+
+/** 12 Dec: a block Rosen wrote with JSON we couldn't read even after repair: a small note instead of raw tags. */
+function BrokenBlock({ raw }: { raw: string }) {
+  const { t } = useT();
+  return (
+    <div className="rb rb-broken" role="note">
+      <span aria-hidden>⚠️</span> {t("blocks.broken")}
+      {raw && (
+        // Raw text only behind a closed toggle, as plain React text (never HTML). Quizzes get none: it would show the answers.
+        <details className="rb-broken-details">
+          <summary>{t("blocks.brokenShow")}</summary>
+          <pre>{raw}</pre>
+        </details>
+      )}
     </div>
   );
 }

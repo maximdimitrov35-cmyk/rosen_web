@@ -34,6 +34,8 @@ const blocks: Shape<typeof en> = {
   addTask: "＋ Ajouter en tâche",
   allDay: "toute la journée",
   addCalendar: "＋ Ajouter à l'agenda",
+  broken: "Cette partie interactive n'a pas pu s'afficher.",
+  brokenShow: "Voir ce que Rosen a écrit",
 };
 
 export default blocks;

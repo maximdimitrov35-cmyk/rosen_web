@@ -562,6 +562,10 @@ textarea.field { min-height: 70px; resize: vertical; }
 .rb-label { font-weight: 600; }
 .rb-muted { color: var(--muted); font-size: 13px; }
 .rb-body { margin: 6px 0 0; color: var(--text); white-space: pre-wrap; }
+.rb-broken { color: var(--muted); font-size: 13px; }
+.rb-broken-details { margin-top: 6px; }
+.rb-broken-details summary { cursor: pointer; font-size: 12px; }
+.rb-broken-details pre { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; font-size: 11px; margin: 6px 0 0; }
 .rb-pending { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
 .rb-bar { height: 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
 .rb-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .35s ease; }

@@ -29,7 +29,8 @@ export type Block = CardBlock | TableBlock | ProgressBlock | QuizBlock | Checkli
 export type Segment =
   | { type: "text"; text: string }
   | { type: "block"; block: Block; index: number } // index = position among all blocks in the reply (state key "b<index>")
-  | { type: "pending" }; // a block that is still streaming in
+  | { type: "pending" } // a block that is still streaming in
+  | { type: "broken"; kind: Block["kind"]; raw: string; index: number }; // 12 Dec: a block that couldn't be read even after repair (never shown as raw tags)
 
 /** Saved per-message state: checklist ticks, quiz answers (-1 = unanswered), "added" for task/event buttons. */
 export type UiValue = number[] | string;
@@ -212,18 +213,159 @@ function validate(kind: Block["kind"], d: any): Block | null {
 export function parseBlock(tag: string, inner: string): Block | null {
   const kind = TAGS[tag];
   if (!kind) return null;
-  try {
-    const raw = stripJsonFence(inner);
+  const raw = stripJsonFence(inner);
+  // 1) as written, 2) LaTeX backslashes fixed, 3) 12 Dec: full repair of common model JSON slips
+  // (unescaped inner quotes, raw line breaks, smart/single quotes, trailing commas, unquoted keys, odd spaces).
+  for (const attempt of [() => raw, () => repairJsonBackslashes(raw), () => repairJson(raw)]) {
     let data: unknown;
     try {
-      data = JSON.parse(raw);
+      data = JSON.parse(attempt());
     } catch {
-      data = JSON.parse(repairJsonBackslashes(raw)); // e.g. LaTeX like \frac or \lim inside a quiz
+      continue;
     }
     return validate(kind, data);
-  } catch {
-    return null;
   }
+  return null;
+}
+
+/** 12 Dec: last resort for a block whose JSON can't be repaired: pull out the plain strings we can trust. */
+export function salvageBlock(tag: string, inner: string): Block | null {
+  const kind = TAGS[tag];
+  if (kind !== "checklist" && kind !== "diagram" && kind !== "card") return null; // quizzes/dates/numbers: too risky to guess
+  const src = stripJsonFence(inner);
+  const unq = (v: string) => v.replace(/\\n/g, " ").replace(/\\(["'`\\/])/g, "$1").replace(/\\t/g, " ");
+  const Q = `["\u201c\u201d]`;
+  const pairs: [string, string][] = [];
+  const pairRe = new RegExp(`["'\u201c\u201d]?([A-Za-z_]+)["'\u201c\u201d]?\\s*:\\s*${Q}((?:\\\\.|[^"\u201c\u201d\\\\])*)${Q}`, "g");
+  for (let m = pairRe.exec(src); m; m = pairRe.exec(src)) pairs.push([m[1].toLowerCase(), unq(m[2])]);
+  const get = (k: string) => pairs.find((p) => p[0] === k)?.[1] ?? "";
+  if (kind === "checklist") {
+    const at = src.search(/["'\u201c\u201d]?items["'\u201c\u201d]?\s*:\s*\[/);
+    if (at < 0) return null;
+    const body = src.slice(src.indexOf("[", at) + 1);
+    const end = body.search(/["\u201c\u201d]\s*\]/); // the list ends at the first quote-then-]
+    const list = end >= 0 ? body.slice(0, end + 1) : body;
+    const items: string[] = [];
+    const itemRe = new RegExp(`${Q}((?:\\\\.|[^"\u201c\u201d\\\\])*)${Q}`, "g");
+    for (let m = itemRe.exec(list); m; m = itemRe.exec(list)) if (m[1].trim()) items.push(unq(m[1]));
+    return validate(kind, { title: get("title"), items });
+  }
+  if (kind === "diagram") {
+    const steps: { label: string; note: string }[] = [];
+    for (const [k, v] of pairs) {
+      if (k === "label" || k === "text") steps.push({ label: v, note: "" });
+      else if ((k === "note" || k === "detail") && steps.length) steps[steps.length - 1].note = v;
+    }
+    return validate(kind, { title: get("title"), steps, cycle: /["']?cycle["']?\s*:\s*true/.test(src) });
+  }
+  return validate(kind, { title: get("title"), body: get("body") });
+}
+
+/** Characters that look like spaces but aren't JSON whitespace (models sometimes put them between tokens). */
+const ODD_SPACE = /[\u00a0\u1680\u2000-\u200b\u202f\u205f\u2060\u3000\ufeff]/;
+const SMART_Q = /[\u201c\u201d\u201e]/;
+
+/** Emits a backslash escape found inside a string, the same way repairJsonBackslashes does (+ \` and \' dropped). */
+function fixEscape(n: string, rest: string): string {
+  if (n === "`" || n === "'") return n; // not JSON escapes: keep the character, drop the backslash
+  let keep = false;
+  if (n === '"' || n === "\\" || n === "/") keep = true;
+  else if (n === "u") keep = /^[0-9a-fA-F]{4}/.test(rest);
+  else if (n === "n") keep = !LATEX_AFTER_N.test(rest);
+  else if (n === "b" || n === "f" || n === "r" || n === "t") keep = !/^[a-zA-Z]/.test(rest);
+  return keep ? "\\" + n : "\\\\" + n;
+}
+
+/**
+ * 12 Dec: repairs the JSON slips models make inside [[ROSEN_X]] blocks. Never evaluates anything — it only
+ * rewrites characters so JSON.parse can read it:
+ * - a " inside a string that isn't followed by , : } ] (or the end) is an inner quote → \"
+ * - raw line breaks / tabs / control characters inside strings → \n, \t, space
+ * - “smart” or 'single' quotes used as string delimiters → "
+ * - trailing commas, unquoted keys, True/False/None, odd Unicode spaces between tokens
+ * - LaTeX backslashes (as repairJsonBackslashes) and \` / \' escapes
+ */
+export function repairJson(src: string): string {
+  const s = String(src || "");
+  let out = "";
+  let inStr = false;
+  let close: '"' | "'" | "smart" = '"';
+  const prevSig = () => out.replace(/\s+$/, "").slice(-1);
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (!inStr) {
+      if (c === '"' || c === "'" || SMART_Q.test(c)) {
+        inStr = true;
+        close = c === '"' ? '"' : c === "'" ? "'" : "smart";
+        out += '"';
+        continue;
+      }
+      if (ODD_SPACE.test(c)) {
+        out += " ";
+        continue;
+      }
+      if (c === ",") {
+        if (/^[\s\u00a0\u202f\ufeff]*[}\]]/.test(s.slice(i + 1))) continue; // trailing comma
+        out += c;
+        continue;
+      }
+      if (/[A-Za-z_$]/.test(c) && !/[\w$]/.test(s[i - 1] || "")) {
+        const rest = s.slice(i);
+        const key = rest.match(/^([A-Za-z_$][\w$]*)\s*:/);
+        if (key && (prevSig() === "{" || prevSig() === ",")) {
+          out += `"${key[1]}"`;
+          i += key[1].length - 1;
+          continue;
+        }
+        const lit = rest.match(/^(True|False|None|undefined)(?![\w$])/);
+        if (lit) {
+          out += lit[1] === "True" ? "true" : lit[1] === "False" ? "false" : "null";
+          i += lit[1].length - 1;
+          continue;
+        }
+      }
+      out += c;
+      continue;
+    }
+    // inside a string
+    if (c === "\\") {
+      const n = s[i + 1] ?? "";
+      if (n === "" || n < " ") {
+        out += "\\\\"; // a lone backslash before a line break / the end: keep it as text
+        continue;
+      }
+      if (close === "'" && n === "'") out += "'";
+      else out += fixEscape(n, s.slice(i + 2));
+      i++;
+      continue;
+    }
+    const isEnd = close === '"' ? c === '"' : close === "'" ? c === "'" : SMART_Q.test(c) || c === '"';
+    if (isEnd) {
+      const rest = s.slice(i + 1);
+      const m = rest.match(/^[\s\u00a0\u202f]*([,:}\]]|$)/);
+      let ends = Boolean(m);
+      if (m && m[1] === ",") {
+        // "Hello", she said" — a comma followed by prose is still inside the string
+        const after = rest.slice(m[0].length);
+        ends = /^[\s\u00a0\u202f]*(["'\u201c\u201d{[\]}\-0-9]|true\b|false\b|null\b|[A-Za-z_$][\w$]*\s*:|$)/.test(after);
+      }
+      if (ends) {
+        inStr = false;
+        out += '"';
+        continue;
+      }
+      out += c === '"' ? '\\"' : c; // an inner quote: keep it as text
+      continue;
+    }
+    if (c === '"') out += '\\"';
+    else if (c === "\n") out += "\\n";
+    else if (c === "\r") continue;
+    else if (c === "\t") out += "\\t";
+    else if (c < " ") out += " ";
+    else out += c;
+  }
+  if (inStr) out += '"';
+  return out;
 }
 
 const LATEX_AFTER_N = /^(?:eq|abla|u\b|ot|eg|less|gtr|i\b|leq|geq)/;
@@ -266,9 +408,28 @@ export function repairJsonBackslashes(src: string): string {
   return out;
 }
 
+const TAG_ALT = "CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR\\\\?_ACTION";
+const ZW = "[\\u200b\\u200c\\u2060\\ufeff]*";
+// [[ROSEN_X]] the way models sometimes mangle it: \[\[ROSEN_X\]\] (Markdown-escaped), ROSEN\_X, lower case,
+// spaces or zero-width characters inside the brackets.
+const LOOSE_TAG_RE = new RegExp(`\\\\?\\[${ZW}\\\\?\\[${ZW}\\s*(\\/?)${ZW}(?:ROSEN\\\\?_)?(${TAG_ALT})${ZW}\\s*\\\\?\\]${ZW}\\\\?\\]`, "g");
+// Lower case only counts with the rosen_ prefix, so wiki-style [[task]] in normal text is left alone.
+const LOWER_TAG_RE = new RegExp(`\\[\\[(\\/?)rosen\\\\?_(${TAG_ALT})\\]\\]`, "gi");
+const TICKED_BLOCK_RE = /`(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])`/g;
+const TICKED_TAG_RE = /`+(\[\[\/?ROSEN_(?:CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\])`+/g;
+
+/** 12 Dec: puts mangled block tags back into the exact [[ROSEN_X]] / [[/ROSEN_X]] form. */
+export function normalizeTags(content: string): string {
+  return String(content || "")
+    .replace(LOOSE_TAG_RE, (_m, slash: string, tag: string) => `[[${slash}ROSEN_${tag.replace("\\", "")}]]`)
+    .replace(LOWER_TAG_RE, (_m, slash: string, tag: string) => `[[${slash}ROSEN_${tag.toUpperCase().replace("\\", "")}]]`)
+    .replace(TICKED_BLOCK_RE, "$1")
+    .replace(TICKED_TAG_RE, "$1");
+}
+
 /** Splits a reply into text and blocks. While streaming, an unfinished block becomes a "pending" placeholder. */
 export function parseReply(content: string, streaming = false): Segment[] {
-  const text = String(content || "").replace(FENCED_RE, "$1");
+  const text = normalizeTags(content).replace(FENCED_RE, "$1");
   if (!/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]/.test(text) && !(streaming && /\[\[?[A-Z_]*$/.test(text))) return text ? [{ type: "text", text }] : [];
   const out: Segment[] = [];
   let last = 0;
@@ -282,9 +443,9 @@ export function parseReply(content: string, streaming = false): Segment[] {
   BLOCK_RE.lastIndex = 0;
   for (let m = BLOCK_RE.exec(text); m; m = BLOCK_RE.exec(text)) {
     push(text.slice(last, m.index));
-    const block = parseBlock(m[1], m[2]);
+    const block = parseBlock(m[1], m[2]) ?? salvageBlock(m[1], m[2]);
     if (block) out.push({ type: "block", block, index });
-    else push(m[0]); // malformed: show it exactly as Rosen wrote it
+    else out.push({ type: "broken", kind: TAGS[m[1]], raw: m[0], index }); // 12 Dec: never show raw [[ROSEN_…]] JSON
     index++;
     last = m.index + m[0].length;
   }
@@ -293,13 +454,13 @@ export function parseReply(content: string, streaming = false): Segment[] {
     // The reply ended without the closing tag (e.g. cut off at the token limit): still render it if the JSON is whole.
     const om = tail.match(OPEN_RE);
     if (om && om.index !== undefined) {
-      const inner = tail.slice(om.index + om[0].length).trim();
-      const block = parseBlock(om[1], inner);
-      if (block) {
-        push(tail.slice(0, om.index));
-        out.push({ type: "block", block, index });
-        tail = "";
-      }
+      // A stray/mismatched closing tag at the end (e.g. [[/ROSEN_TABLE]] after a CARD) is dropped first.
+      const inner = tail.slice(om.index + om[0].length).replace(/\[\[\/(?:ROSEN_)?[A-Z_]+\]\]\s*$/, "").trim();
+      const block = parseBlock(om[1], inner) ?? salvageBlock(om[1], inner);
+      push(tail.slice(0, om.index));
+      if (block) out.push({ type: "block", block, index });
+      else out.push({ type: "broken", kind: TAGS[om[1]], raw: tail.slice(om.index), index });
+      tail = "";
     }
   }
   if (streaming) {

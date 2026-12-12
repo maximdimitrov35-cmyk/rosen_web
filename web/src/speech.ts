@@ -5,6 +5,8 @@
 // The device's voice is free, unlimited, works for guests too and speaks French, Bulgarian or Russian when the
 // phone/PC has that voice installed. Nothing is sent to the Worker.
 
+import { normalizeTags } from "./blocks";
+
 export type SpeechLang = "en" | "fr" | "bg" | "ru" | "other";
 /** BCP-47 language prefixes the browser voices are matched against. */
 export const SPEECH_BCP47: Record<Exclude<SpeechLang, "other">, string> = { en: "en", fr: "fr", bg: "bg", ru: "ru" };
@@ -20,7 +22,7 @@ const EMOJI_RE = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}\u{1F1E6}-\u
  * LaTeX, HTML, links' addresses, bare URLs, emoji and Markdown symbols. Table rows become comma lists.
  */
 export function cleanForSpeech(input: string): string {
-  let s = String(input || "").replace(/\r\n?/g, "\n");
+  let s = normalizeTags(String(input || "")).replace(/\r\n?/g, "\n");
   s = s.replace(BLOCK_RE, "\n").replace(OPEN_BLOCK_TAIL_RE, "\n").replace(/\[\[\/?[A-Z_]+\]\]/g, " ");
   s = s.replace(/```[\s\S]*?```/g, "\n").replace(/```[\s\S]*$/, "\n").replace(/~~~[\s\S]*?~~~/g, "\n");
   s = s
