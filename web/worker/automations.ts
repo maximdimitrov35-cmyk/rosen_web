@@ -495,11 +495,21 @@ const SUMMARY_LANG: Record<BLang, string> = { en: "English", bg: "Bulgarian", fr
 async function briefingFor(db: Firestore, env: Env, uid: string, j: Automation, now: number, lang: BLang, lastTry: boolean, meter: Meter): Promise<{ text: string } | { busy: true }> {
   const [taskDocs, eventDocs, weather] = await Promise.all([
     db.query(`users/${uid}`, "tasks", { limit: 300, select: ["text", "done", "deadline", "has_time", "done_at"] }).catch(() => [] as Doc[]),
-    db.query(`users/${uid}`, "calendar_events", { limit: 400, select: ["title", "all_day", "start", "end", "start_date", "end_date", "repeat"] }).catch(() => [] as Doc[]),
+    db.query(`users/${uid}`, "calendar_events", { limit: 400, select: ["title", "all_day", "start", "end", "start_date", "end_date", "repeat", "repeat_interval", "repeat_days", "repeat_monthly", "repeat_end", "repeat_until", "repeat_count", "exdates"] }).catch(() => [] as Doc[]),
     j.kind === "briefing" && j.city ? weatherLine(j.city) : Promise.resolve(undefined),
   ]);
   const tasks: PlainTask[] = taskDocs.map((d) => ({ text: String(d.data.text || ""), done: Boolean(d.data.done), deadline: typeof d.data.deadline === "string" ? d.data.deadline : null, has_time: d.data.has_time !== false, done_at: typeof d.data.done_at === "string" ? d.data.done_at : null }));
-  const events: PlainEvent[] = eventDocs.map((d) => ({ title: String(d.data.title || ""), all_day: Boolean(d.data.all_day), start: typeof d.data.start === "string" ? d.data.start : null, start_date: d.data.start_date || null, end_date: d.data.end_date || null, repeat: String(d.data.repeat || "none") }));
+  const events: PlainEvent[] = eventDocs.map((d) => ({ title: String(d.data.title || ""), all_day: Boolean(d.data.all_day), start: typeof d.data.start === "string" ? d.data.start : null, start_date: d.data.start_date || null, end_date: d.data.end_date || null, repeat: String(d.data.repeat || "none"), repeat_interval: d.data.repeat_interval, repeat_days: d.data.repeat_days ?? null, repeat_monthly: d.data.repeat_monthly ?? null, repeat_end: d.data.repeat_end, repeat_until: d.data.repeat_until ?? null, repeat_count: d.data.repeat_count ?? null, exdates: Array.isArray(d.data.exdates) ? d.data.exdates : [] }));
+  // Events other people invited this user to belong in the briefing too (not declined ones).
+  try {
+    const invites = await db.query("", "calendar_invites", { where: { field: "members", op: "ARRAY_CONTAINS", value: uid }, limit: 100 });
+    for (const inv of invites) {
+      const me = (Array.isArray(inv.data.guests) ? inv.data.guests : []).find((g: any) => g?.uid === uid);
+      if (!me || me.removed || me.status === "declined") continue;
+      const doc = await db.get(`users/${inv.data.owner_uid}/calendar_events/${inv.data.event_id}`).catch(() => null);
+      if (doc) events.push({ title: String(doc.data.title || ""), all_day: Boolean(doc.data.all_day), start: typeof doc.data.start === "string" ? doc.data.start : null, start_date: doc.data.start_date || null, end_date: doc.data.end_date || null, repeat: String(doc.data.repeat || "none"), repeat_interval: doc.data.repeat_interval, repeat_days: doc.data.repeat_days ?? null, repeat_monthly: doc.data.repeat_monthly ?? null, repeat_end: doc.data.repeat_end, repeat_until: doc.data.repeat_until ?? null, repeat_count: doc.data.repeat_count ?? null, exdates: Array.isArray(doc.data.exdates) ? doc.data.exdates : [] });
+    }
+  } catch { /* briefing still works without invites */ }
   const facts = j.kind === "briefing" ? computeBriefing(tasks, events, j.tz, now, lang, j.city ? weather ?? null : undefined) : computeWeekly(tasks, events, j.tz, now, lang);
   const extra = j.prompt ? `\nThe user also asked: ${j.prompt}` : "";
   const r = await groqText(

@@ -7,6 +7,8 @@
 // briefing stays at 07:00 across daylight-saving changes. Cron Triggers fire every 15 minutes (UTC),
 // so a job runs within about 15 minutes after its time.
 
+import { addDaysYmd, occurrenceDates, ruleFromFields } from "./recurrence";
+
 export type AutoKind = "custom" | "briefing" | "weekly";
 export type RepeatType = "once" | "daily" | "weekly";
 export interface Schedule {
@@ -293,6 +295,14 @@ export interface PlainEvent {
   start_date: string | null;
   end_date: string | null;
   repeat: string;
+  // Google-style custom recurrence (15 Dec 2026); missing on older events.
+  repeat_interval?: number;
+  repeat_days?: number[] | null;
+  repeat_monthly?: "day" | "weekday" | null;
+  repeat_end?: "never" | "on" | "after";
+  repeat_until?: string | null;
+  repeat_count?: number | null;
+  exdates?: string[]; // occurrences deleted / edited on their own (15 Dec 2026)
 }
 const short = (s: string, n = 80) => String(s || "").replace(/\s+/g, " ").replace(/\[\[/g, "[ [").trim().slice(0, n);
 const LIST_MAX = 8;
@@ -303,21 +313,16 @@ function list(lang: BLang, title: string, lines: string[]) {
 }
 const LOCALES: Record<BLang, string> = { en: "en-GB", bg: "bg-BG", fr: "fr-FR", ru: "ru-RU" };
 
-/** Event occurrences on local day `ymd` (simple repeats, same rules as the chat planner). */
+/** Event occurrences on local day `ymd` (Google-style repeats, same rules as the calendar). */
 function occursOn(e: PlainEvent, ymd: string, tz: string): boolean {
   const first = e.all_day ? String(e.start_date || "") : e.start ? localParts(Date.parse(e.start), tz).ymd : "";
   if (!DATE_RE.test(first) || ymd < first) return false;
-  const a = new Date(first + "T12:00:00Z");
-  const b = new Date(ymd + "T12:00:00Z");
-  const r = e.repeat || "none";
-  return (
-    ymd === first ||
-    r === "daily" ||
-    (r === "weekly" && a.getUTCDay() === b.getUTCDay()) ||
-    (r === "monthly" && a.getUTCDate() === b.getUTCDate()) ||
-    (r === "yearly" && a.getUTCDate() === b.getUTCDate() && a.getUTCMonth() === b.getUTCMonth()) ||
-    (r === "none" && e.all_day && !!e.end_date && ymd <= e.end_date)
-  );
+  const rule = ruleFromFields(e as any);
+  if (rule.freq === "none") return ymd === first || (e.all_day && !!e.end_date && ymd <= e.end_date);
+  // All-day events can span several days, so an occurrence may start before `ymd`.
+  const spanDays = e.all_day && e.end_date && DATE_RE.test(e.end_date) ? Math.max(0, Math.round((Date.parse(e.end_date) - Date.parse(first)) / 86400000)) : 0;
+  const ex = new Set(e.exdates || []);
+  return occurrenceDates(rule, first, addDaysYmd(ymd, 1), addDaysYmd(ymd, -spanDays)).some((occ) => !ex.has(occ) && occ <= ymd && ymd <= addDaysYmd(occ, spanDays));
 }
 
 export interface BriefFacts {

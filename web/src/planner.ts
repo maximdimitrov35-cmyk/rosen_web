@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api, cachedApi } from "./api";
 import { dateLocale, t as tr, tp, type TKey } from "./i18n";
+import { addDaysYmd, fieldsFromRule, occurrenceDates, ruleFromFields, type RepeatFreq } from "./recurrence";
+import type { AttachmentLink, EventGuest, EventReminder, EventType, GuestPermissions, GuestStatus, ShowAs, Visibility } from "./calendarExtras";
+export type { AttachmentLink, EventGuest, EventReminder, EventType, GuestPermissions, GuestStatus, ShowAs, Visibility };
 
 export type Priority = "none" | "low" | "medium" | "high";
 export interface Task {
@@ -14,7 +17,7 @@ export interface Task {
   priority: Priority;
   created_at: string | null;
 }
-export type Repeat = "none" | "daily" | "weekly" | "monthly" | "yearly";
+export type Repeat = RepeatFreq; // Google-style recurrence: see src/recurrence.ts
 export type Color = "pink" | "purple" | "blue" | "green" | "yellow" | "orange" | "red" | "gray";
 export interface CalEvent {
   id: string;
@@ -28,8 +31,58 @@ export interface CalEvent {
   location: string;
   notes: string;
   repeat: Repeat;
+  // Custom recurrence (15 Dec 2026); missing on events saved before then = every 1, never ends.
+  repeat_interval?: number;
+  repeat_days?: number[] | null;
+  repeat_monthly?: "day" | "weekday" | null;
+  repeat_end?: "never" | "on" | "after";
+  repeat_until?: string | null;
+  repeat_count?: number | null;
+  // Google-Calendar extras (15 Dec 2026). Optional so events saved before then (and chat EVENT blocks) still fit;
+  // the Worker always sends them with defaults filled in.
+  visibility?: Visibility;
+  show_as?: ShowAs;
+  event_type?: EventType;
+  meeting_url?: string;
+  timezone?: string; // IANA zone the event's wall-clock times belong to ("" = viewer's)
+  calendar_id?: string; // which of the user's calendars it sits on ("primary" = the main one)
+  guests?: EventGuest[];
+  guest_permissions?: GuestPermissions;
+  reminders?: EventReminder[];
+  attachments?: AttachmentLink[]; // links (Google Drive-style attachments are links in Rosen)
+  exdates?: string[]; // occurrence dates (YYYY-MM-DD) deleted / edited on their own
+  exception_of?: string | null; // series id when this event is one edited occurrence
+  exception_date?: string | null;
+  organizer_email?: string;
+  organizer_name?: string;
+  // Filled in by the server for events someone else invited you to (never stored on your copy — there is no copy).
+  role?: "organizer" | "guest" | "shared";
+  invite_id?: string;
+  share_id?: string; // shared-calendar events: which share they came through
+  share_perm?: SharePerm;
+  organizer_uid?: string;
+  my_status?: GuestStatus;
 }
-export type EventInput = Omit<CalEvent, "id">;
+export type EventInput = Omit<CalEvent, "id" | "role" | "invite_id" | "share_id" | "share_perm" | "organizer_uid" | "my_status" | "guests"> & {
+  share_id?: string; // creating into a shared calendar you can edit
+  guests?: { email: string; optional: boolean }[];
+  send_updates?: boolean; // Google's "Send update to guests?" — a one-off choice, not stored
+};
+export type SharePerm = "freebusy" | "details" | "edit" | "manage";
+export interface CalCalendar {
+  id: string;
+  name: string; // "" for the primary calendar (the UI shows its translated name)
+  color: Color;
+  visible: boolean;
+  primary: boolean;
+  default_reminder?: number | null; // minutes before, for new events on this calendar
+  shared?: boolean; // someone else's calendar shared with me (id = share id)
+  owner_email?: string;
+  owner_name?: string;
+  perm?: SharePerm;
+  calendar_id?: string; // shared: the owner's calendar id
+}
+export interface CalendarShareRecipient { uid: string; email: string; perm: SharePerm }
 
 export const COLOR_HEX: Record<Color, string> = {
   pink: "#f472b6",
@@ -70,11 +123,42 @@ export const patchTask = (id: string, t: Partial<Task>) =>
   api<{ task: Task }>(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(t) }).then((d) => d.task);
 export const removeTask = (id: string, keepalive = false) => api(`/api/tasks/${id}`, { method: "DELETE", keepalive });
 export const loadEvents = () => cachedApi<{ events: CalEvent[] }>("/api/events").then((d) => d.events);
-export const addEvent = (e: EventInput) => api<{ event: CalEvent }>("/api/events", { method: "POST", body: JSON.stringify(e) }).then((d) => d.event);
-export const saveEvent = (id: string, e: EventInput) =>
-  api<{ event: CalEvent }>(`/api/events/${id}`, { method: "PATCH", body: JSON.stringify(e) }).then((d) => d.event);
+export interface MailReport { sent: number; failed: number; capped: boolean }
+export const addEventFull = (e: EventInput) =>
+  api<{ event: CalEvent; mail?: MailReport }>("/api/events", { method: "POST", body: JSON.stringify(e) });
+export const addEvent = (e: EventInput) => addEventFull(e).then((d) => d.event);
+export const saveEventFull = (id: string, e: EventInput, inviteId?: string, shareId?: string) =>
+  api<{ event: CalEvent; mail?: MailReport }>(`/api/events/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ ...e, ...(inviteId ? { invite_id: inviteId } : {}), ...(shareId ? { share_id: shareId } : {}) }),
+  });
+export const saveEvent = (id: string, e: EventInput) => saveEventFull(id, e).then((d) => d.event);
 export const removeAllEvents = () => api<{ deleted: number }>("/api/events/all", { method: "DELETE" }).then((d) => d.deleted);
-export const removeEvent = (id: string, keepalive = false) => api(`/api/events/${id}`, { method: "DELETE", keepalive });
+export const removeEvent = (id: string, keepalive = false, sendUpdates = false, inviteId?: string, shareId?: string) =>
+  api(`/api/events/${id}?${inviteId ? `invite=${encodeURIComponent(inviteId)}` : shareId ? `share=${encodeURIComponent(shareId)}` : sendUpdates ? "send=1" : ""}`, { method: "DELETE", keepalive });
+export const rsvpEvent = (id: string, inviteId: string, status: GuestStatus, comment = "") =>
+  api<{ event: CalEvent }>(`/api/events/${id}/rsvp`, { method: "POST", body: JSON.stringify({ invite_id: inviteId, status, comment }) }).then((d) => d.event);
+export const loadCalendars = () => api<{ calendars: CalCalendar[] }>("/api/calendars").then((d) => d.calendars);
+export const addCalendar = (name: string, color: Color) =>
+  api<{ calendar: CalCalendar }>("/api/calendars", { method: "POST", body: JSON.stringify({ name, color }) }).then((d) => d.calendar);
+export const patchCalendar = (id: string, c: Partial<CalCalendar>) =>
+  api<{ calendar: CalCalendar }>(`/api/calendars/${id}`, { method: "PATCH", body: JSON.stringify(c) }).then((d) => d.calendar);
+export const removeCalendar = (id: string) => api(`/api/calendars/${id}`, { method: "DELETE" });
+export const loadSharedCalendars = () => api<{ calendars: CalCalendar[] }>("/api/calendars/shared").then((d) => d.calendars);
+export const loadCalendarShares = (id: string) =>
+  api<{ recipients: CalendarShareRecipient[] }>(`/api/calendars/${id}/shares`).then((d) => d.recipients);
+export const shareCalendar = (id: string, email: string, perm: SharePerm) =>
+  api<{ recipients: CalendarShareRecipient[] }>(`/api/calendars/${id}/shares`, { method: "POST", body: JSON.stringify({ email, perm }) }).then((d) => d.recipients);
+export const unshareCalendar = (id: string, uid: string) =>
+  api<{ recipients: CalendarShareRecipient[] }>(`/api/calendars/${id}/shares/${uid}`, { method: "DELETE" }).then((d) => d.recipients);
+export const leaveSharedCalendar = (shareId: string) => api(`/api/calendars/shared/${shareId}`, { method: "DELETE" });
+export const emailGuests = (id: string, message: string, inviteId?: string) =>
+  api<{ mail?: MailReport }>(`/api/events/${id}/email-guests`, { method: "POST", body: JSON.stringify({ message, invite_id: inviteId }) });
+export const blockOrganizer = (organizerUid: string) =>
+  api("/api/events/block", { method: "POST", body: JSON.stringify({ organizer_uid: organizerUid }) });
+export interface FreeBusyResult { email: string; known: boolean; busy: { start: string; end: string }[] }
+export const freeBusy = (emails: string[], start: string, end: string) =>
+  api<{ results: FreeBusyResult[] }>("/api/events/freebusy", { method: "POST", body: JSON.stringify({ emails, start, end }) }).then((d) => d.results);
 
 // ---------- Dates (local time) ----------
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -100,9 +184,26 @@ export function startOfDay(d: Date) {
   x.setHours(0, 0, 0, 0);
   return x;
 }
-export const startOfWeek = (d: Date) => addDays(startOfDay(d), -d.getDay()); // Sunday start
+/** Week start is a calendar setting (0 = Sunday, 1 = Monday, 6 = Saturday), kept on this device. */
+export const weekStartDay = () => {
+  try {
+    const v = Number(localStorage.getItem("rosen_cal_week_start"));
+    return v === 1 || v === 6 ? v : 0;
+  } catch {
+    return 0;
+  }
+};
+export const startOfWeek = (d: Date, first = weekStartDay()) => addDays(startOfDay(d), -((d.getDay() - first + 7) % 7));
 export const sameDay = (a: Date, b: Date) => ymd(a) === ymd(b);
-export const fmtTime = (d: Date) => d.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit" });
+export const fmtTime = (d: Date) => {
+  let hour12: boolean | undefined;
+  try {
+    const v = localStorage.getItem("rosen_cal_time_format");
+    if (v === "24") hour12 = false;
+    else if (v === "12") hour12 = true;
+  } catch { /* locale default */ }
+  return d.toLocaleTimeString(dateLocale(), { hour: "numeric", minute: "2-digit", ...(hour12 === undefined ? {} : { hour12 }) });
+};
 export const fmtDay = (d: Date, opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }) =>
   d.toLocaleDateString(dateLocale(), opts);
 export const tzName = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -149,31 +250,7 @@ function baseRange(ev: CalEvent): { start: Date; end: Date } | null {
   return { start: new Date(ev.start), end: new Date(ev.end) };
 }
 
-/** The n-th repeat of `base` in local wall-clock terms (months without that day are skipped → null). */
-function nth(base: Date, repeat: Repeat, n: number): Date | null {
-  const d = new Date(base);
-  if (repeat === "daily") d.setDate(d.getDate() + n);
-  else if (repeat === "weekly") d.setDate(d.getDate() + 7 * n);
-  else if (repeat === "monthly") {
-    d.setDate(1);
-    d.setMonth(d.getMonth() + n);
-    const want = base.getDate();
-    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    if (want > last) return null;
-    d.setDate(want);
-  } else if (repeat === "yearly") {
-    d.setDate(1);
-    d.setFullYear(d.getFullYear() + n);
-    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    if (base.getDate() > last) return null; // Feb 29
-    d.setDate(base.getDate());
-  }
-  return d;
-}
-
-const MAX_PERIOD: Record<Repeat, number> = { none: 1, daily: 86400000, weekly: 7 * 86400000, monthly: 31 * 86400000, yearly: 366 * 86400000 };
-
-/** Every occurrence overlapping [from, to). */
+/** Every occurrence overlapping [from, to), expanded with the Google-style rules in recurrence.ts. */
 export function expand(events: CalEvent[], from: Date, to: Date): Occurrence[] {
   const out: Occurrence[] = [];
   for (const ev of events) {
@@ -184,16 +261,16 @@ export function expand(events: CalEvent[], from: Date, to: Date): Occurrence[] {
       if (r.start < to && r.end > from) out.push({ ev, start: r.start, end: r.end, allDay: ev.all_day, key: ev.id });
       continue;
     }
-    const diff = from.getTime() - dur - r.start.getTime();
-    let n = Math.max(0, Math.floor(diff / MAX_PERIOD[ev.repeat]) - 1);
-    for (let guard = 0; guard < 2000; guard++, n++) {
-      const s = nth(r.start, ev.repeat, n);
-      if (!s) continue;
-      if (s >= to) break;
-      let e: Date;
-      if (ev.all_day) e = addDays(s, Math.round(dur / 86400000));
-      else e = new Date(s.getTime() + dur);
-      if (e > from) out.push({ ev, start: s, end: e, allDay: ev.all_day, key: `${ev.id}:${n}` });
+    // An occurrence can start before the window and still overlap it (multi-day events).
+    const earliest = new Date(from.getTime() - dur);
+    const dates = occurrenceDates(ruleFromFields(ev as any), ymd(r.start), ymd(addDays(to, 1)), ymd(earliest));
+    const ex = new Set(ev.exdates || []);
+    for (const date of dates) {
+      if (ex.has(date)) continue; // this occurrence was deleted or edited on its own
+      const d = parseYmd(date);
+      const s = new Date(d.getFullYear(), d.getMonth(), d.getDate(), r.start.getHours(), r.start.getMinutes(), r.start.getSeconds(), r.start.getMilliseconds());
+      const e = ev.all_day ? addDays(s, Math.round(dur / 86400000)) : new Date(s.getTime() + dur);
+      if (s < to && e > from) out.push({ ev, start: s, end: e, allDay: ev.all_day, key: `${ev.id}:${date}` });
     }
   }
   return out.sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start.getTime() - b.start.getTime());
@@ -201,11 +278,20 @@ export function expand(events: CalEvent[], from: Date, to: Date): Occurrence[] {
 
 /** Moves an event (or its whole series) by a number of minutes / days. */
 export function shifted(ev: CalEvent, minutes: number, days: number, resizeEndMinutes = 0): EventInput {
-  const { id: _id, ...rest } = ev;
+  const { id: _id, role: _r, invite_id: _i, organizer_uid: _o, my_status: _m, guests, ...rest } = ev;
+  const guestInput = (guests || []).map((g) => ({ email: g.email, optional: g.optional }));
+  if (days && ev.repeat !== "none") {
+    // Dragging the whole series moves its chosen weekdays and its end date with it.
+    const rule = ruleFromFields(ev as any);
+    if (rule.days) rule.days = rule.days.map((d) => (((d + days) % 7) + 7) % 7).sort((a, b) => a - b);
+    if (rule.until) rule.until = addDaysYmd(rule.until, days);
+    Object.assign(rest, fieldsFromRule(rule));
+    if (rest.exdates?.length) rest.exdates = rest.exdates.map((d) => addDaysYmd(d, days));
+  }
   if (ev.all_day) {
     const s = addDays(parseYmd(ev.start_date!), days);
     const e = addDays(parseYmd(ev.end_date || ev.start_date!), days);
-    return { ...rest, start_date: ymd(s), end_date: ymd(e) };
+    return { ...rest, guests: guestInput, start_date: ymd(s), end_date: ymd(e) };
   }
   const s = new Date(ev.start!);
   const e = new Date(ev.end!);
@@ -213,7 +299,7 @@ export function shifted(ev: CalEvent, minutes: number, days: number, resizeEndMi
   e.setDate(e.getDate() + days);
   s.setMinutes(s.getMinutes() + minutes);
   e.setMinutes(e.getMinutes() + minutes + resizeEndMinutes);
-  return { ...rest, start: s.toISOString(), end: e.toISOString() };
+  return { ...rest, guests: guestInput, start: s.toISOString(), end: e.toISOString() };
 }
 
 // ---------- Delete with ~5 s Undo ----------

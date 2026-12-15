@@ -21,18 +21,34 @@ import { proState, readPro, type ProState } from "./pro";
 import { handleMemory, memoryForChat, MEMORY_DOC } from "./memory";
 import { saveMemoriesFrom } from "./memorysave";
 import { PRO_FIELD_LIST, PRO_LIMITS, pinnedFirst, proInfo, limitsFor } from "../src/pro";
+import { createTask, deleteTask, listTasks, plannerContext, updateTask } from "./planner";
 import {
-  createEvent,
-  createTask,
-  deleteEvent,
-  deleteAllEvents,
-  deleteTask,
-  listEvents,
-  listTasks,
-  plannerContext,
-  updateEvent,
-  updateTask,
-} from "./planner";
+  blockOrganizer,
+  createCalendar,
+  createCalendarEvent,
+  emailGuests,
+  deleteAllCalendar,
+  deleteCalendar,
+  deleteCalendarEvent,
+  freeBusy,
+  handlePublicRsvp,
+  leaveSharedCalendar,
+  listAllEvents,
+  listCalendarShares,
+  listCalendars,
+  listSharedCalendars,
+  resolveShare,
+  shareCalendarWith,
+  unshareCalendar,
+  removeInvite,
+  rsvp,
+  runDueCalendarReminders,
+  updateCalendar,
+  updateCalendarEvent,
+  INVITES,
+  type CalUser,
+} from "./calendar";
+import { guestsOut } from "../src/calendarExtras";
 import { interactiveKinds, isNotesRequest, isSearchQuestion, isWeatherQuestion, shouldAskRouter } from "./detect";
 import { askSearchRouter } from "./searchrouter"; // 12 Dec 2026: automatic search, second opinion
 import { handleFinance } from "./finance";
@@ -130,10 +146,17 @@ export default {
   // Each run handles at most 3 due jobs (see worker/automations.ts for every limit).
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(
-      runDueAutomations(env, Date.now()).then(
-        (r) => r.picked && console.log("automations", JSON.stringify(r)),
-        (err) => console.error("automations tick failed", String(err)),
-      ),
+      Promise.all([
+        runDueAutomations(env, Date.now()).then(
+          (r) => r.picked && console.log("automations", JSON.stringify(r)),
+          (err) => console.error("automations tick failed", String(err)),
+        ),
+        // 📅 Calendar email reminders ride the same 15-minute tick.
+        runDueCalendarReminders(env, Date.now()).then(
+          (r) => r.picked && console.log("calendar reminders", JSON.stringify(r)),
+          (err) => console.error("calendar reminders tick failed", String(err)),
+        ),
+      ]),
     );
   },
 } satisfies ExportedHandler<Env>;
@@ -157,6 +180,8 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   if (pathname === "/api/stripe/webhook" && method === "POST") return handleWebhook(request, env);
   // 📨 Telegram bot webhook (automations → Telegram). Public — the X-Telegram-Bot-Api-Secret-Token check is the gate.
   if (pathname === "/api/telegram/webhook" && method === "POST") return handleTelegramWebhook(request, env);
+  // 📅 Public RSVP page for the Yes/No/Maybe links in invite emails. The random per-email token is the gate.
+  if (pathname === "/api/calendar/rsvp" && (method === "GET" || method === "POST")) return handlePublicRsvp(request, env, url);
 
   // Public: account creation, password codes and guest mode (no sign-in needed).
   if (method === "POST" && /^\/api\/(signup|reset|guest)\//.test(pathname)) {
@@ -500,15 +525,96 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // Danger Zone: delete ALL of the signed-in user's calendar events (their own only).
   if (pathname === "/api/events/all" && method === "DELETE") {
-    return json({ ok: true, deleted: await deleteAllEvents(db, user.uid) });
+    return json({ ok: true, deleted: await deleteAllCalendar(db, { uid: user.uid, email: user.email, name: user.name }) });
+  }
+
+  // 📅 Calendars (Google-style "My calendars": name, colour, show/hide).
+  if (pathname === "/api/calendars/shared" && method === "GET") {
+    return json({ calendars: await listSharedCalendars(db, { uid: user.uid, email: user.email, name: user.name }) });
+  }
+  const leaveMatch = pathname.match(/^\/api\/calendars\/shared\/([A-Za-z0-9_-]{1,200})$/);
+  if (leaveMatch && method === "DELETE") {
+    const r = await leaveSharedCalendar(db, { uid: user.uid, email: user.email, name: user.name }, leaveMatch[1]);
+    return r.ok ? json(r.data) : fail(r.message, r.status);
+  }
+  const shareMatch = pathname.match(/^\/api\/calendars\/([A-Za-z0-9_-]{1,64})\/shares(?:\/([A-Za-z0-9_-]{1,128}))?$/);
+  if (shareMatch) {
+    const meCal: CalUser = { uid: user.uid, email: user.email, name: user.name };
+    if (!shareMatch[2] && method === "GET") {
+      const r = await listCalendarShares(db, meCal, shareMatch[1]);
+      return r.ok ? json({ recipients: r.data }) : fail(r.message, r.status);
+    }
+    if (!shareMatch[2] && method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+      const r = await shareCalendarWith(db, env, meCal, shareMatch[1], body.email, body.perm);
+      return r.ok ? json({ recipients: r.data }) : fail(r.message, r.status);
+    }
+    if (shareMatch[2] && method === "DELETE") {
+      const r = await unshareCalendar(db, meCal, shareMatch[1], shareMatch[2]);
+      return r.ok ? json({ recipients: r.data }) : fail(r.message, r.status);
+    }
+    return fail("Not found", 404);
+  }
+  const calm = pathname.match(/^\/api\/calendars(?:\/([A-Za-z0-9_-]{1,64}))?$/);
+  if (calm) {
+    const body = method === "POST" || method === "PATCH" ? ((await request.json().catch(() => ({}))) as Record<string, any>) : {};
+    if (!calm[1] && method === "GET") return json({ calendars: await listCalendars(db, user.uid) });
+    if (!calm[1] && method === "POST") {
+      const r = await createCalendar(db, user.uid, body);
+      return r.ok ? json({ calendar: r.data }) : fail(r.message, r.status);
+    }
+    if (calm[1] && method === "PATCH") {
+      const r = await updateCalendar(db, user.uid, calm[1], body);
+      return r.ok ? json({ calendar: r.data }) : fail(r.message, r.status);
+    }
+    if (calm[1] && method === "DELETE") {
+      const r = await deleteCalendar(db, user.uid, calm[1]);
+      return r.ok ? json(r.data) : fail(r.message, r.status);
+    }
+    return fail("Not found", 404);
   }
 
   // Tasks + Calendar (Phase 4): private to the signed-in user, fully custom, no Google sync.
+  // Calendar events can also be shared with guests (worker/calendar.ts).
+  const me: CalUser = { uid: user.uid, email: user.email, name: user.name };
+  if (pathname === "/api/events/freebusy" && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+    const start = Date.parse(String(body.start || ""));
+    const end = Date.parse(String(body.end || ""));
+    if (!Array.isArray(body.emails) || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 31 * 86400000)
+      return fail("Pick a time range of up to 31 days.");
+    return json({ results: await freeBusy(db, env, body.emails.map(String), start, end) });
+  }
+  const rsvpMatch = pathname.match(/^\/api\/events\/([A-Za-z0-9_-]{1,64})\/rsvp$/);
+  if (rsvpMatch && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+    const status = ["accepted", "declined", "tentative"].includes(body.status) ? body.status : null;
+    if (!status || typeof body.invite_id !== "string") return fail("Pick Yes, No or Maybe.");
+    const r = await rsvp(db, env, me, body.invite_id, status, String(body.comment || ""), lang);
+    return r.ok ? json({ event: r.data, mail: r.mail }) : fail(r.message, r.status);
+  }
+  if (pathname === "/api/events/block" && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+    const r = await blockOrganizer(db, me, String(body.organizer_uid || ""));
+    return r.ok ? json(r.data) : fail(r.message, r.status);
+  }
+  const emailGuestsMatch = pathname.match(/^\/api\/events\/([A-Za-z0-9_-]{1,64})\/email-guests$/);
+  if (emailGuestsMatch && method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+    let owner = me;
+    if (typeof body.invite_id === "string" && body.invite_id) {
+      const invite = await db.get(`${INVITES}/${body.invite_id}`).catch(() => null);
+      if (!invite || !guestsOut(invite.data.guests).some((g) => g.uid === user.uid)) return fail("That invitation isn't for you.", 403);
+      owner = { uid: String(invite.data.owner_uid), email: String(invite.data.owner_email || ""), name: String(invite.data.owner_name || "") };
+    }
+    const r = await emailGuests(db, env, me, owner, emailGuestsMatch[1], String(body.message || ""), lang);
+    return r.ok ? json({ ok: true, mail: r.mail }) : fail(r.message, r.status);
+  }
   const pm = pathname.match(/^\/api\/(tasks|events)(?:\/([A-Za-z0-9_-]{1,64}))?$/);
   if (pm) {
     const [, kind, id] = pm;
-    const reply = (r: { ok: true; data: any } | { ok: false; status: number; message: string }) =>
-      r.ok ? json({ [kind === "tasks" ? "task" : "event"]: r.data }) : fail(r.message, r.status);
+    const reply = (r: { ok: true; data: any; mail?: unknown } | { ok: false; status: number; message: string }) =>
+      r.ok ? json({ [kind === "tasks" ? "task" : "event"]: r.data, ...(r.mail ? { mail: r.mail } : {}) }) : fail(r.message, r.status);
     const body = method === "POST" || method === "PATCH" ? ((await request.json().catch(() => ({}))) as Record<string, any>) : {};
     // 4.3w Pro Phase 2: putting a task INTO a project needs Pro and an existing project; taking it out always works.
     if (kind === "tasks" && body.project_id) {
@@ -524,12 +630,72 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         return json({ ok: true });
       }
     } else {
-      if (!id && method === "GET") return json({ events: await listEvents(db, user.uid) });
-      if (!id && method === "POST") return reply(await createEvent(db, user.uid, body));
-      if (id && method === "PATCH") return reply(await updateEvent(db, user.uid, id, body));
+      if (!id && method === "GET") return json({ events: await listAllEvents(db, me) });
+      if (!id && method === "POST") {
+        if (typeof body.share_id === "string" && body.share_id) {
+          const share = await resolveShare(db, me, body.share_id);
+          if (!share || (share.perm !== "edit" && share.perm !== "manage"))
+            return fail("You don't have permission to add events to that calendar.", 403);
+          const { share_id: _s, ...rest } = body;
+          return reply(await createCalendarEvent(db, env, share.owner, { ...rest, calendar_id: share.calendarId }, lang));
+        }
+        return reply(await createCalendarEvent(db, env, me, body, lang));
+      }
+      if (id && method === "PATCH") {
+        // Editing an event on a calendar shared with you (edit/manage permission).
+        if (typeof body.share_id === "string" && body.share_id) {
+          const share = await resolveShare(db, me, body.share_id);
+          if (!share || (share.perm !== "edit" && share.perm !== "manage"))
+            return fail("You don't have permission to change events on that calendar.", 403);
+          const { share_id: _s, ...rest } = body;
+          return reply(await updateCalendarEvent(db, env, share.owner, id, { ...rest, calendar_id: share.calendarId }, lang));
+        }
+        // Editing an event someone invited you to: only with the organizer's guest permissions.
+        if (typeof body.invite_id === "string" && body.invite_id) {
+          const invite = await db.get(`${INVITES}/${body.invite_id}`).catch(() => null);
+          const guests = invite ? guestsOut(invite.data.guests) : [];
+          if (!invite || String(invite.data.event_id) !== id || !guests.some((g) => g.uid === user.uid))
+            return fail("That invitation isn't for you.", 403);
+          const owner: CalUser = {
+            uid: String(invite.data.owner_uid),
+            email: String(invite.data.owner_email || ""),
+            name: String(invite.data.owner_name || ""),
+          };
+          const evDoc = await db.get(`users/${owner.uid}/calendar_events/${id}`).catch(() => null);
+          if (!evDoc) return fail("That event no longer exists.", 404);
+          const perms = (evDoc.data.guest_permissions || {}) as Record<string, unknown>;
+          const { invite_id: _drop, ...rest } = body;
+          if (perms.modify === true) {
+            // Guests who can modify still can't change permissions, the calendar, or remove the organizer's guests.
+            delete rest.guest_permissions;
+            delete rest.calendar_id;
+            return reply(await updateCalendarEvent(db, env, owner, id, rest, lang));
+          }
+          if (perms.invite_others !== false && Array.isArray(rest.guests)) {
+            // Invite-others only: the event itself is untouched, new guests are added.
+            const current = { ...evDoc.data, guests: rest.guests, send_updates: rest.send_updates };
+            return reply(await updateCalendarEvent(db, env, owner, id, current, lang));
+          }
+          return fail("The organizer hasn't given guests permission to change this event.", 403);
+        }
+        return reply(await updateCalendarEvent(db, env, me, id, body, lang));
+      }
       if (id && method === "DELETE") {
-        await deleteEvent(db, user.uid, id);
-        return json({ ok: true });
+        const inviteId = url.searchParams.get("invite");
+        const shareId = url.searchParams.get("share");
+        if (shareId) {
+          const share = await resolveShare(db, me, shareId);
+          if (!share || (share.perm !== "edit" && share.perm !== "manage"))
+            return fail("You don't have permission to delete events on that calendar.", 403);
+          const r = await deleteCalendarEvent(db, env, share.owner, id, false, lang);
+          return json({ ok: true, ...(r.mail ? { mail: r.mail } : {}) });
+        }
+        if (inviteId) {
+          const r = await removeInvite(db, me, inviteId);
+          return r.ok ? json({ ok: true }) : fail(r.message, r.status);
+        }
+        const r = await deleteCalendarEvent(db, env, me, id, url.searchParams.get("send") === "1", lang);
+        return json({ ok: true, ...(r.mail ? { mail: r.mail } : {}) });
       }
     }
     return fail("Not found", 404);

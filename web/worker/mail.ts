@@ -52,18 +52,27 @@ export async function sendMail(env: Env, to: string, subject: string, body: stri
   await smtpSend(env, to, message);
 }
 
-/** Text + HTML email (4.3w automations "Also email me the result"). Both parts base64, subject RFC 2047. */
-export async function sendMailHtml(env: Env, to: string, subject: string, text: string, html: string): Promise<void> {
+export interface MailAttachment {
+  filename: string;
+  contentType: string; // e.g. "text/calendar; method=REQUEST; charset=utf-8"
+  content: string;
+}
+
+/** Text + HTML email. Both parts base64, subject RFC 2047. Calendar invites add a Reply-To
+ *  (the organizer) and an .ics attachment (multipart/mixed around the alternative part). */
+export async function sendMailHtml(
+  env: Env,
+  to: string,
+  subject: string,
+  text: string,
+  html: string,
+  opts: { replyTo?: string; attachments?: MailAttachment[] } = {},
+): Promise<void> {
   if (!/^[^\s<>@]+@[^\s<>@]+$/.test(to) || /[\r\n]/.test(subject)) throw new Error("Bad header");
+  const replyTo = opts.replyTo && /^[^\s<>@]+@[^\s<>@]+$/.test(opts.replyTo) ? opts.replyTo : "";
   const from = env.ROSEN_EMAIL_ADDRESS || "rosen.ai.noreply@gmail.com";
   const boundary = `rosen-${crypto.randomUUID()}`;
-  const message =
-    `From: Rosen AI <${from}>\r\n` +
-    `To: <${to}>\r\n` +
-    `Subject: ${encodeHeader(subject)}\r\n` +
-    `Date: ${new Date().toUTCString()}\r\n` +
-    `Message-ID: <${crypto.randomUUID()}@rosen-ai>\r\n` +
-    "MIME-Version: 1.0\r\n" +
+  const alternative =
     `Content-Type: multipart/alternative; boundary="${boundary}"\r\n\r\n` +
     `--${boundary}\r\n` +
     "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
@@ -72,6 +81,32 @@ export async function sendMailHtml(env: Env, to: string, subject: string, text: 
     "Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
     b64Lines(html) +
     `\r\n--${boundary}--`;
+  const atts = (opts.attachments || []).slice(0, 3);
+  let body = alternative;
+  if (atts.length) {
+    const outer = `rosen-mixed-${crypto.randomUUID()}`;
+    body =
+      `Content-Type: multipart/mixed; boundary="${outer}"\r\n\r\n` +
+      `--${outer}\r\n${alternative}\r\n` +
+      atts
+        .map(
+          (a) =>
+            `--${outer}\r\nContent-Type: ${a.contentType.replace(/[\r\n]/g, "")}\r\n` +
+            `Content-Disposition: attachment; filename="${a.filename.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80)}"\r\n` +
+            `Content-Transfer-Encoding: base64\r\n\r\n${b64Lines(a.content.replace(/\r?\n/g, "\r\n"))}\r\n`,
+        )
+        .join("") +
+      `--${outer}--`;
+  }
+  const message =
+    `From: Rosen AI <${from}>\r\n` +
+    `To: <${to}>\r\n` +
+    (replyTo ? `Reply-To: <${replyTo}>\r\n` : "") +
+    `Subject: ${encodeHeader(subject)}\r\n` +
+    `Date: ${new Date().toUTCString()}\r\n` +
+    `Message-ID: <${crypto.randomUUID()}@rosen-ai>\r\n` +
+    "MIME-Version: 1.0\r\n" +
+    body;
   await smtpSend(env, to, message);
 }
 

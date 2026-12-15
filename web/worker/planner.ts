@@ -4,6 +4,18 @@
 // Events live in users/{uid}/calendar_events (the collection Streamlit already reserved but never used).
 // Only single-field ordering is used, so no Firestore composite index is needed.
 import { Firestore, serverTime, toFields, type Doc } from "./firestore";
+import { cleanRepeat, fieldsFromRule, occurrenceDates, ruleFromFields } from "../src/recurrence";
+import {
+  cleanAttachments,
+  cleanGuestInput,
+  cleanPermissions,
+  cleanReminders,
+  guestsOut,
+  normEmail,
+  safeHttpUrl,
+  validTz,
+  type EventGuest,
+} from "../src/calendarExtras";
 
 export const PRIORITIES = ["none", "low", "medium", "high"] as const;
 export const COLORS = ["pink", "purple", "blue", "green", "yellow", "orange", "red", "gray"] as const;
@@ -119,7 +131,23 @@ export function eventOut(d: Doc) {
     color: (COLORS as readonly string[]).includes(color) ? color : "pink",
     location: String(d.data.location || ""),
     notes: String(d.data.notes || ""),
-    repeat: (REPEATS as readonly string[]).includes(repeat) ? repeat : "none",
+    // Google-Calendar extras (15 Dec 2026); old events get Google's defaults.
+    visibility: ["public", "private"].includes(d.data.visibility) ? d.data.visibility : "default",
+    show_as: d.data.show_as === "free" ? "free" : "busy",
+    event_type: ["focus", "ooo", "working"].includes(d.data.event_type) ? d.data.event_type : "event",
+    meeting_url: safeHttpUrl(d.data.meeting_url),
+    timezone: validTz(d.data.timezone),
+    calendar_id: typeof d.data.calendar_id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(d.data.calendar_id) ? d.data.calendar_id : "primary",
+    guests: guestsOut(d.data.guests),
+    guest_permissions: cleanPermissions(d.data.guest_permissions),
+    reminders: (() => { const r = cleanReminders(d.data.reminders); return Array.isArray(r) ? r : []; })(),
+    attachments: (() => { const a = cleanAttachments(d.data.attachments); return Array.isArray(a) ? a : []; })(),
+    exdates: Array.isArray(d.data.exdates) ? d.data.exdates.filter((x: unknown) => typeof x === "string" && DATE_RE.test(x)).slice(0, 366) : [],
+    exception_of: typeof d.data.exception_of === "string" ? d.data.exception_of : null,
+    exception_date: typeof d.data.exception_date === "string" && DATE_RE.test(d.data.exception_date) ? d.data.exception_date : null,
+    organizer_email: normEmail(d.data.organizer_email),
+    organizer_name: String(d.data.organizer_name || "").slice(0, 80),
+    ...fieldsFromRule(ruleFromFields({ ...d.data, repeat: (REPEATS as readonly string[]).includes(repeat) ? repeat : "none" })),
   };
 }
 
@@ -128,17 +156,14 @@ export async function listEvents(db: Firestore, uid: string) {
   return docs.map(eventOut);
 }
 
-function eventFields(body: Record<string, any>): Record<string, any> | string {
+function eventFields(body: Record<string, any>, prev?: Record<string, any>): Record<string, any> | string {
   const title = clean(body.title, 120);
   if (!title) return "Give the event a title.";
   const color = String(body.color || "pink");
-  const repeat = String(body.repeat || "none");
   if (!(COLORS as readonly string[]).includes(color)) return "Unknown colour.";
-  if (!(REPEATS as readonly string[]).includes(repeat)) return "Unknown repeat option.";
   const f: Record<string, any> = {
     title,
     color,
-    repeat,
     location: clean(body.location, 200),
     notes: cleanNotes(body.notes),
     all_day: Boolean(body.all_day),
@@ -157,13 +182,76 @@ function eventFields(body: Record<string, any>): Record<string, any> | string {
     if (e.getTime() - s.getTime() > 31 * 86400_000) return "Events can be at most 31 days long.";
     Object.assign(f, { start: s, end: e, start_date: null, end_date: null });
   }
+  // Google-style recurrence (src/recurrence.ts). For timed events the Worker only knows the
+  // UTC start date, so allow the end date to be the local start date (1 day of slack).
+  const startYmd = f.all_day ? f.start_date : (f.start as Date).toISOString().slice(0, 10);
+  const rule = cleanRepeat(body, startYmd, f.all_day ? 0 : 1);
+  if (typeof rule === "string") return rule;
+  Object.assign(f, fieldsFromRule(rule));
+  // ---- Google-Calendar extras. Old clients that send none of these keep the stored values. ----
+  const pick = (key: string, cleanFn: (v: unknown) => any) => (key in body ? cleanFn(body[key]) : prev?.[key]);
+  f.visibility = ["public", "private"].includes(body.visibility) ? body.visibility : "visibility" in body || !prev ? "default" : prev.visibility || "default";
+  f.show_as = body.show_as === "free" ? "free" : "show_as" in body || !prev ? "busy" : prev.show_as || "busy";
+  f.event_type = ["focus", "ooo", "working"].includes(body.event_type) ? body.event_type : "event_type" in body || !prev ? "event" : prev.event_type || "event";
+  if (f.event_type === "focus") f.show_as = "busy"; // Google: focus time always shows as busy
+  if (f.event_type === "working" && !("show_as" in body)) f.show_as = "free";
+  const meeting = "meeting_url" in body ? String(body.meeting_url || "").trim() : String(prev?.meeting_url || "");
+  if (meeting && !safeHttpUrl(meeting)) return "The meeting link has to start with http:// or https://.";
+  f.meeting_url = safeHttpUrl(meeting);
+  f.timezone = "timezone" in body ? validTz(body.timezone) : validTz(prev?.timezone);
+  if ("timezone" in body && body.timezone && !f.timezone) return "That time zone doesn't look right.";
+  f.calendar_id =
+    typeof body.calendar_id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(body.calendar_id)
+      ? body.calendar_id
+      : typeof prev?.calendar_id === "string"
+        ? prev.calendar_id
+        : "primary";
+  const reminders = pick("reminders", cleanReminders);
+  if (typeof reminders === "string") return reminders;
+  f.reminders = Array.isArray(reminders) ? reminders : [];
+  const attachments = pick("attachments", cleanAttachments);
+  if (typeof attachments === "string") return attachments;
+  f.attachments = Array.isArray(attachments) ? attachments : [];
+  f.guest_permissions = "guest_permissions" in body ? cleanPermissions(body.guest_permissions) : cleanPermissions(prev?.guest_permissions);
+  f.exdates =
+    "exdates" in body
+      ? Array.isArray(body.exdates)
+        ? [...new Set(body.exdates.filter((x: unknown) => typeof x === "string" && DATE_RE.test(x)))].sort().slice(0, 366)
+        : []
+      : Array.isArray(prev?.exdates)
+        ? prev.exdates
+        : [];
+  f.exception_of = typeof body.exception_of === "string" ? body.exception_of.slice(0, 64) : prev?.exception_of || null;
+  f.exception_date =
+    typeof body.exception_date === "string" && DATE_RE.test(body.exception_date) ? body.exception_date : prev?.exception_date || null;
+  // Guests: the client sends emails; RSVP status, uid, name and comments belong to the guests and survive edits.
+  if ("guests" in body) {
+    const wanted = cleanGuestInput(body.guests);
+    if (typeof wanted === "string") return wanted;
+    const before = new Map(guestsOut(prev?.guests).map((g) => [g.email, g]));
+    f.guests = wanted.map((w): EventGuest => {
+      const old = before.get(w.email);
+      return old
+        ? { ...old, optional: w.optional }
+        : { email: w.email, uid: null, name: "", status: "needsAction", optional: w.optional, comment: "" };
+    });
+  } else {
+    f.guests = guestsOut(prev?.guests);
+  }
+  f.organizer_email = normEmail(prev?.organizer_email || body.organizer_email);
+  f.organizer_name = String(prev?.organizer_name || body.organizer_name || "").replace(/\s+/g, " ").trim().slice(0, 80);
   return f;
 }
 
-export async function createEvent(db: Firestore, uid: string, body: Record<string, any>): Promise<Result> {
+export async function createEvent(
+  db: Firestore,
+  uid: string,
+  body: Record<string, any>,
+  organizer?: { email: string; name: string },
+): Promise<Result> {
   const count = await db.count(`users/${uid}`, "calendar_events");
   if (count >= 1000) return bad("Your calendar is full (1,000 events). Delete some old ones first.", 409);
-  const f = eventFields(body);
+  const f = eventFields(organizer ? { ...body, organizer_email: organizer.email, organizer_name: organizer.name } : body);
   if (typeof f === "string") return bad(f);
   const id = db.newId();
   const path = `users/${uid}/calendar_events/${id}`;
@@ -175,9 +263,11 @@ export async function createEvent(db: Firestore, uid: string, body: Record<strin
 }
 
 export async function updateEvent(db: Firestore, uid: string, id: string, body: Record<string, any>): Promise<Result> {
-  const f = eventFields(body);
-  if (typeof f === "string") return bad(f);
   const path = `users/${uid}/calendar_events/${id}`;
+  const prev = await db.get(path).catch(() => null);
+  if (!prev) return bad("That event no longer exists.", 404);
+  const f = eventFields(body, prev.data);
+  if (typeof f === "string") return bad(f);
   try {
     await db.commit([
       { update: { name: db.docName(path), fields: toFields(f) }, updateMask: { fieldPaths: Object.keys(f) }, currentDocument: { exists: true }, updateTransforms: [serverTime("updated_at")] },
@@ -207,15 +297,7 @@ export async function deleteEvent(db: Firestore, uid: string, id: string) {
 }
 
 // ---------------- Small read-only summary for Rosen's chat prompt ----------------
-function validTz(tz: unknown): string {
-  const t = String(tz || "");
-  try {
-    if (t) new Intl.DateTimeFormat("en-US", { timeZone: t });
-    return t || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
+const validTzOrUtc = (tz: unknown) => validTz(tz) || "UTC";
 function ymdIn(d: Date, tz: string) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
@@ -230,11 +312,24 @@ function addDaysYmd(ymd: string, n: number) {
  * Capped at ~1,200 characters so it barely touches Groq's free-plan token budget.
  */
 export async function plannerContext(db: Firestore, uid: string, tzRaw: unknown): Promise<string> {
-  const tz = validTz(tzRaw);
+  const tz = validTzOrUtc(tzRaw);
   const [taskDocs, eventDocs] = await Promise.all([
     db.query(`users/${uid}`, "tasks", { limit: 300, select: ["text", "done", "deadline", "has_time"] }).catch(() => [] as Doc[]),
-    db.query(`users/${uid}`, "calendar_events", { limit: 400, select: ["title", "all_day", "start", "end", "start_date", "end_date", "repeat"] }).catch(() => [] as Doc[]),
+    db.query(`users/${uid}`, "calendar_events", { limit: 400, select: ["title", "all_day", "start", "end", "start_date", "end_date", "repeat", "repeat_interval", "repeat_days", "repeat_monthly", "repeat_end", "repeat_until", "repeat_count", "exdates", "location"] }).catch(() => [] as Doc[]),
   ]);
+  // Events other people invited this user to (one copy, on the organizer's calendar).
+  try {
+    const invites = await db.query("", "calendar_invites", { where: { field: "members", op: "ARRAY_CONTAINS", value: uid }, limit: 100 });
+    const invited = await Promise.all(
+      invites.map(async (inv) => {
+        const me = guestsOut(inv.data.guests).find((g) => g.uid === uid);
+        if (!me || me.removed || me.status === "declined") return null;
+        const doc = await db.get(`users/${inv.data.owner_uid}/calendar_events/${inv.data.event_id}`).catch(() => null);
+        return doc ? { ...doc, data: { ...doc.data, _invited: true } } : null;
+      }),
+    );
+    for (const d of invited) if (d) eventDocs.push(d as Doc);
+  } catch { /* invites are a bonus; never break the chat context */ }
   const now = new Date();
   const today = ymdIn(now, tz);
   const fmtDT = (iso: string, withTime: boolean) =>
@@ -252,35 +347,33 @@ export async function plannerContext(db: Firestore, uid: string, tzRaw: unknown)
     return `- ${name} · due ${fmtDT(t.deadline, t.has_time !== false)}${overdue}`;
   });
 
-  // Events in [today, today+7): expand simple repeats day by day (cheap: 7 days x a few hundred events at most).
+  // Events in [today, today+7): expand repeats (Google-style rules, src/recurrence.ts).
   const items: { key: string; line: string }[] = [];
+  const horizon = addDaysYmd(today, 7);
   for (const d of eventDocs) {
     const e = d.data;
     const title = clean(e.title, 80).replace(/\[\[/g, "[ [");
-    const repeat = String(e.repeat || "none");
     const firstDay = e.all_day ? String(e.start_date || "") : e.start ? ymdIn(new Date(e.start), tz) : "";
     if (!DATE_RE.test(firstDay)) continue;
-    for (let i = 0; i < 7; i++) {
-      const day = addDaysYmd(today, i);
-      if (day < firstDay) continue;
-      const a = new Date(firstDay + "T12:00:00Z");
-      const b = new Date(day + "T12:00:00Z");
-      const hits =
-        day === firstDay ||
-        (repeat === "daily") ||
-        (repeat === "weekly" && a.getUTCDay() === b.getUTCDay()) ||
-        (repeat === "monthly" && a.getUTCDate() === b.getUTCDate()) ||
-        (repeat === "yearly" && a.getUTCDate() === b.getUTCDate() && a.getUTCMonth() === b.getUTCMonth()) ||
-        (repeat === "none" && e.all_day && e.end_date && day <= e.end_date);
-      if (!hits) continue;
-      let when = fmtD(day) + (e.all_day ? " (all day)" : "");
-      if (!e.all_day && e.start) {
-        const t = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(new Date(e.start));
-        when = `${fmtD(day)} ${t}`;
+    const rule = ruleFromFields(e);
+    // All-day events can span several days, so an occurrence may start before today.
+    const spanDays = e.all_day && e.end_date && DATE_RE.test(e.end_date) ? Math.max(0, Math.round((Date.parse(e.end_date) - Date.parse(firstDay)) / 86400000)) : 0;
+    const starts = rule.freq === "none" ? [firstDay] : occurrenceDates(rule, firstDay, horizon, addDaysYmd(today, -spanDays));
+    const ex = new Set(Array.isArray(e.exdates) ? e.exdates : []);
+    for (const occDay of starts) {
+      if (ex.has(occDay)) continue;
+      for (let i = 0; i <= spanDays; i++) {
+        const day = addDaysYmd(occDay, i);
+        if (day < today || day >= horizon) continue;
+        let when = fmtD(day) + (e.all_day ? " (all day)" : "");
+        if (!e.all_day && e.start) {
+          const t = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(new Date(e.start));
+          when = `${fmtD(day)} ${t}`;
+        }
+        const sortTime = e.all_day ? "00:00" : new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(new Date(e.start));
+        const place = clean(e.location, 40).replace(/\[\[/g, "[ [");
+        items.push({ key: day + sortTime, line: `- ${title} · ${when}${place ? ` · 📍 ${place}` : ""}${e._invited ? " (invited)" : ""}` });
       }
-      const sortTime = e.all_day ? "00:00" : new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(new Date(e.start));
-      items.push({ key: day + sortTime, line: `- ${title} · ${when}` });
-      if (repeat === "none" && !e.all_day) break;
     }
   }
   const eventLines = items.sort((x, y) => x.key.localeCompare(y.key)).slice(0, 8).map((x) => x.line);

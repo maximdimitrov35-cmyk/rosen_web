@@ -20,7 +20,7 @@ Live at **rosen-ai.maximdimitrov35.workers.dev**.
 | **Web search** | A 🔎 toggle plus auto-detection of questions that need the web. Shows up to 6 source bubbles and the real error in *Details* if it fails. |
 | **Weather** | Uses the browser's own location permission, which is never stored, with forecasts from Open-Meteo. Available to guests too. |
 | **Voice** | A mic button transcribes speech with Groq Whisper and auto-detects the language. The transcript goes into the message box and isn't sent automatically. Signed-in users only. |
-| **Tasks & Calendar** | A fully custom planner with no Google sync: tasks with due dates and priority, and a Month/Week/Day calendar with drag/resize and repeats. Rosen sees upcoming items when it answers. |
+| **Tasks & Calendar** | A fully custom planner with no Google sync: tasks with due dates and priority, and a Google-Calendar-style calendar — Day/Week/Month/Year/Schedule views, search, multiple calendars with show/hide and Google-style sharing (free/busy, details, edit, manage), drag/resize, custom recurrence (every N days/weeks/months/years, chosen weekdays, monthly by date or nth weekday, ending never / on a date / after N occurrences, edit/delete this one / following / all), guests with email invitations and Yes/No/Maybe replies (in Rosen or from the email link), guest permissions, pop-up + email reminders, busy/free, visibility, focus time / out of office / working location, meeting links, attachment links, time zones, duplicate, free/busy check, .ics import/export and print. Rosen sees upcoming items (including invited events) when it answers. |
 | **Moderation** | Warnings, suspensions and bans are enforced on the server for every request. Admins get a 🛡️ Moderation page to warn, suspend, ban or unban, with a log. |
 | **Update Log** | 📜 The version history, word for word. |
 | **Chat comforts** | 🔍 search chats (titles + chats already opened), ✏️ edit your message and resend, 📋 copy replies and code blocks, ⏹ stop generating (the part written so far is kept), drafts kept per chat, ↓ jump to latest, offline notice, and PC shortcuts: Ctrl/⌘+K new chat, Esc stop, ↑ edit last message. |
@@ -90,7 +90,11 @@ Optional: `FIREBASE_AUTH_DOMAIN` (Text, defaults to `<project>.firebaseapp.com`)
 | `…/messages/{msgId}/attachments` | Screenshot bytes for a message |
 | `users/{uid}/memory/profile` | Rosen's memory items |
 | `users/{uid}/tasks` | `text`, `done`, `deadline`, `created_at`, `priority`, `has_time` |
-| `users/{uid}/calendar_events` | `title`, `all_day`, `start`/`end` or `start_date`/`end_date`, `color`, `location`, `notes`, `repeat` |
+| `users/{uid}/calendar_events` | `title`, `all_day`, `start`/`end` or `start_date`/`end_date`, `color`, `location`, `notes`, `repeat` + `repeat_interval`, `repeat_days`, `repeat_monthly`, `repeat_end`, `repeat_until`, `repeat_count` (custom recurrence, see `src/recurrence.ts`), plus Google-style extras (see `src/calendarExtras.ts`): `visibility`, `show_as`, `event_type`, `meeting_url`, `timezone`, `calendar_id`, `guests` (email/uid/status/optional/comment), `guest_permissions`, `reminders`, `attachments` (links), `exdates`, `exception_of`/`exception_date`, `organizer_email`/`organizer_name`. Missing on older events = Google defaults |
+| `users/{uid}/calendars` | The user's calendars (`primary` plus their own): `name`, `color`, `visible` |
+| `calendar_invites/{ownerUid}_{eventId}` | Guest index for one event: `members` (guest uids), `guests`, `token_hashes` (public RSVP links), `sequence`. The event itself stays only on the organizer's calendar |
+| `calendar_shares/{ownerUid}_{calendarId}` | Whole-calendar sharing: `members`, `perms` (freebusy/details/edit/manage), `emails`; `calendar_blocks/{organizerUid}_{emailHash}` stops an organizer's invitations |
+| `calendar_reminders/{key}` | Due email reminders + horizon refreshes for the 15-minute cron (`worker/calendar.ts`); calendar mail is capped at 50/day per sender and 100/day app-wide inside the shared Gmail quota |
 | `user_moderation/{uid}` (+ `/actions`) | Moderation status and audit log |
 | `email_verifications`, `guest_sessions` | Sign-up/reset codes, and guest counters |
 | `users/{uid}` `msg_*` fields | 📨 Discord webhook link (server-only), Telegram chat id, status, today's counts (`msg_day`, `msg_discord_n`, `msg_tg_n`) |
