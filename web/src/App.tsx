@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { api, auth, invalidateCache, loadConfig, publicPost, type Config, type GuestUsage } from "./api";
 import Login from "./Login";
@@ -8,6 +8,9 @@ import { adoptAccountPersonality, loadGuestPersonality, setPersonalitySaver } fr
 import { useT } from "./i18n";
 import { setBilling, setPro, type BillingInfo, type Limits, type ProInfo } from "./pro";
 import { ProReturnToast, readProReturn, type ProReturn } from "./ProReturn";
+import { shareIdFromPath } from "./sharechat";
+
+const SharedChatPage = lazy(() => import("./SharedChatPage")); // 🔗 /s/<id> (loaded only there)
 
 export interface Me {
   uid: string;
@@ -137,6 +140,14 @@ export default function App() {
         <h2>{t("app.almostThere")}</h2>
         <p className="muted">{t("app.notConfigured")}</p>
       </Center>
+    );
+  // 🔗 A shared chat link: its own page, for guests and signed-in viewers alike.
+  const shareId = shareIdFromPath(location.pathname);
+  if (shareId)
+    return (
+      <Suspense fallback={<Center><div className="spinner" /></Center>}>
+        <SharedChatPage id={shareId} signedIn={Boolean(user)} />
+      </Suspense>
     );
   if (user && guest) saveGuest(null); // signed in, so guest mode ends
   if (!user && guest)

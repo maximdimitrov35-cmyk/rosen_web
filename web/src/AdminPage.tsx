@@ -388,6 +388,7 @@ function UserRow({
             {history && !history.length && <p className="muted small">{t("admin.noHistory")}</p>}
             {history?.map((e) => <LogRow key={e.id} e={e} />)}
           </div>
+          <AdminShares uid={u.uid} />
         </div>
       )}
     </div>
@@ -418,6 +419,46 @@ function ProToggle({ u, onUpdated }: { u: AdminUser; onUpdated: (u: AdminUser, m
       </button>
       {u.isAdmin && <span className="muted small"> {t("pro.adminSelf")}</span>}
       {err && <p className="error small">{err}</p>}
+    </div>
+  );
+}
+
+/** 🔗 Share chats: this user's public shared links. Admins can open or remove them. */
+function AdminShares({ uid }: { uid: string }) {
+  useT();
+  const [links, setLinks] = useState<{ id: string; title: string; views: number; messages: number; updated_at: string | null }[] | null>(null);
+  const [confirm, setConfirm] = useState("");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api<{ links: any[] }>(`/api/admin/users/${uid}/shares`)
+      .then((d) => setLinks(d.links))
+      .catch(() => setLinks([]));
+  }, [uid]);
+  async function remove(id: string) {
+    if (confirm !== id) return setConfirm(id);
+    setErr("");
+    try {
+      await api(`/api/admin/shares/${id}`, { method: "DELETE" });
+      setLinks((ls) => (ls || []).filter((l) => l.id !== id));
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setConfirm("");
+    }
+  }
+  return (
+    <div className="history admin-shares">
+      <div className="section-label">{t("sharechat.manageTitle")}</div>
+      {links === null && <div className="skeleton" />}
+      {links && !links.length && <p className="muted small">{t("sharechat.noLinks")}</p>}
+      {links?.map((l) => (
+        <div key={l.id} className="admin-share-row">
+          <a href={`/s/${l.id}`} target="_blank" rel="noopener noreferrer">{l.title || l.id}</a>
+          <span className="muted small"> · {tp("sharechat.messages", l.messages)} · {tp("sharechat.views", l.views)}</span>
+          <button type="button" className="btn small danger" onClick={() => remove(l.id)}>{confirm === l.id ? t("sharechat.confirmDelete") : t("sharechat.delete")}</button>
+        </div>
+      ))}
+      {err && <p className="small error">{err}</p>}
     </div>
   );
 }

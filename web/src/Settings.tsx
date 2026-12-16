@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { LANGS, useT, type Lang } from "./i18n";
 import { getTheme, onThemeChange, updatePrefs, type ThemeChoice } from "./prefs";
 import {
@@ -15,6 +15,8 @@ import {
 } from "./personality";
 import { GetProButton, ProBadge, openPortal, useBilling, usePro, useUpsell } from "./ProBits";
 import { getPro } from "./pro";
+
+const SharedLinksDialog = lazy(() => import("./ShareChat").then((m) => ({ default: m.SharedLinksDialog }))); // 🔗
 
 /** ⚙️ gear for top bars. Icon-only on phones; opens the Settings panel. */
 export function SettingsButton({ className = "" }: { className?: string }) {
@@ -132,6 +134,8 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         <PersonalitySection />
 
         {canUseCustom() && <ProSection onClose={onClose} />}
+
+        {canUseCustom() && <SharedLinksEntry />}
 
         <p className="small settings-status" role="status" aria-live="polite">
           {status === "account" ? t("settings.savedAccount") : status === "device" ? t("settings.savedDevice") : status === "failed" ? t("settings.saveFailed") : ""}
@@ -334,6 +338,22 @@ export function LanguageSwitch() {
           <option key={l.code} value={l.code} lang={l.code}>{l.name}</option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/** 🔗 Share chats: Settings → Shared links (signed in only). */
+function SharedLinksEntry() {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="shared-links-entry">
+      <button type="button" className="btn small" onClick={() => setOpen(true)}>{t("sharechat.manage")}</button>
+      {open && (
+        <Suspense fallback={null}>
+          <SharedLinksDialog onClose={() => setOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

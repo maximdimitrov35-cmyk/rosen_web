@@ -57,6 +57,7 @@ import { handleFastAsk } from "./fastask";
 import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type ProjectContext } from "./projects";
 import { handleTemplates } from "./templates";
 import { handleStudy } from "./study";
+import { adminListShares, continueShare, deleteShare, handlePublicShare, handleShares as handleChatShares, onChatDeleted } from "./sharechat";
 import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
 import { handleShares } from "./shares";
 import { handleMessaging, handleTelegramWebhook, setupTelegram } from "./messaging"; // 📨 automations → Discord / Telegram
@@ -118,11 +119,20 @@ function cleanSettings(v: { language?: unknown; theme?: unknown; personality?: u
   return out;
 }
 
-const json = (data: unknown, status = 200, cache = false) =>
+const json = (data: unknown, status = 200, cache = false, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json", ...(cache ? { "cache-control": "private, max-age=86400" } : {}) },
+    headers: { "content-type": "application/json", ...(cache ? { "cache-control": "private, max-age=86400" } : {}), ...extra },
   });
+
+/** 🔗 /s/<id>: the app's own page (the SPA shows the shared chat), never indexed, no Referer with the link in it. */
+async function sharedPage(request: Request, env: Env, url: URL): Promise<Response> {
+  const res = await env.ASSETS.fetch(new Request(new URL("/", url).toString(), { headers: request.headers }));
+  const out = new Response(res.body, res);
+  out.headers.set("x-robots-tag", "noindex, nofollow");
+  out.headers.set("referrer-policy", "no-referrer");
+  return out;
+}
 /** 4.4w fixes: the cached translation of a message for the app language, as {tr} on the message. */
 function trField(i18n: unknown, lang: WLang, content: string) {
   const e = cachedEntry(i18n, lang, content);
@@ -134,6 +144,8 @@ const fail = (message: string, status = 400, extra: Record<string, unknown> = {}
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    // 🔗 Shared chat pages (/s/<id>): the normal app page, plus "don't index" and "don't leak the link as a referrer".
+    if (/^\/s\/[A-Za-z0-9_-]{22,64}\/?$/.test(url.pathname)) return sharedPage(request, env, url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     const lang = reqLang(request);
     try {
@@ -183,6 +195,26 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   if (pathname === "/api/telegram/webhook" && method === "POST") return handleTelegramWebhook(request, env);
   // 📅 Public RSVP page for the Yes/No/Maybe links in invite emails. The random per-email token is the gate.
   if (pathname === "/api/calendar/rsvp" && (method === "GET" || method === "POST")) return handlePublicRsvp(request, env, url);
+
+  // 🔗 Shared chats, public part (anyone with the link). "continue" needs an account → handled after sign-in below.
+  const pubShare = pathname.match(/^\/api\/share\/([A-Za-z0-9_-]{1,64})(\/view|\/check|\/image\/\d{1,2})?$/);
+  if (pubShare) {
+    const db = new Firestore(env);
+    let body: any = {};
+    if (method === "POST") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 500) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+    }
+    // Signed-in viewers: only used to say "this is your own link" (no view counted, no Continue button).
+    const viewer = request.headers.get("authorization") ? await verifyUser(request, env).catch(() => null) : null;
+    const r = await handlePublicShare(db, pubShare[1], method, pubShare[2] || "", body, viewer?.uid || null);
+    return json(r.body, r.status, false, { "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" });
+  }
 
   // Public: account creation, password codes and guest mode (no sign-in needed).
   if (method === "POST" && /^\/api\/(signup|reset|guest)\//.test(pathname)) {
@@ -398,6 +430,15 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       const r = await setupTelegram(env);
       return json(r.body, r.status);
     }
+    // 🔗 Shared chats of one user: list / remove (Moderation page).
+    const asl = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]{1,128})\/shares$/);
+    if (asl && method === "GET") return json({ links: await adminListShares(db, asl[1]) });
+    const asd = pathname.match(/^\/api\/admin\/shares\/([A-Za-z0-9_-]{22,64})$/);
+    if (asd && method === "DELETE") {
+      if (!(await db.get(`shared_chats/${asd[1]}`, ["owner_uid"]))) return fail("That link no longer exists.", 404);
+      await deleteShare(db, asd[1]);
+      return json({ ok: true });
+    }
     const am = pathname.match(/^\/api\/admin\/users\/([A-Za-z0-9_-]{1,128})\/(actions|action|pro)$/);
     // 4.3w: POST /api/admin/users/:uid/pro {pro: true|false, reason?} — grant / remove Rosen Pro (logged).
     if (am && am[2] === "pro" && method === "POST") {
@@ -479,6 +520,28 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       }
     }
     const r = await handleTemplates(db, user.uid, method, body, (await readPro(db, user.uid)).pro);
+    return json(r.body, r.status);
+  }
+
+  // 🔗 Share chats: my links (create / update / delete) and "Continue this chat" from someone's link. See worker/sharechat.ts.
+  const contShare = pathname.match(/^\/api\/share\/([A-Za-z0-9_-]{1,64})\/continue$/);
+  if (contShare && method === "POST") {
+    const r = await continueShare(db, user.uid, contShare[1]);
+    return json(r.body, r.status);
+  }
+  const sharesRoute = pathname.match(/^\/api\/shares(\/[A-Za-z0-9_-]{1,64})?$/);
+  if (sharesRoute) {
+    let body: any = {};
+    if (method === "POST" || method === "PATCH") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 1_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+    }
+    const r = await handleChatShares(db, { uid: user.uid, name: user.name }, method, sharesRoute[1] || "", body, url.searchParams, (await readPro(db, user.uid)).pro);
     return json(r.body, r.status);
   }
 
@@ -1034,6 +1097,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       }
     }
     await db.deleteRecursive(chatPath, ["messages"]);
+    await onChatDeleted(db, user.uid, chatId).catch((err) => console.error("Could not delete the chat's shared link", err)); // 🔗
     return json({ ok: true });
   }
 

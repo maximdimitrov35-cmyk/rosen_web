@@ -33,6 +33,7 @@ const CalendarPage = lazy(() => import("./CalendarPage"));
 const VaultPage = lazy(() => import("./VaultPage"));
 import RichReply from "./RichReply";
 import SpeakButton from "./Speak";
+import { OPEN_CHAT_KEY } from "./sharechat";
 import Guide, { guestGuideSeen, markGuestGuideSeen } from "./Guide";
 import { guestChangelogSeen, guestFirstVisit, markGuestChangelogSeen } from "./changelogVersion";
 const Changelog = lazy(() => import("./Changelog")); // 📰 What's new pop-up (loaded only when shown)
@@ -52,6 +53,7 @@ import { FREE_LIMITS, canRegenerate, pinnedFirst } from "./pro";
 const ProjectsPage = lazy(() => import("./ProjectsPage"));
 import { ErrorBoundary } from "./ErrorBoundary";
 const AutomationsPage = lazy(() => import("./AutomationsPage"));
+const ShareDialog = lazy(() => import("./ShareChat")); // 🔗 Share chats (loaded only when opened)
 const StudyHubPage = lazy(() => import("./StudyHubPage")); // 📚 Study Hub (Phase 1) // 4.3w Pro Phase 3: 🤖 Automations
 import { ProjectChip, ProjectCommandsBar, ProjectsSection } from "./ProjectBits";
 import type { Project, ProjectCommand } from "./projects";
@@ -91,7 +93,7 @@ function replyLabel(content: string, files: Upload[], searchOn = false): string 
 }
 
 /** "bbc.co.uk" from a source link, for the little source bubbles. */
-function siteName(url?: string): string {
+export function siteName(url?: string): string {
   try {
     return new URL(url || "").hostname.replace(/^www\./i, "");
   } catch {
@@ -146,7 +148,7 @@ const QUICK_LINKS: [TKey, string][] = [
 
 marked.setOptions({ breaks: true, gfm: true });
 
-function renderMarkdown(text: string) {
+export function renderMarkdown(text: string) {
   // Interactive [[ROSEN_…]] blocks are pulled out first by <RichReply>; only plain text reaches here.
   // QoL 12 Dec: every code block gets a 📋 Copy button (added after sanitising; clicks are handled on .messages).
   const label = t("chat.copyCode").replace(/[<>&"]/g, "");
@@ -285,6 +287,7 @@ export default function ChatApp({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [shareFor, setShareFor] = useState<{ id: string; title: string } | null>(null); // 🔗 Share dialog
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [warningSeen, setWarningSeen] = useState(false);
@@ -569,7 +572,17 @@ export default function ChatApp({
   }
 
   useEffect(() => {
-    if (!isGuest) refreshChats();
+    if (isGuest) return;
+    refreshChats();
+    // 🔗 Back from "Continue this chat" on a shared page: open the new copy once.
+    let open: string | null = null;
+    try {
+      open = sessionStorage.getItem(OPEN_CHAT_KEY);
+      if (open) sessionStorage.removeItem(OPEN_CHAT_KEY);
+    } catch {
+      /* ignore */
+    }
+    if (open && /^[A-Za-z0-9_-]{1,64}$/.test(open)) openChat(open);
   }, []);
 
   // 4.3w Pro Phase 3: 🤖 automation results arrive while the app is closed or in the background.
@@ -1339,7 +1352,7 @@ export default function ChatApp({
     }
     if (e.key === "Escape" && streaming && !e.defaultPrevented) {
       // Not while a dialog, menu or an edit box is open (Esc closes those first).
-      if (guideOpen || changelogOpen || tplOpen || faOpen || zoom || moreOpen || editing || renaming || menuFor) return;
+      if (guideOpen || changelogOpen || tplOpen || faOpen || zoom || moreOpen || editing || renaming || menuFor || shareFor) return;
       e.preventDefault();
       stopGenerating();
     }
@@ -1541,6 +1554,7 @@ export default function ChatApp({
                 {menuFor === c.id && (
                   <div className="menu">
                     <button onClick={() => { setRenaming({ id: c.id, title: c.title }); setMenuFor(null); }}>{t("chat.rename")}</button>
+                    <button onClick={() => { setShareFor({ id: c.id, title: chatTitle(c) || c.title }); setMenuFor(null); }}>{t("sharechat.share")}</button>
                     {c.pinned ? (
                       <button onClick={() => setPinned(c.id, false)}>{t("pro.unpin")}</button>
                     ) : pro ? (
@@ -1660,6 +1674,11 @@ export default function ChatApp({
           </div>
           {!isGuest && projectOf(activeId ? activeChat?.project_id : newChatProject) && (
             <ProjectChip project={projectOf(activeId ? activeChat?.project_id : newChatProject)!} onOpen={() => openProject(projectOf(activeId ? activeChat?.project_id : newChatProject)!.id)} />
+          )}
+          {!isGuest && activeId && activeChat && (
+            <button type="button" className="share-btn" aria-label={t("sharechat.shareChat")} title={t("sharechat.shareChat")} onClick={() => setShareFor({ id: activeId, title: chatTitle(activeChat) || activeChat.title })}>
+              <span aria-hidden="true">🔗</span><span className="share-btn-label"> {t("sharechat.share").replace("🔗 ", "")}</span>
+            </button>
           )}
           {!isGuest && activeId && <PersonalityChip override={activeChat?.personality} onChange={setChatPersonality} />}
           <div className="model-pill"><span className="dot small" /> gpt-oss-120b</div>
@@ -2039,6 +2058,11 @@ export default function ChatApp({
       {changelogOpen && !guideOpen && (
         <Suspense fallback={null}>
           <Changelog onClose={() => closeChangelog(false)} onFullLog={() => closeChangelog(true)} />
+        </Suspense>
+      )}
+      {shareFor && !isGuest && (
+        <Suspense fallback={null}>
+          <ShareDialog chatId={shareFor.id} title={shareFor.title} onClose={() => setShareFor(null)} />
         </Suspense>
       )}
       {tplOpen && !isGuest && (
