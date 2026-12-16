@@ -839,7 +839,7 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
         <button className="btn small-btn" onClick={onBack}>{tr("common.backToChat")}</button>
       </header>
 
-      <div className="cal">
+      <div className={panel ? "cal cal-has-panel" : "cal"}>
         <div className="cal-toolbar">
           <div className="cal-nav">
             <button className="btn small-btn" onClick={goToday}>{tr("calendar.today")}</button>

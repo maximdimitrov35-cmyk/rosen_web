@@ -1487,3 +1487,13 @@ html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14
 .cal-rename { width: 130px; padding: 5px 8px; font-size: 13px; }
 .cal-default-reminder, .share-box select { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 7px 8px; color: var(--text); color-scheme: dark; font-size: 13px; }
 .share-box { background: var(--panel-2); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; margin-left: 26px; }
+
+/* Mobile: when a calendar panel (calendars / settings / mini) is open, scroll the whole page instead of squashing the grid */
+@media (max-width: 768px) {
+  .cal.cal-has-panel { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .cal.cal-has-panel > * { flex-shrink: 0; }
+  .cal.cal-has-panel > .month-wrap,
+  .cal.cal-has-panel > .schedule,
+  .cal.cal-has-panel > .tgrid,
+  .cal.cal-has-panel > .year { flex: none; min-height: 70vh; }
+}
