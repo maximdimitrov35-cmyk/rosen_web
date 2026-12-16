@@ -51,7 +51,8 @@ import { ProBadge, ProLock, usePro, useUpsell } from "./ProBits";
 import { FREE_LIMITS, canRegenerate, pinnedFirst } from "./pro";
 const ProjectsPage = lazy(() => import("./ProjectsPage"));
 import { ErrorBoundary } from "./ErrorBoundary";
-const AutomationsPage = lazy(() => import("./AutomationsPage")); // 4.3w Pro Phase 3: 🤖 Automations
+const AutomationsPage = lazy(() => import("./AutomationsPage"));
+const StudyHubPage = lazy(() => import("./StudyHubPage")); // 📚 Study Hub (Phase 1) // 4.3w Pro Phase 3: 🤖 Automations
 import { ProjectChip, ProjectCommandsBar, ProjectsSection } from "./ProjectBits";
 import type { Project, ProjectCommand } from "./projects";
 import type { TemplatesLoad } from "./TemplatesDialog";
@@ -291,7 +292,7 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory" | "project" | "automations">("chat");
+  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory" | "project" | "automations" | "study">("chat");
   // 4.3w Rosen Pro: limits follow the server's answer in /api/me (guests: free, and no Pro features).
   const { pro, limits } = usePro();
   const maxChats = isGuest ? FREE_LIMITS.chats : limits.chats;
@@ -1411,6 +1412,12 @@ export default function ChatApp({
             </button>
           </div>
         )}
+        <button
+          className={`btn new-chat nav-btn updlog-btn study-btn ${view === "study" ? "on" : ""}`}
+          onClick={() => { setView("study"); setSidebarOpen(false); setMenuFor(null); }}
+        >
+          {t("study.nav")}
+        </button>
         {!isGuest && (
           <button
             className={`btn new-chat nav-btn updlog-btn vault-btn ${view === "vault" ? "on" : ""}`}
@@ -1611,6 +1618,8 @@ export default function ChatApp({
             onBack={() => setView("chat")}
             onMenu={() => setSidebarOpen(true)}
           />
+        ) : view === "study" ? (
+          <StudyHubPage guest={isGuest} onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "vault" && !isGuest ? (
           <VaultPage onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "project" && !isGuest && projectOf(projectId) ? (

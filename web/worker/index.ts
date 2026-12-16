@@ -56,6 +56,7 @@ import { handleNotes, normalNotesForChat } from "./notes";
 import { handleFastAsk } from "./fastask";
 import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type ProjectContext } from "./projects";
 import { handleTemplates } from "./templates";
+import { handleStudy } from "./study";
 import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
 import { handleShares } from "./shares";
 import { handleMessaging, handleTelegramWebhook, setupTelegram } from "./messaging"; // 📨 automations → Discord / Telegram
@@ -478,6 +479,24 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       }
     }
     const r = await handleTemplates(db, user.uid, method, body, (await readPro(db, user.uid)).pro);
+    return json(r.body, r.status);
+  }
+
+  // 📚 Study Hub (Phase 1): decks, cards, spaced repetition. Signed-in only, not behind the Hash Pass. See worker/study.ts.
+  const studyRoute = pathname.match(/^\/api\/study(\/.*)?$/);
+  if (studyRoute) {
+    let body: any = {};
+    if (method === "POST" || method === "PATCH") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 1_500_000) return fail("That's too much at once.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
+    }
+    const r = await handleStudy(db, user.uid, method, studyRoute[1] || "", body, (await readPro(db, user.uid)).pro);
     return json(r.body, r.status);
   }
 

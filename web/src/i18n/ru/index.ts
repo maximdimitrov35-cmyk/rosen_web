@@ -22,5 +22,6 @@ import shares from "./shares";
 import stats from "./stats";
 import tts from "./tts";
 import changelog from "./changelog";
+import study from "./study";
 
-export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro, projects, templates, automations, shares, stats, tts, changelog };
+export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro, projects, templates, automations, shares, stats, tts, changelog, study };
