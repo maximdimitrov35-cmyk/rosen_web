@@ -21,7 +21,7 @@ const guide = {
   tasksTitle: "Tasks & Calendar",
   tasksBody: "Your own tasks and calendar live in the sidebar, and I can see what's coming up. When I suggest something, tap Add as task or Add to calendar.",
   financesTitle: "Finances & Notes",
-  financesBody: "Track money and keep notes, locked behind your own Hash Pass. I never see your finances or Private notes, and I only read Normal notes when you allow it.",
+  financesBody: "Track money and keep notes behind your own Hash Pass. I never see your finances or Private notes, and read Normal notes only if you allow it or name one.",
   moreTitle: "Want more?",
   moreBody: "Create a free account to save your chats and use the mic, Tasks, Calendar, Finances & Notes and Rosen Pro.",
   speakTitle: "Rosen talks back",

@@ -6,7 +6,7 @@ const notes: Shape<typeof en> = {
   sections: "Sections des notes",
   tabNormal: "📄 Normales",
   tabPrivate: "🔏 Privées",
-  explainNormal: "Росен peut lire tes notes normales dans le chat seulement si tu le lui demandes et que tu appuies sur Autoriser. Sinon, rien n'est partagé.",
+  explainNormal: "Росен peut lire tes notes normales dans le chat seulement si tu le lui demandes et que tu appuies sur Autoriser, ou si tu nommes une note par son titre (ou la choisis pour ✨ Créer des cartes) — il lit alors seulement cette note et affiche 📝 Note lue. Sinon, rien n'est partagé.",
   explainPrivate: "Les notes privées ne sont jamais montrées à Росен, même si tu le demandes.",
   movedToNormal: "Déplacée dans Normales.",
   movedToPrivate: "Déplacée dans Privées.",

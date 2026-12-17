@@ -21,7 +21,7 @@ const guide: Shape<typeof en> = {
   tasksTitle: "Tâches et calendrier",
   tasksBody: "Tes tâches et ton calendrier sont dans le menu, et je vois ce qui arrive. Quand je propose un truc, touche Ajouter en tâche ou Ajouter au calendrier.",
   financesTitle: "Finances et notes",
-  financesBody: "Suis ton argent et prends des notes, sous ton Hash Pass. Je ne vois jamais tes finances ni tes notes privées, et je lis les normales seulement si tu veux.",
+  financesBody: "Suis ton argent et tes notes sous ton Hash Pass. Je ne vois jamais tes finances ni tes notes privées ; les normales, si tu acceptes ou nommes une note.",
   moreTitle: "Envie de plus ?",
   moreBody: "Crée un compte gratuit pour garder tes discussions et utiliser le micro, les Tâches, le Calendrier, Finances et notes et Rosen Pro.",
   speakTitle: "Rosen te répond à voix haute",

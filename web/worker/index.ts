@@ -57,6 +57,8 @@ import { handleFastAsk } from "./fastask";
 import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type ProjectContext } from "./projects";
 import { handleTemplates } from "./templates";
 import { handleStudy } from "./study";
+import { deckQuizFor, handleStudyAi, namedNormalNotes, recordDeckQuiz, studyContextFor } from "./studygen"; // 📚 Study Hub Phase 2
+import { mentionsNote, readNoteChip } from "../src/studygen";
 import { adminListShares, continueShare, deleteShare, handlePublicShare, handleShares as handleChatShares, onChatDeleted } from "./sharechat";
 import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
 import { handleShares } from "./shares";
@@ -64,7 +66,7 @@ import { handleMessaging, handleTelegramWebhook, setupTelegram } from "./messagi
 import { ACTIVE_FIELD, SIGNUP_FIELD, adminStats, count as countStat, countGroq, countMessage, checkSignup, groqTokens, withStatsCtx } from "./statsAdmin"; // 📊 admin stats
 import { STRIPE_FIELDS, STRIPE_FIELD_LIST, StripeError, billingInfo, createCheckout, createPortal, handleWebhook, paymentsEnabled } from "./stripe";
 import { PROJECT_LIMITS, isProjectId } from "../src/projects";
-import { UI_KEY_RE, cleanUiValue } from "../src/blocks";
+import { UI_KEY_RE, cleanUiValue, parseReply } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { isLocationReply, localizeResponse, reqLang, wt, type WLang } from "./i18n";
 import { cachedEntry, titleFor, translateMessages, translateTitles } from "./translate";
@@ -551,7 +553,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     let body: any = {};
     if (method === "POST" || method === "PATCH") {
       const text = await request.text().catch(() => "");
-      if (text.length > 1_500_000) return fail("That's too much at once.", 413);
+      if (text.length > (studyRoute[1] === "/generate" ? 15_000_000 : 1_500_000)) return fail("That's too much at once.", 413); // ✨ PDFs up to 10 MB
       try {
         body = JSON.parse(text || "{}");
       } catch {
@@ -559,7 +561,11 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       }
       if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
     }
-    const r = await handleStudy(db, user.uid, method, studyRoute[1] || "", body, (await readPro(db, user.uid)).pro);
+    const pro = (await readPro(db, user.uid)).pro;
+    // Phase 2: ✨ Make cards / regenerate one / 🤔 Explain / the note picker (worker/studygen.ts). Daily caps live there.
+    const ai = await handleStudyAi(db, env, user.uid, method, studyRoute[1] || "", body, url, pro);
+    if (ai) return json(ai.body, ai.status);
+    const r = await handleStudy(db, user.uid, method, studyRoute[1] || "", body, pro);
     return json(r.body, r.status);
   }
 
@@ -824,7 +830,27 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     } catch {
       return fail("That message no longer exists.", 404);
     }
-    return json({ ok: true });
+    // 📚 "Quiz me on <deck>": answers go into that deck's schedule (right = Good, wrong = Again), each question once.
+    let recorded = 0;
+    if (key === "b0" && Array.isArray(value) && value.some((v) => typeof v === "number" && v >= 0)) {
+      const tz = typeof (body as any).tz === "string" ? String((body as any).tz).slice(0, 64) : undefined;
+      recorded = await recordDeckQuiz(
+        db,
+        user.uid,
+        msgPath,
+        key,
+        value as number[],
+        async (deckId, results) => {
+          const r = await handleStudy(db, user.uid, "POST", `/decks/${deckId}/session`, { mode: "review", results, seconds: 0, tz }, (await readPro(db, user.uid)).pro);
+          if (r.status !== 200) throw new Error(`study ${r.status}`);
+        },
+        (content) => {
+          const quiz = parseReply(content).find((x) => x.type === "block" && x.index === 0);
+          return quiz && quiz.type === "block" && quiz.block.kind === "quiz" ? quiz.block.questions.map((q) => q.answer) : null;
+        },
+      ).catch(() => 0);
+    }
+    return json({ ok: true, ...(recorded ? { recorded } : {}) });
   }
 
 
@@ -1239,6 +1265,7 @@ interface SaveExtra {
   files?: Upload[]; // user attachments
   sources?: Source[]; // web search pages, same {url, title} shape as Streamlit
   type?: string; // 4.0w: "notes_permission" for the Allow / Deny card
+  study_quiz?: { deck_id: string; items: { card_id: string; dir: 0 | 1 }[]; recorded: number[] }; // 📚 "quiz me on <deck>"
 }
 
 function utf8ToB64(s: string) {
@@ -1282,6 +1309,7 @@ async function saveMessage(db: Firestore, chatPath: string, role: string, conten
               timing: extra.timing ?? null,
               sources: (extra.sources || []).map((s) => ({ url: s.url, title: s.title })),
               attachment_count: files.length,
+              ...(extra.study_quiz ? { study_quiz: extra.study_quiz } : {}),
             }),
           },
           currentDocument: { exists: false },
@@ -1317,9 +1345,16 @@ async function sendMessage(
   // Weather questions get a lean prompt: live forecast, last 6 messages, no memory/tasks/calendar.
   // The 🔎 Search button wins over weather; searches are even leaner (last 2 messages, nothing else).
   // 4.0w: an explicit "check my notes…" beats weather and search. Rosen doesn't get the notes until the user allows it.
-  const notesAsk = !live.notes && !live.resume && !files.length && isNotesRequest(content);
-  const weather = !notesAsk && !live.notes && !live.search && isWeatherQuestion(content, files.length > 0);
-  const patternSearch = !notesAsk && !live.notes && !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
+  // 📚 Phase 2 (Max, 16 Dec): Normal notes the user names by title are read straight away — no Allow card. Only titles they
+  // actually wrote count (never notes Rosen guesses are relevant); Private notes are never read. Costs reads only when the
+  // message talks about a note.
+  const named =
+    !live.notes && !live.resume && !live.answeringPending && !files.length && mentionsNote(content) ? await namedNormalNotes(db, user.uid, content).catch(() => null) : null;
+  const liveNotes: NotesContext | undefined = live.notes || (named ? { allowed: true, text: named.text, used: named.titles.length, total: named.total, named: named.titles } : undefined);
+  const chipLine = named ? readNoteChip(named.titles, live.lang || "en") : "";
+  const notesAsk = !liveNotes && !live.resume && !files.length && isNotesRequest(content);
+  const weather = !notesAsk && !liveNotes && !live.search && isWeatherQuestion(content, files.length > 0);
+  const patternSearch = !notesAsk && !liveNotes && !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
   const lean = weather || patternSearch;
   if (live.resume && !(weather && live.geo)) return fail("Ask Росен about the weather again.");
   const historyP = db.query(chatPath, "messages", {
@@ -1330,12 +1365,12 @@ async function sendMessage(
   // 12 Dec 2026: the patterns said no → a tiny model gets a second opinion (≤1.5 s, in parallel with the reads below).
   // It sees Rosen's last reply too, for follow-ups. Any failure = no search.
   const routerP: Promise<boolean> =
-    !lean && !notesAsk && !live.notes && !live.resume && !live.answeringPending && shouldAskRouter(content, files.length > 0)
+    !lean && !notesAsk && !liveNotes && !live.resume && !live.answeringPending && shouldAskRouter(content, files.length > 0)
       ? historyP
           .then((h) => askSearchRouter(env, content, String(h.find((d) => d.data.role === "assistant")?.data.content || "")))
           .catch(() => false)
       : Promise.resolve(false);
-  const [chat, history, memoryDoc, planner, account, routed] = await Promise.all([
+  const [chat, history, memoryDoc, planner, account, routed, study] = await Promise.all([
     db.get(chatPath),
     historyP,
     lean ? Promise.resolve(null) : db.get(MEMORY_DOC(user.uid), ["items", "paused"]),
@@ -1344,6 +1379,8 @@ async function sendMessage(
     // 4.3w: the Pro fields come along in the same read (a failed read = free, Classic).
     db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ACTIVE_FIELD]).catch(() => null),
     routerP,
+    // 📚 Phase 2: deck names + due/new counts + exam dates, only when the message is about studying (≤ 50 deck reads).
+    lean ? Promise.resolve("") : studyContextFor(db, user.uid, content, tz),
   ]);
   const searching = patternSearch || routed;
   if (!chat) return fail("That chat no longer exists.", 404);
@@ -1387,7 +1424,16 @@ async function sendMessage(
     const last = past[past.length - 1];
     if (last?.role === "user" && last.content.trim() === content.trim()) past = past.slice(0, -1);
   } else userMessageId = await saveMessage(db, chatPath, "user", content, { files });
-  let notes = live.notes;
+  let notes = liveNotes;
+  // 📚 "Quiz me on <deck>": a quiz built from that deck's real cards (no AI call); answers update the deck's schedule.
+  if (!live.resume && !live.answeringPending && !files.length && !named) {
+    const dq = await deckQuizFor(db, user.uid, content, live.lang || "en").catch(() => null);
+    if (dq) {
+      if (isFirstMessageOf(past) && !live.editing) ctx.waitUntil(generateTitle(db, env, chatPath, content));
+      const messageId = await saveMessage(db, chatPath, "assistant", dq.text, { timing: 0, study_quiz: dq.study_quiz });
+      return ndjson([{ t: dq.text }, { done: true, seconds: 0, messageId, deckQuiz: true, ...(userMessageId ? { userMessageId } : {}) }]);
+    }
+  }
   if (notesAsk) {
     if (chat.data.notes_access === "chat") {
       notes = { allowed: true, ...(await normalNotesForChat(db, user.uid, content)) };
@@ -1420,6 +1466,7 @@ async function sendMessage(
   // 4.3w: automatic memory saving after a normal text reply (not weather/search/files/pictures/notes paths).
   const memoryEligible = !lean && !routed && !files.length && !notes && !live.resume && !live.answeringPending && !isImageRequest(content);
   const save = async (full: string, seconds: number | null, image?: string, sources?: Source[]) => {
+    if (chipLine && full.trim()) full = chipLine + full; // 📝 Read note: <title> stays on the saved reply too
     if (full.trim() || image) doneExtra.messageId = await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image, sources });
     // 4.3w Pro Phase 2: in a project chat (with Pro) new memories go to the project's own memory list.
     const target = project && pro.pro ? { projectPath: PROJECT_DOC(user.uid, project.id), limit: PROJECT_LIMITS.memory } : undefined;
@@ -1448,13 +1495,39 @@ async function sendMessage(
     live: weather ? await weatherContext(live.geo!, content) : undefined,
     interactive: weather ? undefined : { canPlan: true, kinds: interactiveKinds(content, true), tz },
     notes,
+    study: study || undefined,
     personality,
     project,
   });
-  return answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, {
+  const res = await answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, {
     lang: live.lang,
     hist: lim,
   });
+  return chipLine ? withLeadingText(res, chipLine) : res;
+}
+
+/** 📝 Phase 2: streams a short line (the "Read note" chip) before the reply. */
+function withLeadingText(res: Response, text: string): Response {
+  if (!res.ok || !res.body || !/ndjson/.test(res.headers.get("content-type") || "")) return res;
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const pump = async () => {
+    try {
+      await writer.write(new TextEncoder().encode(JSON.stringify({ t: text }) + "\n"));
+      const reader = res.body!.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await writer.write(value);
+      }
+    } catch {
+      /* the browser went away */
+    } finally {
+      await writer.close().catch(() => {});
+    }
+  };
+  void pump();
+  return new Response(readable, { status: res.status, headers: res.headers });
 }
 
 interface LiveOpts {

@@ -10,6 +10,7 @@ import {
   type ChecklistBlock,
   type DiagramBlock,
   type EventBlock,
+  type FlashcardsBlock,
   type ProgressBlock,
   type QuizBlock,
   type TableBlock,
@@ -18,6 +19,8 @@ import {
   type UiValue,
 } from "./blocks";
 import { dateLocale, useT } from "./i18n";
+import { FlashcardsView } from "./StudyMakeCards";
+import { READ_NOTE_CHIP_RE } from "./studygen";
 import { addEvent, addTask, atTime, fmtDay, fmtTime, makeDeadline, parseYmd } from "./planner";
 
 export interface RichReplyProps {
@@ -43,10 +46,13 @@ export const fmtNum = (n: number, locale: string | undefined = dateLocale()) => 
 
 export default function RichReply({ content, streaming, ui = {}, onUi, canPlan, markdown }: RichReplyProps) {
   const { t } = useT();
-  const segments = parseReply(content, streaming);
+  // 📝 Phase 2: "Read note: <title>" at the top of a reply that read notes the user named → a small chip.
+  const chip = content.match(READ_NOTE_CHIP_RE)?.[0] || "";
+  const segments = parseReply(chip ? content.slice(chip.length) : content, streaming);
   const set = (key: string) => (v: UiValue) => onUi?.(key, v);
   return (
     <div className={`md ${streaming ? "streaming" : ""}`}>
+      {chip && <div className="rr-note-chip" translate="no">{chip.trim()}</div>}
       {segments.map((s, i) => {
         if (s.type === "text") return <div key={i} className="md-part" dangerouslySetInnerHTML={markdown(s.text)} />;
         if (s.type === "pending")
@@ -100,7 +106,14 @@ function BlockView({ block, value, onChange, canPlan }: { block: Block; value?: 
       return <TaskButton b={block} added={value === "added"} onAdded={() => onChange("added")} canPlan={canPlan} />;
     case "event":
       return <EventButton b={block} added={value === "added"} onAdded={() => onChange("added")} canPlan={canPlan} />;
+    case "flashcards":
+      return <Flashcards b={block} saved={value === "added"} onSaved={() => onChange("added")} canSave={canPlan} />;
   }
+}
+
+// 📚 Phase 2: flashcards Rosen wrote in chat. "Save as deck" only when signed in (never on shared pages or for guests).
+function Flashcards({ b, saved, onSaved, canSave }: { b: FlashcardsBlock; saved: boolean; onSaved: () => void; canSave: boolean }) {
+  return <FlashcardsView title={b.title} cards={b.cards} saved={saved} canSave={canSave} onSaved={onSaved} />;
 }
 
 function Title({ text, icon }: { text: string; icon: string }) {

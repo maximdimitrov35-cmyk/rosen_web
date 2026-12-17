@@ -2,12 +2,14 @@
 // Answers are kept in the browser and saved once at the end (or every 50 answers), so a session costs a few writes.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "./i18n";
+import { ExplainButton } from "./StudyMakeCards";
 import {
   LEARNING,
   RELEARNING,
   buildQueue,
   checkTyped,
   fmtInterval,
+  forwardFirst,
   itemsOf,
   previewIntervals,
   review,
@@ -55,7 +57,7 @@ function useUnits() {
 
 /** The session's starting queue. Review = due learning + reviews; Learn = today's new + due learning; Cram = everything. */
 export function startQueue(deck: Deck, cards: Card[], mode: Mode, now: number, day: string, rnd: () => number = Math.random): Item[] {
-  if (mode === "cram") return shuffle(cards.flatMap(itemsOf), rnd);
+  if (mode === "cram") return forwardFirst(shuffle(cards.flatMap(itemsOf), rnd));
   const q = buildQueue(deck, cards, now, day);
   if (mode === "learn") return [...q.learning, ...q.fresh];
   return [...q.learning, ...q.review];
@@ -208,6 +210,7 @@ export function ReviewSession({ deck, cards, mode, day, save, onExit }: { deck: 
       </div>
       {mode === "cram" && <p className="small muted sh-note">{t("study.cramNote")}</p>}
       <div className="sh-card" style={{ borderColor: deck.color }}>
+        {it.dir === 1 && <span className="sh-rev-tag">{t("study.reverseTag")}</span>}
         <Face text={s.q} className="sh-q" />
         {kind === "mc" && (
           <div className="sh-choices" role="group" aria-label={t("study.pickOne")}>
@@ -244,6 +247,7 @@ export function ReviewSession({ deck, cards, mode, day, save, onExit }: { deck: 
             {kind === "typed" && verdict && <p className={`sh-verdict ${verdict}`}>{verdict === "right" ? t("study.right") : verdict === "close" ? t("study.almost") : t("study.wrong")}</p>}
             {kind === "mc" && picked && <p className={`sh-verdict ${picked === it.card.back ? "right" : "wrong"}`}>{picked === it.card.back ? t("study.right") : t("study.wrong")}</p>}
             {kind !== "mc" && <Face text={s.a} className="sh-a" />}
+            {save && <ExplainButton key={`${it.card.id}:${it.dir}`} q={s.q} a={kind === "mc" ? it.card.back : s.a} />}
           </>
         )}
       </div>

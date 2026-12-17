@@ -1,5 +1,6 @@
 // 4.0w 🗒️ Notes — behind the Hash Pass. Two sections:
-//   Normal  → Rosen can read these in chat, but only after you tap Allow on its card.
+//   Normal  → Rosen can read these in chat, but only after you tap Allow on its card — or, since Study Hub Phase 2,
+//             straight away when you name a note by its title (just that note; a 📝 Read note chip shows it).
 //   Private → Rosen can never read these.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DOMPurify from "dompurify";

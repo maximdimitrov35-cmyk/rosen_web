@@ -13,7 +13,9 @@ import {
   STUDY_FREE,
   STUDY_PRO,
   addDaysYmd,
+  cardDue,
   cleanCard,
+  dueLabel,
   dayKey,
   examCountdown,
   exportCsv,
@@ -22,6 +24,7 @@ import {
   importCards,
   itemsOf,
   masteryPct,
+  nextDueAt,
   retention,
   sides,
   streak,
@@ -30,11 +33,13 @@ import {
   type Card,
   type CardInput,
   type CardType,
+  type DueLabel,
   type Deck,
   type StudyLimits,
   type StudyMeta,
 } from "./study";
 import { cardHtml, demoDeck } from "./studyRender";
+import { MakeCardsPanel } from "./StudyMakeCards";
 import { MatchGame, ReviewSession, TestSession, localTz, type Saver } from "./StudySession";
 
 interface Hub {
@@ -56,6 +61,17 @@ export function dueSummary(deck: Deck, now: number, day: string): { due: number;
   const due = deck.stats.due_at.filter((x) => x <= now).length;
   const fresh = Math.max(0, Math.min(deck.stats.new, deck.new_per_day - tc.new));
   return { due: Math.min(due, Math.max(0, deck.reviews_per_day - tc.reviews) + deck.stats.learning), fresh };
+}
+
+/** Words for a DueLabel ("Due in 5 min", "Due 18:40", "Due 18 Dec"). `next` = the Review tile's "Next due …" line. */
+export function dueText(l: DueLabel, t: (k: any, p?: any) => string, tp: (k: any, n: number, p?: any) => string, locale?: string, next = false): string {
+  const time = (at: number) => new Date(at).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  const date = (at: number) => new Date(at).toLocaleDateString(locale, { day: "numeric", month: "short" });
+  if (l.kind === "new") return t("study.stateNew");
+  if (l.kind === "now") return t("study.dueNow");
+  if (l.kind === "mins") return next ? tp("study.nextDueIn", l.n) : tp("study.dueInMin", l.n);
+  const when = l.kind === "time" ? time(l.at) : date(l.at);
+  return next ? t("study.nextDueAt", { when }) : l.kind === "time" ? t("study.dueAt", { time: when }) : t("study.dueOn", { date: when });
 }
 
 function download(name: string, text: string) {
@@ -80,6 +96,7 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
   const [cards, setCards] = useState<Record<string, Card[]>>({});
   const [deckForm, setDeckForm] = useState<null | { deck: Deck | null }>(null);
   const [importing, setImporting] = useState<null | { deckId: string | null }>(null);
+  const [making, setMaking] = useState<null | { deckId: string | null }>(null); // ✨ Phase 2
   const [notice, setNotice] = useState("");
   const [, setTick] = useState(0);
 
@@ -141,6 +158,25 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
           replaceDeck(r.deck);
           setHub((h) => (h ? { ...h, meta: r.meta } : h));
         };
+
+  // ------------------------------------------------------------------ ✨ Make cards (Phase 2)
+  const makePanel = making && hub && (
+    <MakeCardsPanel
+      decks={hub.decks}
+      deckId={making.deckId}
+      guest={guest}
+      cardsLeft={Math.max(0, hub.limits.cards - totalCards)}
+      canCreateDeck={hub.decks.length < hub.limits.decks}
+      onClose={() => setMaking(null)}
+      onDone={(d, n) => {
+        replaceDeck(d);
+        setMaking(null);
+        setNotice(tp("study.genSaved", n));
+        openDeck(d.id, true).catch(() => {});
+        setView({ kind: "deck", id: d.id });
+      }}
+    />
+  );
 
   // ------------------------------------------------------------------ header
   const header = (
@@ -224,6 +260,7 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
             onStudy={(mode) => setView({ kind: "study", id: deck.id, mode })}
             onSettings={() => setDeckForm({ deck })}
             onImport={() => setImporting({ deckId: deck.id })}
+            onMake={() => setMaking({ deckId: deck.id })}
             onCards={(list, d) => {
               setCards((c) => ({ ...c, [deck.id]: list }));
               if (d) replaceDeck(d);
@@ -261,6 +298,7 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
               limitMsg={limitMsg}
             />
           )}
+          {making && makePanel}
           {notice && <p className="small sh-ok" role="status">{notice}</p>}
         </div>
       </>
@@ -288,12 +326,12 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
           <StatsView hub={hub} tz={tz} />
         ) : (
           <>
-            {!guest && (
-              <div className="sh-row">
-                <button type="button" className="btn primary" disabled={hub.decks.length >= hub.limits.decks} onClick={() => setDeckForm({ deck: null })}>{t("study.newDeck")}</button>
-                <button type="button" className="btn" onClick={() => setImporting({ deckId: null })}>{t("study.importBtn")}</button>
-              </div>
-            )}
+            <div className="sh-row">
+              {!guest && <button type="button" className="btn primary" disabled={hub.decks.length >= hub.limits.decks} onClick={() => setDeckForm({ deck: null })}>{t("study.newDeck")}</button>}
+              <button type="button" className="btn sh-gen-btn" onClick={() => setMaking({ deckId: null })}>{t("study.genBtn")}</button>
+              {!guest && <button type="button" className="btn" onClick={() => setImporting({ deckId: null })}>{t("study.importBtn")}</button>}
+            </div>
+            {making && makePanel}
             {!guest && hub.decks.length >= hub.limits.decks && (
               hub.pro ? <p className="small muted">{t("study.limitDecks", { n: hub.limits.decks })}</p> : <ProLock text={`${t("study.limitDecks", { n: hub.limits.decks })} ${t("study.proMore")}`} />
             )}
@@ -394,6 +432,7 @@ function DeckView(props: {
   onStudy: (m: "review" | "learn" | "cram" | "test" | "match") => void;
   onSettings: () => void;
   onImport: () => void;
+  onMake: () => void; // ✨ Phase 2
   onCards: (list: Card[], deck?: Deck) => void;
   onDeleted: () => void;
   limitMsg: (e: any) => string;
@@ -411,6 +450,7 @@ function DeckView(props: {
   const now = Date.now();
   const s = dueSummary(deck, now, props.today);
   const exam = examCountdown(deck.exam_date, props.today);
+  const reviewHint = reviewTileHint(deck, s, now, t, tp, locale);
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const list = cards || [];
@@ -454,10 +494,12 @@ function DeckView(props: {
     }
   }
   const stateLabel = (c: Card) => {
-    const st = c.srs.state;
-    if (st === NEW) return t("study.stateNew");
-    if (st === REVIEW) return t("study.dueOn", { date: new Date(c.srs.due).toLocaleDateString(locale, { day: "numeric", month: "short" }) });
-    return t("study.stateLearning");
+    const due = cardDue(c);
+    const l = dueLabel(due, now, due === null);
+    const txt = dueText(l, t, tp, locale);
+    // Cards still on their 1/5/10-minute steps say so, with the real time.
+    const learning = itemsOf(c).some((i) => i.srs.state !== NEW && i.srs.state !== REVIEW);
+    return learning && l.kind !== "new" ? `${t("study.stateLearning")} · ${txt}` : txt;
   };
   const typeLabel = (ty: CardType) =>
     ty === "basic" ? t("study.typeBasic") : ty === "reversible" ? t("study.typeReversible") : ty === "cloze" ? t("study.typeCloze") : ty === "mc" ? t("study.typeMc") : t("study.typeTyped");
@@ -480,7 +522,7 @@ function DeckView(props: {
       </div>
 
       <div className="sh-modes">
-        <ModeBtn label={t("study.modeReview")} hint={`${t("study.modeReviewHint")} · ${tp("study.due", s.due)}`} onClick={() => props.onStudy("review")} disabled={!cards} />
+        <ModeBtn label={t("study.modeReview")} hint={reviewHint} onClick={() => props.onStudy("review")} disabled={!cards} />
         <ModeBtn label={t("study.modeLearn")} hint={`${t("study.modeLearnHint")} · ${tp("study.newCount", s.fresh)}`} onClick={() => props.onStudy("learn")} disabled={!cards} />
         <ModeBtn label={t("study.modeCram")} hint={t("study.modeCramHint")} onClick={() => props.onStudy("cram")} disabled={!cards?.length} />
         <ModeBtn label={t("study.modeTest")} hint={t("study.modeTestHint")} onClick={() => props.onStudy("test")} disabled={!cards || cards.length < 2} />
@@ -490,6 +532,7 @@ function DeckView(props: {
       <div className="sh-row sh-tools">
         <input className="sh-search" type="search" value={q} placeholder={t("study.searchCards")} aria-label={t("study.searchCards")} onChange={(e) => setQ(e.target.value)} />
         {!guest && <button type="button" className="btn small primary" disabled={!props.canAdd || busy} onClick={() => setEditing("new")}>{t("study.addCard")}</button>}
+        <button type="button" className="btn small sh-gen-btn" onClick={props.onMake}>{t("study.genBtn")}</button>
         {!guest && <button type="button" className="btn small" onClick={props.onImport}>{t("study.importBtn")}</button>}
         <button type="button" className="btn small" disabled={!cards?.length} onClick={() => download(deck.name, exportCsv(cards || []))}>{t("study.exportCsv")}</button>
       </div>
@@ -545,6 +588,16 @@ function DeckView(props: {
       )}
     </div>
   );
+}
+
+/** Review tile line: "3 due · 2 new", plus "Next due in 8 min / 18 Dec" when nothing is due right now. Cached deck stats only. */
+export function reviewTileHint(deck: Deck, s: { due: number; fresh: number }, now: number, t: (k: any, p?: any) => string, tp: (k: any, n: number, p?: any) => string, locale?: string): string {
+  const parts = [tp("study.due", s.due), tp("study.newCount", s.fresh)];
+  if (s.due === 0) {
+    const nd = nextDueAt(deck.stats, now);
+    if (nd !== null) parts.push(dueText(dueLabel(nd, now), t, tp, locale, true));
+  }
+  return parts.join(" · ");
 }
 
 function ModeBtn({ label, hint, onClick, disabled }: { label: string; hint: string; onClick: () => void; disabled?: boolean }) {

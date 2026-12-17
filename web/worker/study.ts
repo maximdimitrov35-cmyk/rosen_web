@@ -1,5 +1,6 @@
 // 📚 Study Hub API (Phase 1). Signed-in only; auth + moderation are checked in index.ts first.
-// Not behind the Hash Pass (it's study material, not private money/notes). Rosen's AI never sees any of it.
+// Not behind the Hash Pass (it's study material, not private money/notes). Phase 2: Rosen's chat sees deck names and
+// due/new counts (study talk only) and "quiz me on <deck>" builds a quiz from the cards — see worker/studygen.ts.
 //
 //   GET    /api/study                         → { meta, decks, limits, pro }          (no cards: cheap)
 //   POST   /api/study/decks          {deck}   → { deck }                              deck limit

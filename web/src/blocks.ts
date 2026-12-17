@@ -1,7 +1,8 @@
 // Rosen 5.0w interactive chats: turns Rosen's [[ROSEN_X]]{json}[[/ROSEN_X]] blocks into safe, typed data.
 // Pure code (no React, no DOM) so it can be tested on its own. Anything malformed stays plain text.
 // Block formats are the Streamlit ones (CARD, TABLE, PROGRESS, QUIZ, TASK, CALENDAR_ACTION) plus
-// CHECKLIST, CHART, DIAGRAM and EVENT (a shorter name for CALENDAR_ACTION).
+// CHECKLIST, CHART, DIAGRAM and EVENT (a shorter name for CALENDAR_ACTION), and FLASHCARDS (📚 Study Hub Phase 2).
+import { cleanCard, type CardInput } from "./study";
 
 export interface CardBlock { kind: "card"; title: string; body: string; metrics: { label: string; value: string }[] }
 export interface TableBlock { kind: "table"; headers: string[]; rows: string[][] }
@@ -24,7 +25,10 @@ export interface EventBlock {
   location: string;
   notes: string;
 }
-export type Block = CardBlock | TableBlock | ProgressBlock | QuizBlock | ChecklistBlock | ChartBlock | DiagramBlock | TaskBlock | EventBlock;
+/** 📚 Phase 2: flashcards Rosen wrote in chat; nothing is saved until "Save as deck". */
+export interface FlashcardsBlock { kind: "flashcards"; title: string; cards: CardInput[] }
+export const FLASHCARDS_BLOCK_MAX = 40;
+export type Block = CardBlock | TableBlock | ProgressBlock | QuizBlock | ChecklistBlock | ChartBlock | DiagramBlock | TaskBlock | EventBlock | FlashcardsBlock;
 
 export type Segment =
   | { type: "text"; text: string }
@@ -47,15 +51,16 @@ const TAGS: Record<string, Block["kind"]> = {
   TASK: "task",
   EVENT: "event",
   CALENDAR_ACTION: "event",
+  FLASHCARDS: "flashcards",
 };
 
 const TAG_NAMES = Object.keys(TAGS);
 // Every way a block can start ("[[ROSEN_QUIZ]]" or "[[QUIZ]]"), for holding back a half-streamed tag.
 const TAG_STARTS = TAG_NAMES.flatMap((t) => [`[[ROSEN_${t}]]`, `[[${t}]]`]);
-const OPEN_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]/;
-const BLOCK_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]([\s\S]*?)\[\[\/(?:ROSEN_)?\1\]\]/g;
+const OPEN_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS)\]\]/;
+const BLOCK_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS)\]\]([\s\S]*?)\[\[\/(?:ROSEN_)?\1\]\]/g;
 // A whole block wrapped in a ``` fence: unwrap it so it still renders.
-const FENCED_RE = /```[a-zA-Z]*[ \t]*\n?\s*(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])\s*\n?```/g;
+const FENCED_RE = /```[a-zA-Z]*[ \t]*\n?\s*(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])\s*\n?```/g;
 
 const str = (v: unknown, max: number) => (typeof v === "string" || typeof v === "number" ? String(v).replace(/\s+/g, " ").trim().slice(0, max) : "");
 const num = (v: unknown): number | null => {
@@ -204,6 +209,23 @@ function validate(kind: Block["kind"], d: any): Block | null {
       const okDT = (v: string) => LOCAL_DT_RE.test(v) || ZONED_DT_RE.test(v);
       if (!okDT(s) || (e && !okDT(e))) return null;
       return { kind, title, allDay: false, startDate: "", endDate: "", start: s, end: e, location, notes };
+    }
+    case "flashcards": {
+      const cards: CardInput[] = [];
+      const seen = new Set<string>();
+      for (const raw of arr(d.cards ?? d.flashcards).slice(0, 60)) {
+        if (cards.length >= FLASHCARDS_BLOCK_MAX || !raw || typeof raw !== "object") continue;
+        const r = raw as any;
+        const fixed: any = { ...r, front: r.front ?? r.question ?? r.term, back: r.back ?? r.answer ?? r.definition ?? "" };
+        if (fixed.type === "cloze" && !/\{\{c\d+::/.test(String(fixed.front || ""))) fixed.type = "basic";
+        if (fixed.type === "mc" && typeof r.answer === "number" && Array.isArray(r.options)) fixed.back = r.options[r.answer];
+        const c = cleanCard(fixed);
+        if (!c.ok || seen.has(c.value.front.toLowerCase())) continue;
+        seen.add(c.value.front.toLowerCase());
+        cards.push(c.value);
+      }
+      if (!cards.length) return null;
+      return { kind, title: str(d.title ?? d.deck ?? d.name, 60), cards };
     }
   }
   return null;
@@ -408,15 +430,15 @@ export function repairJsonBackslashes(src: string): string {
   return out;
 }
 
-const TAG_ALT = "CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR\\\\?_ACTION";
+const TAG_ALT = "CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR\\\\?_ACTION|FLASHCARDS";
 const ZW = "[\\u200b\\u200c\\u2060\\ufeff]*";
 // [[ROSEN_X]] the way models sometimes mangle it: \[\[ROSEN_X\]\] (Markdown-escaped), ROSEN\_X, lower case,
 // spaces or zero-width characters inside the brackets.
 const LOOSE_TAG_RE = new RegExp(`\\\\?\\[${ZW}\\\\?\\[${ZW}\\s*(\\/?)${ZW}(?:ROSEN\\\\?_)?(${TAG_ALT})${ZW}\\s*\\\\?\\]${ZW}\\\\?\\]`, "g");
 // Lower case only counts with the rosen_ prefix, so wiki-style [[task]] in normal text is left alone.
 const LOWER_TAG_RE = new RegExp(`\\[\\[(\\/?)rosen\\\\?_(${TAG_ALT})\\]\\]`, "gi");
-const TICKED_BLOCK_RE = /`(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])`/g;
-const TICKED_TAG_RE = /`+(\[\[\/?ROSEN_(?:CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\])`+/g;
+const TICKED_BLOCK_RE = /`(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])`/g;
+const TICKED_TAG_RE = /`+(\[\[\/?ROSEN_(?:CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS)\]\])`+/g;
 
 /** 12 Dec: puts mangled block tags back into the exact [[ROSEN_X]] / [[/ROSEN_X]] form. */
 export function normalizeTags(content: string): string {
@@ -430,7 +452,7 @@ export function normalizeTags(content: string): string {
 /** Splits a reply into text and blocks. While streaming, an unfinished block becomes a "pending" placeholder. */
 export function parseReply(content: string, streaming = false): Segment[] {
   const text = normalizeTags(content).replace(FENCED_RE, "$1");
-  if (!/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]/.test(text) && !(streaming && /\[\[?[A-Z_]*$/.test(text))) return text ? [{ type: "text", text }] : [];
+  if (!/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS)\]\]/.test(text) && !(streaming && /\[\[?[A-Z_]*$/.test(text))) return text ? [{ type: "text", text }] : [];
   const out: Segment[] = [];
   let last = 0;
   let index = 0;
@@ -464,7 +486,7 @@ export function parseReply(content: string, streaming = false): Segment[] {
     }
   }
   if (streaming) {
-    const open = tail.search(/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION)\]\]/);
+    const open = tail.search(/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS)\]\]/);
     if (open >= 0) {
       push(tail.slice(0, open).replace(/`{3}[a-zA-Z]*\s*$/, ""));
       out.push({ type: "pending" });

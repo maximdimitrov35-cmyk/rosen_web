@@ -159,7 +159,7 @@ export function isQuizRequest(message: string): boolean {
 // ---- 5.0w: "make me a checklist / table / chart…" → force the matching interactive block ----
 // A thing-word only counts when the message asks for it (a make/show/give verb nearby, or "as/in/into a …"),
 // so "my kitchen table" or "I saw a chart yesterday" stay normal chat. English + Bulgarian.
-export type InteractiveKind = "quiz" | "checklist" | "progress" | "table" | "chart" | "diagram" | "task" | "event";
+export type InteractiveKind = "quiz" | "checklist" | "progress" | "table" | "chart" | "diagram" | "task" | "event" | "flashcards";
 
 const ASK =
   "make|create|build|give|show|draw|generate|put|turn|organi[sz]e|format|display|plot|write|prepare|do|set up|" +
@@ -175,6 +175,9 @@ const near = (thing: string) =>
 const KIND_PATTERNS: [InteractiveKind, RegExp][] = [
   ["quiz", near("quiz(?:zes)?|(?:practice |mock )?tests? (?:on|about|for (?:my|the) (?:exam|final|test))|practice tests?|mock tests?|practice questions?|multiple[- ]choice(?: questions?)?|flashcards?|тест(?:ове|а)?|викторин[аи]|куиз|въпроси с отговори")],
   ["quiz", words("изпитай ме|тествай ме|питай ме|провери (?:ме|знанията ми)|направи ми тест")],
+  // 📚 Study Hub Phase 2: "make flashcards about X" → a FLASHCARDS block with "Save as deck" (not a quiz).
+  ["flashcards", near("flash ?-?cards?|study cards|anki cards|флашкарт\\p{L}*|флаш карт\\p{L}*|карти за (?:учене|запомняне)|учебни карти|cartes? (?:mémoire|de révision)|fiches? de révision|флеш-?карт\\p{L}*|карточк\\p{L}*")],
+  ["flashcards", words("(?:fais|faites|crée|créer|prépare|génère)(?:[- ](?:moi|nous))?[^.!?\\n]{0,30}(?:fiches?|cartes?)(?: de révision| mémoire)?|(?:сделай|создай|составь|подготовь)[^.!?\\n]{0,30}(?:карточк\\p{L}*|флеш-?карт\\p{L}*)")],
   ["checklist", near("check ?-?lists?|to-?do(?: lists?)?|todo(?: lists?)?|tick ?lists?|packing lists?|shopping lists?|steps? (?:i|I) can tick|чек-?лист[аи]?|списък(?:а|ът)? (?:със задачи|за пазаруване|за багаж|за отмятане)|списъци")],
   ["checklist", words("checklist|to-?do list|чек-?лист")],
   ["progress", near("progress bars?|progress meters?|прогрес(?: бар)?|лента за напредък")],
@@ -195,9 +198,11 @@ export function interactiveKinds(message: string, canPlan = true): InteractiveKi
   if (isQuizRequest(m)) found.add("quiz");
   for (const [kind, re] of KIND_PATTERNS) if (re.test(m)) found.add(kind);
   // "chart" from "flow chart" belongs to diagram only.
+  // Flashcards win over the quiz pattern (which also knows the word "flashcards") unless they also said quiz/test.
+  if (found.has("flashcards") && !/(?<![\p{L}])(?:quiz\p{L}*|tests?|тест\p{L}*|викторин\p{L}*|изпитай|тествай)(?![\p{L}])/iu.test(m)) found.delete("quiz");
   if (found.has("chart") && found.has("diagram") && /flow ?charts?/i.test(m) && !/(?<![\p{L}])(?:bar|pie|line) (?:chart|graph)|graph/iu.test(m)) found.delete("chart");
   // "make a table in HTML", "plot a chart in Python": they want code, not app UI.
-  if (CODE_WORDS.test(m)) for (const kind of [...found]) if (kind !== "quiz" && kind !== "task" && kind !== "event") found.delete(kind);
+  if (CODE_WORDS.test(m)) for (const kind of [...found]) if (kind !== "quiz" && kind !== "task" && kind !== "event" && kind !== "flashcards") found.delete(kind);
   if (!canPlan) {
     found.delete("task");
     found.delete("event");

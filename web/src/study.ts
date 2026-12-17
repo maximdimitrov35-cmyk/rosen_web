@@ -459,6 +459,48 @@ export function buildQueue(deck: Pick<Deck, "today" | "new_per_day" | "reviews_p
 }
 export const queueCount = (q: QueueInfo) => q.learning.length + q.review.length + q.fresh.length;
 
+/** After a shuffle (Cram), make sure a reversible card's forward side (front → back) always comes before its reverse side. */
+export function forwardFirst(items: Item[]): Item[] {
+  const out = items.slice();
+  const fwdAt = new Map<string, number>();
+  out.forEach((it, i) => {
+    if (it.dir === 0) fwdAt.set(it.card.id, i);
+  });
+  for (let i = 0; i < out.length; i++) {
+    const it = out[i];
+    if (it.dir !== 1) continue;
+    const j = fwdAt.get(it.card.id);
+    if (j !== undefined && j > i) {
+      out[i] = out[j];
+      out[j] = it;
+      fwdAt.set(it.card.id, i);
+    }
+  }
+  return out;
+}
+
+/** When the next card becomes due (ms), from a deck's cached stats only (no card reads). null = nothing scheduled after now. */
+export function nextDueAt(stats: Pick<DeckStats, "due_at">, now: number): number | null {
+  let best: number | null = null;
+  for (const x of stats.due_at || []) if (x > now && (best === null || x < best)) best = x;
+  return best;
+}
+
+/** How a card's due time should be described: new, due now, in N minutes (< 1 hour), a time later today, or a date. */
+export type DueLabel = { kind: "new" } | { kind: "now" } | { kind: "mins"; n: number } | { kind: "time"; at: number } | { kind: "date"; at: number };
+export function dueLabel(due: number | null, now: number, isNew = false, sameDay?: (a: number, b: number) => boolean): DueLabel {
+  if (isNew || due === null) return { kind: "new" };
+  if (due <= now) return { kind: "now" };
+  if (due - now < 60 * MIN) return { kind: "mins", n: Math.max(1, Math.ceil((due - now) / MIN)) };
+  const same = sameDay ? sameDay(due, now) : new Date(due).toDateString() === new Date(now).toDateString();
+  return same ? { kind: "time", at: due } : { kind: "date", at: due };
+}
+/** A card's earliest due time over its directions (ignoring new ones); null if every direction is new. */
+export function cardDue(c: Card): number | null {
+  const dues = itemsOf(c).filter((i) => i.srs.state !== NEW).map((i) => i.srs.due);
+  return dues.length ? Math.min(...dues) : null;
+}
+
 // ---------------------------------------------------------------- answers + cloze
 /** Cloze numbers used in a text: "{{c1::a}} {{c2::b::hint}}" → [1, 2]. */
 export function clozeIds(text: string): number[] {

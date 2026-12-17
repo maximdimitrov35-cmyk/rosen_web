@@ -7,7 +7,7 @@ const notes = {
   sections: "Notes sections",
   tabNormal: "📄 Normal",
   tabPrivate: "🔏 Private",
-  explainNormal: "Rosen can read Normal notes in chat only when you ask it to and tap Allow. Nothing is shared otherwise.",
+  explainNormal: "Rosen can read Normal notes in chat only when you ask it to and tap Allow, or when you name a note by its title (or pick it for ✨ Make cards) — then it reads just that note and shows 📝 Read note. Nothing is shared otherwise.",
   explainPrivate: "Private notes are never shown to Rosen, not even if you ask.",
   movedToNormal: "Moved to Normal.",
   movedToPrivate: "Moved to Private.",
