@@ -1729,6 +1729,7 @@ html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14
 .sp-opts input, .sp-opts select { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; color: var(--text); font-size: 13px; width: 100%; box-sizing: border-box; }
 .sp-opts .sp-check { flex-direction: row; align-items: center; grid-column: 1 / -1; color: var(--text); }
 .sp-opts .sp-check input { width: auto; }
+.sp-opts .sp-school { grid-column: 1 / -1; }
 .sp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; }
 .sp-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 8px; background: var(--panel-2); font-size: 13px; flex-wrap: wrap; }
 .sp-row .sp-when { flex: 1; min-width: 110px; }
@@ -1747,3 +1748,16 @@ html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14
 .sp-deckrow { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
 .due-badge { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 999px; font-size: 10px; line-height: 16px; background: rgba(167,139,250,.18); color: var(--accent-2); white-space: nowrap; vertical-align: middle; }
 .study-done { color: #22c55e; font-weight: 700; }
+
+/* 📚 Study Hub Phase 4: study automations + deck sharing */
+.sh-auto-row, .sh-share { margin: 10px 0; }
+.sh-share-list { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
+.sh-share input[type="email"] { flex: 1; min-width: 0; }
+.sh-shared { margin-top: 18px; }
+.sh-shared-cards { margin-top: 8px; }
+
+/* 📡 Private calendar feed link (Calendar ⚙️ Settings) */
+.cal-feed { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 12px; display: flex; flex-direction: column; gap: 6px; }
+.cal-feed p { margin: 0; }
+.cal-feed-warn { color: var(--warning, #b45309); }
+.cal-feed-url { width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }

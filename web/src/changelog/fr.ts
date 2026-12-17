@@ -2,6 +2,20 @@ import type { ChangelogEntry } from "./types";
 
 // Translated from en.ts (not checked by a native speaker). A version missing here shows the English entry.
 const FR_CHANGELOG: ChangelogEntry[] = [
+  // DRAFT (16 Dec 2026, Study Hub P1–P4 + Share chats): hidden until CHANGELOG_VERSION is bumped to 2 — Max approves the text first. Not native-checked.
+  {
+    version: 2,
+    date: "16 décembre 2026",
+    title: "Voici Révisions",
+    items: [
+      { icon: "📚", title: "Révisions", body: "Des paquets de cartes avec 5 types de cartes et la répétition espacée. Modes Apprendre, Réviser, Bachoter, Test et Match, statistiques et import/export CSV." },
+      { icon: "✨", title: "Créer des cartes & m'interroger", body: "Transforme notes, PDF ou texte en cartes, dis « interroge-moi sur <paquet> » dans le chat et touche 🤔 Expliquer sur une carte." },
+      { icon: "📅", title: "Plans de révision", body: "Lie un 📝 Test et Rosen place des séances dans ton temps libre. Tu vois un aperçu d'abord, et les heures de cours ne sont évitées que les jours où tu as cours." },
+      { icon: "🤖", title: "Automatisations de révision", body: "Avec Pro : un rappel quotidien avec un mini quiz (réponds avec des boutons dans Telegram), un compte à rebours d'examen et un bilan hebdo. Ton brief du matin a aussi une ligne Révisions." },
+      { icon: "👥", title: "Partager des paquets", body: "Partage un paquet par e-mail. Tes amis le voient dans Partagés avec moi et peuvent le copier dans leurs paquets avec leur propre progression." },
+      { icon: "🔗", title: "Partager des chats", body: "Crée un lien instantané de n'importe quel chat. Toute personne avec le lien peut le lire et toucher Continuer ce chat." },
+    ],
+  },
   {
     version: 1,
     date: "12 décembre 2026",

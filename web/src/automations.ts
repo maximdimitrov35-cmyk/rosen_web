@@ -9,7 +9,13 @@
 
 import { addDaysYmd, occurrenceDates, ruleFromFields } from "./recurrence";
 
-export type AutoKind = "custom" | "briefing" | "weekly";
+export type AutoKind = "custom" | "briefing" | "weekly" | "study_daily" | "study_countdown" | "study_weekly";
+// 📚 Study Hub Phase 4 (16 Dec 2026): 📚 daily study reminder (+ 5-question mini quiz), ⏳ exam countdown, 📈 weekly study report.
+// Made by code from the user's decks (no card text goes to the AI); they count toward every limit below like any automation.
+export const STUDY_KINDS = ["study_daily", "study_countdown", "study_weekly"] as const;
+export type StudyKind = (typeof STUDY_KINDS)[number];
+export const isStudyKind = (k: unknown): k is StudyKind => typeof k === "string" && (STUDY_KINDS as readonly string[]).includes(k);
+export const COUNTDOWN_DAYS = { min: 1, max: 30, default: 7 } as const;
 export type RepeatType = "once" | "daily" | "weekly";
 export interface Schedule {
   type: RepeatType;
@@ -50,6 +56,9 @@ export interface Automation {
   send_telegram: boolean;
   last_discord_status: string | null; // sent | failed | cap | busy | disconnected | not_connected (null = off / never tried)
   last_telegram_status: string | null;
+  // 📚 Phase 4 study automations: one deck (null = all decks / every deck with an exam) and, for ⏳, how many days before.
+  deck_id: string | null;
+  days_before: number;
 }
 
 /** Cost protection. All of these are enforced by the Worker; Max can change them here. */
@@ -70,7 +79,7 @@ export const AUTOMATION_LIMITS = {
   emailsPerDayTotal: 300, // 📧 result emails for the whole app per UTC day (Gmail ≈ 500/day, shared with sign-in codes)
 } as const;
 
-export const AUTOMATION_KINDS: AutoKind[] = ["custom", "briefing", "weekly"];
+export const AUTOMATION_KINDS: AutoKind[] = ["custom", "briefing", "weekly", ...STUDY_KINDS];
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -130,8 +139,8 @@ export function cleanSchedule(raw: any, kind: AutoKind): Clean<Schedule> {
     days = ([...new Set((Array.isArray(raw?.days) ? raw.days : []).map((x: unknown) => Number(x)))] as number[]).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
     if (!days.length) return { ok: false, message: "Pick at least one day." };
   }
-  if (kind === "weekly" && (type !== "weekly" || days.length !== 1)) return { ok: false, message: "A weekly report runs on one day of the week." };
-  if (kind === "briefing" && type === "once") return { ok: false, message: "Pick when it should run." };
+  if ((kind === "weekly" || kind === "study_weekly") && (type !== "weekly" || days.length !== 1)) return { ok: false, message: "A weekly report runs on one day of the week." };
+  if ((kind === "briefing" || kind === "study_daily" || kind === "study_countdown") && type === "once") return { ok: false, message: "Pick when it should run." };
   let date: string | null = null;
   if (type === "once") {
     date = String(raw?.date || "");
@@ -153,6 +162,8 @@ export interface AutomationInput {
   email_result: boolean;
   send_discord: boolean;
   send_telegram: boolean;
+  deck_id: string | null;
+  days_before: number;
 }
 
 /** Checks everything the user can send. The Worker also checks that the next run is in the future. */
@@ -180,6 +191,18 @@ export function cleanAutomation(body: any): Clean<AutomationInput> {
     if (s.value.type !== "once" || kind !== "custom") return { ok: false, message: "A calendar automation runs once." };
     link = { kind: k, id: body.link.id };
   }
+  let deck_id: string | null = null;
+  let days_before: number = COUNTDOWN_DAYS.default;
+  if (isStudyKind(kind)) {
+    const d = body?.deck_id ?? null;
+    if (d !== null && d !== "" && !isAutomationId(d)) return { ok: false, message: "That deck no longer exists." };
+    deck_id = d ? String(d) : null;
+    if (kind === "study_countdown") {
+      const n = body?.days_before === undefined || body?.days_before === null || body?.days_before === "" ? COUNTDOWN_DAYS.default : Number(body.days_before);
+      if (!Number.isInteger(n) || n < COUNTDOWN_DAYS.min || n > COUNTDOWN_DAYS.max) return { ok: false, message: `Pick ${COUNTDOWN_DAYS.min}–${COUNTDOWN_DAYS.max} days before the exam.` };
+      days_before = n;
+    }
+  }
   return {
     ok: true,
     value: {
@@ -195,6 +218,8 @@ export function cleanAutomation(body: any): Clean<AutomationInput> {
       email_result: body?.email_result === true,
       send_discord: body?.send_discord === true,
       send_telegram: body?.send_telegram === true,
+      deck_id,
+      days_before,
     },
   };
 }
@@ -401,5 +426,8 @@ export function computeWeekly(tasks: PlainTask[], events: PlainEvent[], tz: stri
 export function presetFor(kind: AutoKind): { title: string; schedule: Schedule } {
   if (kind === "briefing") return { title: "Morning briefing", schedule: { type: "daily", times: ["07:00"], days: [], date: null } };
   if (kind === "weekly") return { title: "Weekly report", schedule: { type: "weekly", times: ["18:00"], days: [0], date: null } };
+  if (kind === "study_daily") return { title: "Daily study reminder", schedule: { type: "daily", times: ["17:00"], days: [], date: null } };
+  if (kind === "study_countdown") return { title: "Exam countdown", schedule: { type: "daily", times: ["07:30"], days: [], date: null } };
+  if (kind === "study_weekly") return { title: "Weekly study report", schedule: { type: "weekly", times: ["18:00"], days: [0], date: null } };
   return { title: "", schedule: { type: "daily", times: ["08:00"], days: [], date: null } };
 }

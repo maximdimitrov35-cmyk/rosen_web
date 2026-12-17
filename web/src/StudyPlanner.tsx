@@ -9,7 +9,7 @@ import { ProLock } from "./ProBits";
 import { weekStartDay, type CalEvent } from "./planner";
 import { addDaysYmd, dayKey, daysBetween, type Deck } from "./study";
 import { zonedParts, zonedToUtc } from "./calendarExtras";
-import { PLAN_FREE_PER_DAY, PLAN_LIMITS, blockState, isHm, type PlanOptions, type Slot, type Suggestion } from "./studyplan";
+import { PLAN_FREE_PER_DAY, PLAN_LIMITS, blockState, isHm, schoolModeOf, type PlanOptions, type Slot, type Suggestion } from "./studyplan";
 import type { StudyPlanBlock } from "./blocks";
 
 export interface PlanUsage { used: number; limit: number | null; left: number | null }
@@ -45,7 +45,7 @@ export function planPrefs(): Partial<Prefs> {
     const out: Partial<Prefs> = {};
     if (isHm(p.sleepStart)) out.sleepStart = p.sleepStart;
     if (isHm(p.sleepEnd)) out.sleepEnd = p.sleepEnd;
-    if (typeof p.skipSchool === "boolean") out.skipSchool = p.skipSchool;
+    if (p.skipSchool !== undefined) out.skipSchool = schoolModeOf(p.skipSchool); // P3 saved true/false → "auto"/"off"
     if (isHm(p.preferred)) out.preferred = p.preferred;
     return out;
   } catch {
@@ -268,8 +268,12 @@ export function StudyPlannerModal({
                 <label>{t("studyplan.sleepTo")}
                   <input type="time" step={900} value={opts.sleepEnd} onChange={(e) => isHm(e.target.value) && setOpts({ ...opts, sleepEnd: e.target.value })} />
                 </label>
-                <label className="sp-check">
-                  <input type="checkbox" checked={opts.skipSchool} onChange={(e) => setOpts({ ...opts, skipSchool: e.target.checked })} /> {t("studyplan.skipSchool")}
+                <label className="sp-school">{t("studyplan.skipSchool")}
+                  <select value={opts.skipSchool} onChange={(e) => setOpts({ ...opts, skipSchool: schoolModeOf(e.target.value) })}>
+                    <option value="auto">{t("studyplan.schoolAuto")}</option>
+                    <option value="on">{t("studyplan.schoolOn")}</option>
+                    <option value="off">{t("studyplan.schoolOff")}</option>
+                  </select>
                 </label>
                 <button type="button" className="btn small-btn" disabled={busy} onClick={() => run(opts)}>{t("studyplan.recalc")}</button>
               </div>

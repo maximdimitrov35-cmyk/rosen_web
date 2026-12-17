@@ -2,6 +2,20 @@ import type { ChangelogEntry } from "./types";
 
 // English is the source of truth. Newest entry first. No prices, ever.
 const EN_CHANGELOG: ChangelogEntry[] = [
+  // DRAFT (16 Dec 2026, Study Hub P1–P4 + Share chats): hidden until CHANGELOG_VERSION is bumped to 2 — Max approves the text first.
+  {
+    version: 2,
+    date: "December 16th, 2026",
+    title: "Study Hub is here",
+    items: [
+      { icon: "📚", title: "Study Hub", body: "Flashcard decks with 5 card types and spaced repetition. Learn, Review, Cram, Test and Match modes, stats and CSV import/export." },
+      { icon: "✨", title: "Make cards & quiz me", body: "Turn notes, PDFs or text into cards, say \"quiz me on <deck>\" in chat, and tap 🤔 Explain on any card." },
+      { icon: "📅", title: "Study plans", body: "Link a 📝 Test and Rosen plans study blocks in your free calendar time. You see a preview first, and school hours are skipped only on days you have classes." },
+      { icon: "🤖", title: "Study automations", body: "With Pro: a daily study reminder with a mini quiz (tap to answer in Telegram), an exam countdown and a weekly study report. Your morning briefing now has a Study line too." },
+      { icon: "👥", title: "Share decks", body: "Share a deck by email. Friends see it under Shared with me and can copy it to their own decks with their own progress." },
+      { icon: "🔗", title: "Share chats", body: "Make a snapshot link of any chat. Anyone with the link can read it and tap Continue this chat." },
+    ],
+  },
   {
     version: 1,
     date: "December 12th, 2026",

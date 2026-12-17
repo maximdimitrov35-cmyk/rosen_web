@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "./i18n";
-import { EN_CHANGELOG, loadChangelog, mergeChangelog, type ChangelogEntry } from "./changelog";
+import { EN_CHANGELOG, loadChangelog, mergeChangelog, releasedOnly, type ChangelogEntry } from "./changelog";
 
 /**
  * 📰 Changelogs: "What's new" pop-up. Shown once per CHANGELOG_VERSION (see changelogVersion.ts),
@@ -9,7 +9,7 @@ import { EN_CHANGELOG, loadChangelog, mergeChangelog, type ChangelogEntry } from
  */
 export default function Changelog({ onClose, onFullLog }: { onClose: () => void; onFullLog: () => void }) {
   const { t, lang } = useT();
-  const [entries, setEntries] = useState<ChangelogEntry[]>(() => mergeChangelog(EN_CHANGELOG, null));
+  const [entries, setEntries] = useState<ChangelogEntry[]>(() => releasedOnly(mergeChangelog(EN_CHANGELOG, null)));
   const [olderOpen, setOlderOpen] = useState<number | null>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const closed = useRef(false);

@@ -3,7 +3,7 @@
 //
 // A study plan = 🎯 Focus time blocks titled "📚 Study: <deck>" on the user's own calendar, from today up to the exam.
 // They go into free time only: never on busy events, Out of office days, school/class events, sleeping hours
-// (default 22:00–08:00) or — when "Skip school hours" is on — weekdays 08:00–15:30. The browser ALWAYS shows a preview
+// (default 22:00–08:00) or weekday school hours 08:00–15:30 on real school days (see SchoolMode; never during breaks). The browser ALWAYS shows a preview
 // first; nothing is written until the user taps Accept. Free = 5 new plans per New York day, Pro = unlimited.
 import { addDaysYmd, dayKey, daysBetween, type Deck, type DeckStats } from "./study";
 import { occurrenceStarts, zonedParts, zonedToUtc, type EventLike } from "./calendarExtras";
@@ -15,7 +15,23 @@ export const studyPlanLimit = (pro: boolean): number | null => (pro ? null : PLA
 export const PLAN_LIMITS = { maxSessions: 60, minMinutes: 10, maxMinutes: 120, maxPerDay: 2, horizonDays: 120 } as const;
 export const STUDY_TITLE_PREFIX = "📚 Study: ";
 export const DEFAULT_SLEEP = { start: "22:00", end: "08:00" } as const;
-export const SCHOOL_WINDOW = { start: "08:00", end: "15:30" } as const; // weekdays, only when "Skip school hours" is on
+export const SCHOOL_WINDOW = { start: "08:00", end: "15:30" } as const; // weekdays — see SchoolMode
+/**
+ * "Skip school hours" (Max, 16 Dec 2026: turn it off on breaks):
+ *  - "auto" (default): weekday 08:00–15:30 is blocked only on days the calendar really has class/school events;
+ *  - "on": every weekday is a school day;
+ *  - "off": never.
+ * Days inside an all-day Break / Holiday / Vacation event are never school days (in "auto" and "on").
+ */
+export type SchoolMode = "auto" | "on" | "off";
+export const SCHOOL_MODES: SchoolMode[] = ["auto", "on", "off"];
+/** Older saved values (P3 used a checkbox, default on): true → "auto" (the old default), false → "off". */
+export function schoolModeOf(v: unknown, fallback: SchoolMode = "auto"): SchoolMode {
+  if (v === "auto" || v === "on" || v === "off") return v;
+  if (v === true) return "auto";
+  if (v === false) return "off";
+  return fallback;
+}
 export const DEFAULT_PREFERRED = "16:00"; // first try after school; the planner moves outwards from here
 const PAD_MIN = 10; // keep this many minutes free before/after busy events
 const GAP_MIN = 120; // two sessions on one day are at least 2 h apart
@@ -28,7 +44,7 @@ export interface PlanOptions {
   perDay: 1 | 2;
   minutes: number;
   sessions: number;
-  skipSchool: boolean;
+  skipSchool: SchoolMode;
   preferred: string; // "HH:MM"
 }
 export interface Slot {
@@ -64,6 +80,10 @@ export const studyTitle = (deckName: string) => `${STUDY_TITLE_PREFIX}${deckName
 const SCHOOL_RE =
   /(?<![\p{L}])(?:school|class(?:es)?|lectures?|lessons?|periods?|homeroom|seminars?|tutorials?|училище|клас|лекци\p{L}*|урок\p{L}*|час по|école|cours|classe|lycée|collège|школ\p{L}*|занят\p{L}*|пара)(?![\p{L}])/iu;
 export const isSchoolEvent = (title: unknown) => SCHOOL_RE.test(String(title || ""));
+/** All-day breaks: "Winter Break", "Spring holidays", "ваканция", "vacances", "каникулы"… */
+const BREAK_RE =
+  /(?<![\p{L}])(?:break|holidays?|vacations?|recess|half[- ]term|ваканци\p{L}*|празниц\p{L}*|vacances|congés?|férié\p{L}*|каникул\p{L}*|праздник\p{L}*)(?![\p{L}])/iu;
+export const isBreakEvent = (title: unknown) => BREAK_RE.test(String(title || ""));
 
 /** Local date (YYYY-MM-DD) of a 📝 exam event in `tz` (all-day events keep their own date). */
 export function examYmdOf(ev: Pick<EventLike, "all_day" | "start" | "start_date">, tz: string): string {
@@ -91,7 +111,7 @@ export function cleanPlanOptions(raw: any, fallback: Partial<PlanOptions> = {}):
     perDay: Number(r.perDay ?? fallback.perDay) === 2 ? 2 : 1,
     minutes: round5(minutes) || PLAN_LIMITS.minMinutes,
     sessions: num(r.sessions, fallback.sessions ?? 5, 1, PLAN_LIMITS.maxSessions),
-    skipSchool: typeof r.skipSchool === "boolean" ? r.skipSchool : fallback.skipSchool ?? true,
+    skipSchool: schoolModeOf(r.skipSchool, schoolModeOf(fallback.skipSchool, "auto")),
     preferred: isHm(r.preferred) ? r.preferred : fallback.preferred ?? DEFAULT_PREFERRED,
   };
 }
@@ -162,6 +182,40 @@ export function mergeBusy(list: Busy[]): Busy[] {
   return out;
 }
 
+/**
+ * Which plan days are school days for "auto" (class events that day) and which are inside a break (never school days).
+ * Declined invitations don't count. Recurring classes count on each occurrence (deleted single days don't).
+ */
+export function schoolDayInfo(events: PlannerEvent[], days: string[], tz: string): { classDays: string[]; breakDays: string[] } {
+  if (!days.length) return { classDays: [], breakDays: [] };
+  const want = new Set(days);
+  const from = zonedToUtc(days[0], "00:00", tz).getTime();
+  const to = zonedToUtc(addDaysYmd(days[days.length - 1], 1), "00:00", tz).getTime();
+  const classDays = new Set<string>();
+  const breakDays = new Set<string>();
+  for (const ev of events) {
+    if (ev.role === "guest" && ev.my_status === "declined") continue;
+    if (ev.all_day) {
+      if (!isBreakEvent(ev.title)) continue;
+      for (const o of occurrenceStarts(ev, from, to, tz)) {
+        // All-day spans: every local day the occurrence covers (e.g. Winter Break 18 Dec – 4 Jan).
+        const span = Math.max(1, Math.round((o.endMs - o.startMs) / 86_400_000));
+        for (let k = 0; k < Math.min(span, 400); k++) {
+          const d = addDaysYmd(o.date, k);
+          if (want.has(d)) breakDays.add(d);
+        }
+      }
+      continue;
+    }
+    if (!isSchoolEvent(ev.title)) continue;
+    for (const o of occurrenceStarts(ev, from, to, tz)) {
+      const d = zonedParts(new Date(o.startMs), tz).date;
+      if (want.has(d)) classDays.add(d);
+    }
+  }
+  return { classDays: [...classDays].sort(), breakDays: [...breakDays].sort() };
+}
+
 // ---------------------------------------------------------------- the planner
 const inRange = (m: number, a: number, b: number) => (a <= b ? m >= a && m < b : m >= a || m < b); // [a,b) on a 24 h clock
 const weekdayOfYmd = (ymd: string) => new Date(ymd + "T12:00:00Z").getUTCDay(); // 0 = Sunday
@@ -173,14 +227,24 @@ export interface PlanInput {
   days: string[];
   tz: string;
   opts: PlanOptions;
+  /** From schoolDayInfo(); missing = no class days, no breaks known. */
+  school?: { classDays: string[]; breakDays: string[] };
+}
+
+/** Whether a weekday counts as a school day under the plan's SchoolMode. */
+export function isSchoolDay(ymd: string, mode: SchoolMode, school?: { classDays: string[]; breakDays: string[] }): boolean {
+  const wd = weekdayOfYmd(ymd);
+  if (mode === "off" || wd < 1 || wd > 5) return false;
+  if (school?.breakDays.includes(ymd)) return false;
+  return mode === "on" || !!school?.classDays.includes(ymd);
 }
 
 /** Whether [startMin, startMin+len) on `ymd` is awake time (and not school time when skipped). */
-function wallOk(ymd: string, startMin: number, len: number, o: PlanOptions): boolean {
+function wallOk(ymd: string, startMin: number, len: number, o: PlanOptions, schoolDay: boolean): boolean {
   const s0 = hmToMin(o.sleepStart);
   const s1 = hmToMin(o.sleepEnd);
   const sleeps = s0 !== s1;
-  const school = o.skipSchool && weekdayOfYmd(ymd) >= 1 && weekdayOfYmd(ymd) <= 5;
+  const school = schoolDay;
   const c0 = hmToMin(SCHOOL_WINDOW.start);
   const c1 = hmToMin(SCHOOL_WINDOW.end);
   for (let k = 0; k <= len; k += 5) {
@@ -198,9 +262,10 @@ function findSlot(ymd: string, taken: Busy[], sameDay: Busy[], inp: PlanInput): 
   const earliest = inp.nowMs + 15 * MIN;
   const cands: number[] = [];
   for (let m = 0; m + len <= 1440; m += STEP_MIN) cands.push(m);
+  const schoolDay = isSchoolDay(ymd, o.skipSchool, inp.school);
   cands.sort((a, b) => Math.abs(a - pref) - Math.abs(b - pref) || a - b);
   for (const m of cands) {
-    if (!wallOk(ymd, m, len, o)) continue;
+    if (!wallOk(ymd, m, len, o, schoolDay)) continue;
     const start = zonedToUtc(ymd, minToHm(m), tz).getTime();
     const end = start + len * MIN;
     if (zonedParts(new Date(start), tz).date !== ymd) continue; // a DST gap moved it to another day
@@ -311,7 +376,8 @@ export interface StudyDaySummary {
   sessions: { deck: string; start: string; end: string }[];
 }
 /** One day's study picture for later (Phase 4: morning briefing / automations). Pure: give it decks + events. */
-export function studyDay(decks: Deck[], events: PlannerEvent[], nowMs: number, tz: string): StudyDaySummary {
+export function studyDay(decks: Deck[], events: PlannerEvent[], nowMs: number, tz: string, spanDays = 1): StudyDaySummary {
+  // spanDays > 1 (📈 weekly study report): study blocks from today through today + spanDays − 1.
   const date = dayKey(nowMs, tz);
   const due = dueByDay(decks, nowMs, tz, [date])[date] || 0;
   const exams = decks
@@ -320,7 +386,7 @@ export function studyDay(decks: Deck[], events: PlannerEvent[], nowMs: number, t
     .sort((a, b) => a.days - b.days)
     .slice(0, 5);
   const from = zonedToUtc(date, "00:00", tz).getTime();
-  const to = zonedToUtc(addDaysYmd(date, 1), "00:00", tz).getTime();
+  const to = zonedToUtc(addDaysYmd(date, Math.max(1, Math.min(14, spanDays))), "00:00", tz).getTime();
   const byId = new Map(decks.map((d) => [d.id, d.name]));
   const sessions = events
     .filter((e: any) => e.study_plan_id && e.study_deck_id)

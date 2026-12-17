@@ -14,6 +14,8 @@ export interface Env {
   GROQ_API_KEY: string;
   GOOGLE_API_KEY?: string;
   FIREBASE_SERVICE_ACCOUNT: string;
+  // 📡 Calendar feed links: optional own secret for encrypting the owner's copy of the link (else derived from the service account).
+  CAL_FEED_SECRET?: string;
   // 4.3w Rosen Pro payments (Stripe). Missing = payments off; the app keeps the "ask Maxim" text.
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;

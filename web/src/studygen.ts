@@ -161,13 +161,19 @@ const one = (s: string, max: number) => String(s || "").replace(/\s+/g, " ").tri
  * Builds a quiz block from a deck's cards without any AI: due cards first (else random), up to `n` questions,
  * each with the card's answer + 3 other cards' answers (mc cards keep their own choices).
  */
-export function buildDeckQuiz(deckName: string, cards: Card[], now: number, n = 5, rnd: () => number = Math.random): DeckQuiz | null {
+/** Weakest first (📚 Phase 4 reminders): most lapses, then still learning, then lowest stability; never-seen cards last. */
+export function weakness(c: Card): number {
+  if (c.srs.state === 0) return -1;
+  return c.srs.lapses * 1000 + (c.srs.state === 1 || c.srs.state === 3 ? 500 : 0) + Math.max(0, 400 - Math.min(400, c.srs.s * 10));
+}
+export function buildDeckQuiz(deckName: string, cards: Card[], now: number, n = 5, rnd: () => number = Math.random, order: "random" | "weakest" = "random"): DeckQuiz | null {
   const ans = (c: Card) => one(c.type === "cloze" ? clozeAnswers(c.front).join(", ") : c.back, 200);
   const usable = cards.filter((c) => ans(c) && one(c.type === "cloze" ? clozeFront(c.front) : c.front, 400));
   const pool = [...new Set(usable.map(ans))];
   if (pool.length < 2) return null;
   const due = shuffle(usable.filter((c) => c.srs.state !== 0 && c.srs.due <= now), rnd);
-  const rest = shuffle(usable.filter((c) => !due.includes(c)), rnd);
+  const others = usable.filter((c) => !due.includes(c));
+  const rest = order === "weakest" ? shuffle(others, rnd).sort((x, y) => weakness(y) - weakness(x)) : shuffle(others, rnd);
   const picked = [...due, ...rest].slice(0, n);
   const questions: DeckQuiz["questions"] = [];
   const items: DeckQuiz["items"] = [];

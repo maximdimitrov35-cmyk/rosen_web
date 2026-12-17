@@ -32,6 +32,9 @@ const guide = {
   automationsBody: "With Pro, get a daily briefing, weekly report or your own prompt on a schedule. ▶️ Run now tries it straight away; 📧 emails you the result.",
   proTitle: "Rosen Pro",
   proBody: "More chats and memory, Projects, Automations, Shared Notes, a Custom personality and more. Tap 💎 Get Rosen Pro in ⚙️ Settings.",
+  studyTitle: "Study Hub",
+  studyBody: "Make flashcard decks (or ✨ Make cards from notes), study with spaced repetition and link a 📝 Test for a study plan. Say \"quiz me on <deck>\".",
+  studyGuestBody: "Try the demo deck in 📚 Study Hub: flip cards, take a test or play Match. Create a free account to make your own decks.",
 } as const;
 
 export default guide;

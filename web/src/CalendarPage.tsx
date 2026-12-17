@@ -51,6 +51,7 @@ import {
   type Task,
 } from "./planner";
 import { SettingsButton } from "./Settings";
+import CalFeedSection from "./CalFeedSection"; // 📡 private feed link
 import { t as tr, useT, type PKey, type TKey } from "./i18n";
 import {
   MAX_COUNT,
@@ -2001,6 +2002,7 @@ function CalendarSettingsPanel({
       )}
       {notifState === "granted" && <p className="muted small">{tr("calendar.notifsOn")}</p>}
       {notifState === "denied" && <p className="muted small">{tr("calendar.notifsBlocked")}</p>}
+      <CalFeedSection />
       <div className="cal-panel-row">
         <button className="btn small-btn" onClick={onExport}>{tr("calendar.exportIcs")}</button>
         <button className="btn small-btn" onClick={onImport}>{tr("calendar.importIcs")}</button>

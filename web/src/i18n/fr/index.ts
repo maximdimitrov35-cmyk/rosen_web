@@ -25,5 +25,7 @@ import changelog from "./changelog";
 import study from "./study";
 import sharechat from "./sharechat";
 import studyplan from "./studyplan";
+import studyauto from "./studyauto";
+import calfeed from "./calfeed";
 
-export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro, projects, templates, automations, shares, stats, tts, changelog, study, sharechat, studyplan };
+export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro, projects, templates, automations, shares, stats, tts, changelog, study, sharechat, studyplan, studyauto, calfeed };

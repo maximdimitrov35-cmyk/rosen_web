@@ -191,6 +191,8 @@ export async function handleStudy(db: Firestore, uid: string, method: string, pa
         { delete: db.docName(deckPath(uid, deckId)), currentDocument: { updateTime: d.doc.updateTime } },
         metaWrite(db, uid, mdoc, meta),
       ]);
+      // 📚 Phase 4: a shared deck stops being shared (recipients' own copies stay theirs).
+      await db.commit([{ delete: db.docName(`deck_shares/${uid}_${deckId}`) }]).catch(() => {});
       // 📚 Phase 3: the 📝 event stays, but forgets this deck.
       await clearEventLinkForDeck(db, uid, d.deck.calendar_event_id, deckId).catch(() => {});
       return ok({ ok: true });
@@ -347,3 +349,58 @@ export async function handleStudy(db: Firestore, uid: string, method: string, pa
 }
 
 export const _test = { storeCard, chunkCards, isConflict };
+
+
+/**
+ * 📚 Phase 4 deck sharing: "Copy to my decks". Copies a deck someone shared with `uid` into uid's own decks with FRESH
+ * progress (every card New). The recipient's own deck / card limits apply. One commit (deck + chunks + meta).
+ */
+export async function copyDeckInto(db: Firestore, uid: string, pro: boolean, ownerUid: string, srcDeckId: string, now = Date.now()): Promise<Reply> {
+  const limits = studyLimitsFor(pro);
+  const src = await loadDeck(db, ownerUid, srcDeckId);
+  if (!src) return no("That deck no longer exists.", 404);
+  const srcCards = (await loadChunks(db, ownerUid, src.deck)).flatMap((c) => c.cards);
+  return retrying(async () => {
+    const { doc: mdoc, meta } = await loadMeta(db, uid);
+    if (meta.deck_count >= limits.decks)
+      return no(pro ? `You can have up to ${limits.decks} decks.` : `Free accounts can have up to ${limits.decks} decks.`, 403, { limit: "decks", pro: !pro });
+    if (meta.total_cards + srcCards.length > limits.cards) {
+      const left = Math.max(0, limits.cards - meta.total_cards);
+      return no(pro ? `You can have up to ${limits.cards} cards (${left} left).` : `Free accounts can have up to ${limits.cards} cards (${left} left).`, 403, { limit: "cards", left, pro: !pro });
+    }
+    const cards = srcCards.map((c, i) => makeCard({ type: c.type, front: c.front, back: c.back, ...(c.options ? { options: c.options } : {}) } as CardInput, db.newId(), now + i));
+    const groups = chunkCards(cards);
+    const chunkIds = groups.map(() => db.newId());
+    const id = db.newId();
+    const s = src.deck;
+    const deck = readDeck(id, {
+      name: s.name,
+      emoji: s.emoji,
+      color: s.color,
+      subject: s.subject,
+      exam_date: "", // the exam belongs to the owner's calendar, not the copy
+      new_per_day: s.new_per_day,
+      reviews_per_day: s.reviews_per_day,
+      card_count: cards.length,
+      chunk_ids: chunkIds,
+      stats: deckStats(cards, now),
+    });
+    meta.deck_count++;
+    meta.total_cards += cards.length;
+    await db.commit([
+      ...groups.map((g, i) => chunkWrite(db, uid, id, chunkIds[i], g)),
+      { ...deckWrite(db, uid, null, deck), updateTransforms: [serverTime("created_at"), serverTime("updated_at")] },
+      metaWrite(db, uid, mdoc, meta),
+    ]);
+    return ok({ deck });
+  });
+}
+
+/** 📚 Phase 4 deck sharing: a read-only look at a shared deck (cards without anyone's progress). */
+export async function sharedDeckView(db: Firestore, ownerUid: string, deckId: string): Promise<Reply> {
+  const src = await loadDeck(db, ownerUid, deckId);
+  if (!src) return no("That deck no longer exists.", 404);
+  const cards = (await loadChunks(db, ownerUid, src.deck)).flatMap((c) => c.cards).map((c) => ({ id: c.id, type: c.type, front: c.front, back: c.back, ...(c.options ? { options: c.options } : {}) }));
+  const d = src.deck;
+  return ok({ deck: { name: d.name, emoji: d.emoji, color: d.color, subject: d.subject, card_count: d.card_count }, cards });
+}

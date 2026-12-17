@@ -32,6 +32,9 @@ const guide: Shape<typeof en> = {
   automationsBody: "Avec Pro, reçois un résumé du jour, un bilan de la semaine ou ta propre demande à l'heure choisie. ▶️ Lancer l'essaie tout de suite ; 📧 t'envoie le résultat par e-mail.",
   proTitle: "Rosen Pro",
   proBody: "Plus de discussions et de mémoire, Projets, Automatisations, Notes partagées, une personnalité sur mesure et plus encore. Touche 💎 Prendre Rosen Pro dans ⚙️ Paramètres.",
+  studyTitle: "Révisions",
+  studyBody: "Crée des paquets de cartes (ou ✨ Créer des cartes depuis tes notes), révise avec la répétition espacée et lie un 📝 Test pour un plan. Dis « interroge-moi sur <paquet> ».",
+  studyGuestBody: "Essaie le paquet de démo dans 📚 Révisions : retourne les cartes, fais un test ou joue à Match. Crée un compte gratuit pour tes paquets.",
 };
 
 export default guide;

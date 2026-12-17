@@ -23,7 +23,7 @@ const step = (icon: string, titleKey: GuideKey, bodyKey: GuideKey): GuideStep & 
   bodyKey,
 });
 
-export const GUIDE_VERSION = 2; // 2 = 12 Dec 2026 refresh (read aloud, + menu, Projects, Templates, Automations, Pro)
+export const GUIDE_VERSION = 3; // 2 = 12 Dec 2026 refresh (read aloud, + menu, Projects, Templates, Automations, Pro); 3 = 16 Dec 2026 📚 Study Hub step
 export const GUEST_GUIDE_KEY = `rosen_guide_seen_v${GUIDE_VERSION}`;
 
 export const SIGNED_IN_STEPS = [
@@ -34,6 +34,7 @@ export const SIGNED_IN_STEPS = [
   step("🔊", "speakTitle", "speakBody"),
   step("⚡", "fastaskTitle", "fastaskBody"),
   step("📅", "tasksTitle", "tasksBody"),
+  step("📚", "studyTitle", "studyBody"),
   step("💰", "financesTitle", "financesBody"),
   step("📁", "projectsTitle", "projectsBody"),
   step("🤖", "automationsTitle", "automationsBody"),
@@ -46,6 +47,7 @@ export const GUEST_STEPS = [
   step("🔎", "searchGuestTitle", "searchGuestBody"),
   step("✨", "interactiveTitle", "interactiveBody"),
   step("⚡", "fastaskTitle", "fastaskGuestBody"),
+  step("📚", "studyTitle", "studyGuestBody"),
   step("🔓", "moreTitle", "moreBody"),
 ];
 

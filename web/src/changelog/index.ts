@@ -3,6 +3,7 @@
 import EN_CHANGELOG from "./en";
 import type { ChangelogEntry } from "./types";
 import type { Lang } from "../i18n";
+import { CHANGELOG_VERSION } from "../changelogVersion";
 
 export type { ChangelogEntry, ChangelogItem } from "./types";
 export { EN_CHANGELOG };
@@ -19,12 +20,15 @@ export function mergeChangelog(en: ChangelogEntry[], tr: ChangelogEntry[] | null
   return [...en].sort((a, b) => b.version - a.version).map((e) => byVersion.get(e.version) || e);
 }
 
+/** Only released entries are shown: a drafted entry (version > CHANGELOG_VERSION) stays hidden until the bump. */
+export const releasedOnly = (list: ChangelogEntry[], current: number = CHANGELOG_VERSION) => list.filter((e) => e.version <= current);
+
 export async function loadChangelog(lang: Lang): Promise<ChangelogEntry[]> {
-  if (lang === "en" || !(lang in loaders)) return mergeChangelog(EN_CHANGELOG, null);
+  if (lang === "en" || !(lang in loaders)) return releasedOnly(mergeChangelog(EN_CHANGELOG, null));
   try {
     const mod = await loaders[lang as Exclude<Lang, "en">]();
-    return mergeChangelog(EN_CHANGELOG, mod.default);
+    return releasedOnly(mergeChangelog(EN_CHANGELOG, mod.default));
   } catch {
-    return mergeChangelog(EN_CHANGELOG, null);
+    return releasedOnly(mergeChangelog(EN_CHANGELOG, null));
   }
 }

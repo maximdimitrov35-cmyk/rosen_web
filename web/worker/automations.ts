@@ -28,9 +28,16 @@ import { geocodeCity, weatherContext, weatherLine } from "./live";
 import { emailResult, newMeter, type MailResult, type Meter } from "./automail";
 import { MSG_FIELDS, sendToApps, type AppsResult } from "./messaging"; // 📨 Discord / Telegram
 import { bump, bumpStats } from "./stats";
+import { briefingStudyFor, studyFor, type StudyQuizOut } from "./studyauto"; // 📚 Study Hub Phase 4
+import { appUrl } from "./automail";
+import { deckQuizBlock } from "../src/studygen";
+import { discordQuiz, emailQuizLine } from "../src/studyauto";
 import {
   AUTOMATION_LIMITS as L,
+  AUTOMATION_KINDS,
+  COUNTDOWN_DAYS,
   cleanAutomation,
+  isStudyKind,
   computeBriefing,
   computeWeekly,
   isAutomationId,
@@ -60,7 +67,7 @@ export function jobOut(d: Doc): Automation {
   const city = x.city && typeof x.city === "object" && Number.isFinite(x.city.lat) ? (x.city as AutoCity) : null;
   return {
     id: d.id,
-    kind: x.kind === "briefing" || x.kind === "weekly" ? x.kind : "custom",
+    kind: AUTOMATION_KINDS.includes(x.kind) ? x.kind : "custom",
     title: String(x.title || ""),
     prompt: String(x.prompt || ""),
     schedule: { type: s.type || "daily", times: Array.isArray(s.times) ? s.times.map(String) : [], days: Array.isArray(s.days) ? s.days.map(Number) : [], date: s.date || null },
@@ -80,6 +87,8 @@ export function jobOut(d: Doc): Automation {
     send_telegram: x.send_telegram === true,
     last_discord_status: typeof x.last_discord_status === "string" ? x.last_discord_status : null,
     last_telegram_status: typeof x.last_telegram_status === "string" ? x.last_telegram_status : null,
+    deck_id: typeof x.deck_id === "string" && x.deck_id ? x.deck_id : null,
+    days_before: Number.isInteger(x.days_before) && x.days_before >= COUNTDOWN_DAYS.min && x.days_before <= COUNTDOWN_DAYS.max ? x.days_before : COUNTDOWN_DAYS.default,
   };
 }
 
@@ -113,6 +122,10 @@ async function linkExists(db: Firestore, uid: string, link: { kind: string; id: 
   return Boolean(await db.get(`users/${uid}/${col}/${link.id}`, ["__name__"]).catch(() => null));
 }
 
+async function deckExists(db: Firestore, uid: string, id: string) {
+  return Boolean(await db.get(`users/${uid}/study_decks/${id}`, ["name"]).catch(() => null));
+}
+
 /** Fields to (re)write from a cleaned input. due_at/next_run_at are set by the caller. */
 async function fieldsFrom(input: ReturnType<typeof cleanAutomation> & { ok: true }, oldCity: AutoCity | null, lang: BLang): Promise<Record<string, any> | string> {
   const v = input.value;
@@ -138,6 +151,8 @@ async function fieldsFrom(input: ReturnType<typeof cleanAutomation> & { ok: true
     email_result: v.email_result,
     send_discord: v.send_discord,
     send_telegram: v.send_telegram,
+    deck_id: v.deck_id,
+    days_before: v.days_before,
   };
 }
 
@@ -164,6 +179,7 @@ export async function handleAutomations(
     if (existing.length >= L.jobs) return no(`You can have up to ${L.jobs} automations.`, 409);
     if (c.value.chat_id && !(await chatExists(db, uid, c.value.chat_id))) return no("That chat no longer exists.", 404);
     if (c.value.link && !(await linkExists(db, uid, c.value.link))) return no("That calendar item no longer exists.", 404);
+    if (c.value.deck_id && !(await deckExists(db, uid, c.value.deck_id))) return no("That deck no longer exists.", 404);
     const next = nextRun(c.value.schedule, c.value.tz, now);
     if (next === null) return no("That time has already passed.");
     const f = await fieldsFrom(c, null, lang);
@@ -212,6 +228,7 @@ export async function handleAutomations(
     if (!c.ok) return no(c.message);
     if (c.value.chat_id && c.value.chat_id !== old.chat_id && !(await chatExists(db, uid, c.value.chat_id))) return no("That chat no longer exists.", 404);
     if (c.value.link && c.value.link.id !== old.link?.id && !(await linkExists(db, uid, c.value.link))) return no("That calendar item no longer exists.", 404);
+    if (c.value.deck_id && c.value.deck_id !== old.deck_id && !(await deckExists(db, uid, c.value.deck_id))) return no("That deck no longer exists.", 404);
     const f = await fieldsFrom(c, old.city, lang);
     if (typeof f === "string") return no(f);
     fields = f;
@@ -259,7 +276,7 @@ async function groqText(env: Env, messages: { role: string; content: string }[],
 }
 
 /** Saves Rosen's result as an assistant message and marks the chat unread (same shape as index.ts saveMessage). */
-async function postMessage(db: Firestore, chatPath: string, content: string, jobId: string, sources: Source[] = []) {
+async function postMessage(db: Firestore, chatPath: string, content: string, jobId: string, sources: Source[] = [], studyQuiz?: StudyQuizOut) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const chat = await db.get(chatPath);
     if (!chat) throw new Error("Chat not found");
@@ -269,7 +286,7 @@ async function postMessage(db: Firestore, chatPath: string, content: string, job
         {
           update: {
             name: db.docName(`${chatPath}/messages/${db.newId()}`),
-            fields: toFields({ role: "assistant", content, sequence, type: "text", image: null, timing: null, sources: sources.map((s) => ({ url: s.url, title: s.title })), attachment_count: 0, automation_id: jobId }),
+            fields: toFields({ role: "assistant", content, sequence, type: "text", image: null, timing: null, sources: sources.map((s) => ({ url: s.url, title: s.title })), attachment_count: 0, automation_id: jobId, ...(studyQuiz ? { study_quiz: { deck_id: studyQuiz.deck_id, items: studyQuiz.items, recorded: [] } } : {}) } as any),
           },
           currentDocument: { exists: false },
           updateTransforms: [serverTime("created_at")],
@@ -384,6 +401,11 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number, met
   const lastTry = attempts + 1 >= L.maxAttempts;
 
   const r = await produce(db, env, job, j, uid, now, lang, lastTry, meter);
+  if ("skip" in r) {
+    // 📚 Nothing to send today (⏳ exam still far away, deck deleted…): not counted as a run, no message.
+    await finish(db, claimed, j, occurrence, now, r.skip === "gone" ? "gone" : "skipped", false);
+    return "skipped";
+  }
   if ("busy" in r) {
     // Groq's shared allowance is used up right now: try again next tick, give up after 3 ticks.
     if (lastTry) {
@@ -400,7 +422,7 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number, met
     await finish(db, claimed, j, occurrence, now, "error", false);
     return "error";
   }
-  const { mail, apps } = await deliver(db, env, job, j, uid, String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter);
+  const { mail, apps } = await deliver(db, env, job, j, uid, String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter, r.quiz);
   await finish(db, claimed, j, occurrence, now, "ok", true, { uid, day, runs: runsToday + 1 }, mailMore(mail, apps));
   return "ok";
 }
@@ -414,7 +436,19 @@ const mailMore = (mail: MailResult, apps?: AppsResult): More => ({
 });
 
 /** Makes the result text (no writes). Shared by the cron and ▶️ Run now. */
-async function produce(db: Firestore, env: Env, job: Doc, j: Automation, uid: string, now: number, lang: BLang, lastTry: boolean, meter: Meter): Promise<{ text: string; sources: Source[] } | { busy: true } | { error: string }> {
+type Produced = { text: string; sources: Source[]; quiz?: StudyQuizOut } | { busy: true } | { error: string } | { skip: string };
+async function produce(db: Firestore, env: Env, job: Doc, j: Automation, uid: string, now: number, lang: BLang, lastTry: boolean, meter: Meter): Promise<Produced> {
+  if (isStudyKind(j.kind)) {
+    // 📚 Phase 4: made by code from the decks (no AI call, so Groq being busy never delays these).
+    try {
+      const r = await studyFor(db, uid, j, now, lang);
+      if ("skip" in r) return r;
+      const extra = j.prompt ? `\n\n_${j.prompt.replace(/[_*\[\]]/g, "").slice(0, 300)}_` : "";
+      return { text: r.text + extra, sources: [], quiz: r.quiz };
+    } catch (err) {
+      return { error: String(err).slice(0, 120) };
+    }
+  }
   if (j.kind === "briefing" || j.kind === "weekly") {
     const r = await briefingFor(db, env, uid, j, now, lang, lastTry, meter);
     return "busy" in r ? r : { text: r.text, sources: [] };
@@ -438,26 +472,45 @@ async function deliver(
   account: Record<string, any> | undefined,
   now: number,
   meter: Meter,
+  quiz?: StudyQuizOut,
 ): Promise<{ target: string; mail: MailResult; apps: AppsResult }> {
   const heading = j.kind === "custom" ? `🤖 **${j.title.replace(/\*/g, "")}**\n\n` : "";
+  // 📚 Daily study reminder: in Rosen chat the mini quiz is the normal quiz block (the reply's ONLY block, so "b0" —
+  // answers are recorded into the deck exactly like "Quiz me on <deck>").
+  const chatText = quiz ? `${content}\n\n${deckQuizBlock({ title: `📚 ${quiz.deck.slice(0, 100)}`, questions: quiz.questions, items: quiz.items })}` : content;
   // The chosen chat, or the 🤖 Automations chat (also when the chosen chat was deleted meanwhile).
   let target = j.chat_id || (await ensureAutomationsChat(db, uid));
   try {
-    await postMessage(db, `users/${uid}/chats/${target}`, heading + content, job.id, sources);
+    await postMessage(db, `users/${uid}/chats/${target}`, heading + chatText, job.id, sources, quiz);
   } catch (err) {
     if (!j.chat_id || !String(err).includes("Chat not found")) throw err;
     target = await ensureAutomationsChat(db, uid);
-    await postMessage(db, `users/${uid}/chats/${target}`, heading + content, job.id, sources);
+    await postMessage(db, `users/${uid}/chats/${target}`, heading + chatText, job.id, sources, quiz);
   }
   meter.runs++;
-  // The result is in the chat now; the email is extra and can't fail the run.
-  const mail = await emailResult(db, env, { job: j, to, content, sources, lang, day, account, now, meter });
+  // The result is in the chat now; the email is extra and can't fail the run. 📚 Email gets a link back to the quiz.
+  const mailContent = quiz ? `${content}\n\n${emailQuizLine(lang, quiz.questions.length, appUrl(env))}` : content;
+  const mail = await emailResult(db, env, { job: j, to, content: mailContent, sources, lang, day, account, now, meter });
   // 📨 Discord / Telegram: also extra, also can't fail the run.
   let apps: AppsResult = { discord: null, telegram: null, jobFields: {}, userFields: {}, sent: 0 };
   try {
     const spend = { calls: meter.appCalls || 0 }; // one budget for the whole tick
     try {
-      apps = await sendToApps(env, { job: j, account, content, sources, lang, now }, spend);
+      apps = await sendToApps(
+        env,
+        {
+          job: j,
+          account,
+          content,
+          sources,
+          lang,
+          now,
+          // 📚 Discord can't take button input → answers in ||spoilers|| + a link; Telegram → inline buttons (one message).
+          ...(quiz ? { discordContent: `${content}\n\n${discordQuiz(lang, quiz.deck, quiz.questions, appUrl(env))}`, studyQuiz: { ...quiz, uid, header: j.title, summary: content, tz: j.tz } } : {}),
+        },
+        spend,
+        db,
+      );
     } finally {
       meter.appCalls = spend.calls;
     }
@@ -511,6 +564,11 @@ async function briefingFor(db: Firestore, env: Env, uid: string, j: Automation, 
     }
   } catch { /* briefing still works without invites */ }
   const facts = j.kind === "briefing" ? computeBriefing(tasks, events, j.tz, now, lang, j.city ? weather ?? null : undefined) : computeWeekly(tasks, events, j.tz, now, lang);
+  // 📚 Phase 4: a compact Study section (due cards, today's study blocks, upcoming tests). Nothing when there are no decks.
+  if (j.kind === "briefing") {
+    const study = await briefingStudyFor(db, uid, j.tz, now, lang);
+    if (study) facts.text += `\n\n${study}`;
+  }
   const extra = j.prompt ? `\nThe user also asked: ${j.prompt}` : "";
   const r = await groqText(
     env,
@@ -622,6 +680,10 @@ export async function runAutomationNow(
   let apps: AppsResult | undefined;
   try {
     const r = await produce(db, env, job, j, uid, now, lang, true, meter);
+    if ("skip" in r) {
+      await unclaim();
+      return no(r.skip === "gone" ? "That deck no longer exists." : r.skip === "no_decks" ? "Make a deck in 📚 Study Hub first." : "No linked exam is close enough yet — nothing to send today.", 409, { skipped: r.skip });
+    }
     if ("busy" in r) {
       await unclaim();
       return no("Rosen is busy right now — try again in a minute.", 503, { busy: true });
@@ -631,7 +693,7 @@ export async function runAutomationNow(
       await unclaim();
       return no("Something went wrong running this automation. Try again later.", 502);
     }
-    ({ target, mail, apps } = await deliver(db, env, job, j, uid, user.email || String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter));
+    ({ target, mail, apps } = await deliver(db, env, job, j, uid, user.email || String(job.data.email || ""), r.text, r.sources, lang, day, account?.data, now, meter, r.quiz));
   } catch (err) {
     console.error("Run now failed", id, String(err).slice(0, 200));
     await unclaim();

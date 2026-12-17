@@ -19,6 +19,23 @@ import { parseReply } from "../src/blocks";
 import { MSG_LIMITS as L, cleanDiscordWebhook, maskDiscordWebhook, type MessagingState, type MsgChannel, type MsgStatus } from "../src/messaging";
 import type { Source } from "./search";
 import { count as countStat } from "./statsAdmin";
+import { TG_QUIZ_HOURS, answerIndex, parseQuizCallback, st as studyText, tgQuizHtml, tgQuizKeyboard, type QuizQ } from "../src/studyauto";
+import { proState } from "./pro";
+import { PRO_FIELD_LIST } from "../src/pro";
+import { handleStudy } from "./study";
+
+/** 📚 Telegram mini quizzes (Phase 4): tg_quiz/{id} — uid, chat_id, deck_id, questions, items, picks, message_id, expires_at. */
+export const TG_QUIZ = "tg_quiz";
+export interface TgStudyQuiz {
+  uid: string;
+  deck_id: string;
+  deck: string;
+  header: string;
+  summary: string;
+  questions: QuizQ[];
+  items: { card_id: string; dir: 0 | 1 }[];
+  tz?: string;
+}
 
 type BLang = "en" | "bg" | "fr" | "ru";
 const isLang = (v: unknown): v is BLang => v === "en" || v === "bg" || v === "fr" || v === "ru";
@@ -297,8 +314,18 @@ export interface AppsResult {
 
 export async function sendToApps(
   env: Env,
-  o: { job: { title: string; send_discord?: boolean; send_telegram?: boolean }; account: Record<string, any> | undefined; content: string; sources: Source[]; lang: BLang; now: number },
+  o: {
+    job: { title: string; send_discord?: boolean; send_telegram?: boolean; tz?: string };
+    account: Record<string, any> | undefined;
+    content: string;
+    sources: Source[];
+    lang: BLang;
+    now: number;
+    discordContent?: string; // 📚 the study reminder with ||spoiler|| answers
+    studyQuiz?: TgStudyQuiz; // 📚 Telegram gets ONE message with inline answer buttons instead of the normal parts
+  },
   spend: { calls: number } = { calls: 0 }, // shared by every job in a cron tick; capped at L.callsPerTick
+  db?: Firestore,
 ): Promise<AppsResult> {
   const out: AppsResult = { discord: null, telegram: null, jobFields: {}, userFields: {}, sent: 0 };
   if (!o.job.send_discord && !o.job.send_telegram) return out;
@@ -316,7 +343,7 @@ export async function sendToApps(
     else {
       out.discord = "sent";
       let i = 0;
-      for (const part of discordParts({ title: o.job.title, content: o.content, sources: o.sources, lang: o.lang, url })) {
+      for (const part of discordParts({ title: o.job.title, content: o.discordContent || o.content, sources: o.sources, lang: o.lang, url })) {
         if (!room()) {
           if (i === 0) out.discord = "busy";
           break;
@@ -336,7 +363,15 @@ export async function sendToApps(
     const chat = String(o.account?.msg_tg_chat || "");
     if (!chat || !telegramReady(env)) out.telegram = o.account?.msg_tg_status === "disconnected" ? "disconnected" : "not_connected";
     else if (today.telegram >= L.perChannelPerDay) out.telegram = "cap";
-    else {
+    else if (o.studyQuiz && db) {
+      if (!room()) out.telegram = "busy";
+      else {
+        const r = await sendTelegramQuiz(env, db, chat, o.studyQuiz, o.lang, o.now, spend);
+        out.telegram = r.ok ? "sent" : r.kind === "gone" ? "disconnected" : r.kind === "busy" ? "busy" : "failed";
+        if (!r.ok && r.kind === "gone") Object.assign(out.userFields, { msg_tg_chat: null, msg_tg_status: "disconnected" });
+        if (out.telegram === "sent") t = 1;
+      }
+    } else {
       out.telegram = "sent";
       let i = 0;
       for (const part of telegramParts({ title: o.job.title, content: o.content, sources: o.sources, lang: o.lang, url })) {
@@ -583,6 +618,16 @@ export async function handleTelegramWebhook(request: Request, env: Env, now = Da
   } catch {
     return new Response("ok");
   }
+  if (update?.callback_query) {
+    // 📚 a tap on a study-quiz button
+    try {
+      const call = await handleQuizCallback(env, new Firestore(env), update.callback_query, now);
+      return call ? new Response(JSON.stringify(call), { headers: { "content-type": "application/json" } }) : new Response("ok");
+    } catch (err) {
+      console.error("Telegram quiz callback failed", String(err).slice(0, 160));
+      return new Response("ok");
+    }
+  }
   const msg = update?.message;
   if (!msg || msg.chat?.type !== "private" || typeof msg.text !== "string") return new Response("ok");
   const chatId = String(msg.chat.id);
@@ -642,6 +687,100 @@ export async function handleTelegramWebhook(request: Request, env: Env, now = Da
   }
 }
 
+// ---------------------------------------------------------------------------------------------------
+// 📚 Telegram mini quiz (Study Hub Phase 4): one message, inline buttons "1A 1B …". A tap → callback_query →
+// handleQuizCallback: checks the chat is still linked to the quiz's Rosen account, records each question ONCE
+// (conditional write on the quiz doc), edits the message to ✅/❌ + the right answer, and puts it into the deck schedule.
+
+/** Sends the quiz message and saves tg_quiz/{id}. Never throws. */
+export async function sendTelegramQuiz(env: Env, db: Firestore, chatId: string, q: TgStudyQuiz, lang: BLang, now: number, spend?: { calls: number }): Promise<SendResult> {
+  const id = db.newId();
+  const picks = q.questions.map(() => null);
+  let summary = plainForApps(q.summary).replace(/^#{1,6}\s+/gm, "").replace(/\*\*([^*\n]+)\*\*/g, "$1");
+  // The text usually starts with the same title as the bold header — don't show it twice.
+  const first = summary.split("\n")[0] || "";
+  if (q.header && first.includes(q.header)) summary = summary.slice(first.length).replace(/^\n+/, "");
+  summary = summary.slice(0, 1200);
+  const html = tgQuizHtml(lang, q.header.startsWith("📚") ? q.header : `📚 ${q.header}`, q.questions, picks).replace(/^(<b>[^\n]*<\/b>)/, `$1\n\n${escHtml(summary)}`).slice(0, 4096);
+  if (spend) spend.calls++;
+  const r = await tgCall(env, "sendMessage", { chat_id: chatId, text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: tgQuizKeyboard(id, q.questions, picks) });
+  if (r.status !== 200 || !r.data?.ok) {
+    const desc = String(r.data?.description || "").toLowerCase();
+    if (r.status === 403 || (r.status === 400 && /chat not found|user is deactivated|bot was blocked/.test(desc))) return { ok: false, kind: "gone" };
+    return { ok: false, kind: r.status === 429 ? "busy" : "failed" };
+  }
+  try {
+    await db.commit([
+      {
+        update: {
+          name: db.docName(`${TG_QUIZ}/${id}`),
+          fields: toFields({
+            uid: q.uid,
+            chat_id: String(chatId),
+            message_id: Number(r.data.result?.message_id) || 0,
+            deck_id: q.deck_id,
+            header: (q.header.startsWith("📚") ? q.header : `📚 ${q.header}`).slice(0, 120),
+            summary,
+            questions: q.questions as any,
+            items: q.items as any,
+            picks: picks as any,
+            lang,
+            tz: String(q.tz || "UTC").slice(0, 64),
+            expires_at: new Date(now + TG_QUIZ_HOURS * 3600_000).toISOString(),
+          }),
+        },
+        currentDocument: { exists: false },
+      },
+    ]);
+  } catch (err) {
+    console.error("Telegram quiz save failed", String(err).slice(0, 120)); // the message went out; its buttons will say "expired"
+  }
+  return { ok: true };
+}
+
+/** callback_query from an inline button. Returns the Bot API call to make in the webhook response (answerCallbackQuery). */
+export async function handleQuizCallback(env: Env, db: Firestore, cb: any, now: number): Promise<Record<string, any> | null> {
+  const parsed = parseQuizCallback(cb?.data);
+  const answer = (text: string) => ({ method: "answerCallbackQuery", callback_query_id: String(cb?.id || ""), text: text.slice(0, 190) });
+  const chatId = String(cb?.message?.chat?.id ?? "");
+  let lang: BLang = tgLang(cb?.from?.language_code);
+  if (!parsed || !cb?.id || cb?.message?.chat?.type !== "private" || !/^-?\d{1,20}$/.test(chatId)) return cb?.id ? answer(studyText(lang, "tgExpired")) : null;
+  const doc = await db.get(`${TG_QUIZ}/${parsed.id}`).catch(() => null);
+  const d = doc?.data;
+  if (!doc || !d) return answer(studyText(lang, "tgExpired"));
+  if (isLang(d.lang)) lang = d.lang;
+  const exp = Date.parse(String(d.expires_at || ""));
+  // Bound to the user: the tapping chat must be the quiz's chat AND still linked to the same Rosen account.
+  if (String(d.chat_id) !== chatId || String(cb?.from?.id ?? "") !== chatId) return answer(studyText(lang, "tgExpired"));
+  if (!Number.isFinite(exp) || exp < now) return answer(studyText(lang, "tgExpired"));
+  const account = await db.get(`users/${d.uid}`, ["msg_tg_chat", ...PRO_FIELD_LIST]).catch(() => null);
+  if (!account || String(account.data.msg_tg_chat || "") !== chatId) return answer(studyText(lang, "tgExpired"));
+  const questions: QuizQ[] = Array.isArray(d.questions) ? d.questions : [];
+  const items: { card_id: string; dir: 0 | 1 }[] = Array.isArray(d.items) ? d.items : [];
+  const picks: (number | null)[] = questions.map((_, i) => (Array.isArray(d.picks) && Number.isInteger(d.picks[i]) ? d.picks[i] : null));
+  const q = questions[parsed.q];
+  if (!q || !items[parsed.q] || parsed.o >= q.options.length) return answer(studyText(lang, "tgExpired"));
+  if (picks[parsed.q] !== null) return answer(studyText(lang, "tgAlready"));
+  picks[parsed.q] = parsed.o;
+  // Answer once: the write only succeeds if nobody changed the doc since we read it (a double tap loses here).
+  try {
+    await db.commit([{ update: { name: doc.name, fields: toFields({ picks: picks as any }) }, updateMask: { fieldPaths: ["picks"] }, currentDocument: { updateTime: doc.updateTime } }]);
+  } catch {
+    return answer(studyText(lang, "tgAlready"));
+  }
+  const right = parsed.o === answerIndex(q);
+  const it = items[parsed.q];
+  try {
+    const r = await handleStudy(db, String(d.uid), "POST", `/decks/${d.deck_id}/session`, { mode: "review", results: [{ card_id: String(it.card_id), dir: it.dir === 1 ? 1 : 0, rating: right ? 3 : 1, at: now }], seconds: 0, tz: typeof d.tz === "string" ? d.tz : undefined }, proState(account.data).pro);
+    if (r.status !== 200) console.error("Telegram quiz record:", r.status);
+  } catch (err) {
+    console.error("Telegram quiz record failed", String(err).slice(0, 120));
+  }
+  const html = tgQuizHtml(lang, String(d.header || ""), questions, picks).replace(/^(<b>[^\n]*<\/b>)/, `$1\n\n${escHtml(String(d.summary || ""))}`).slice(0, 4096);
+  await tgCall(env, "editMessageText", { chat_id: chatId, message_id: Number(d.message_id) || Number(cb.message.message_id), text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: tgQuizKeyboard(parsed.id, questions, picks) });
+  return answer(right ? studyText(lang, "tgRight") : studyText(lang, "tgWrong", { a: q.answer.slice(0, 120) }));
+}
+
 /** POST /api/admin/telegram/setup (admins only): checks the bot with getMe and registers Rosen's webhook with setWebhook. */
 export async function setupTelegram(env: Env): Promise<Reply> {
   if (!String(env.TELEGRAM_BOT_TOKEN || "").trim()) return no("Add the TELEGRAM_BOT_TOKEN secret in Cloudflare first.", 400);
@@ -649,7 +788,7 @@ export async function setupTelegram(env: Env): Promise<Reply> {
   if (me.status !== 200 || !me.data?.ok) return no("Telegram didn't accept the bot token. Check TELEGRAM_BOT_TOKEN in Cloudflare.", 400);
   const actual = String(me.data.result?.username || "");
   const hook = `${appUrl(env)}/api/telegram/webhook`;
-  const set = await tgCall(env, "setWebhook", { url: hook, secret_token: await webhookSecret(env), allowed_updates: ["message"], drop_pending_updates: true, max_connections: 5 });
+  const set = await tgCall(env, "setWebhook", { url: hook, secret_token: await webhookSecret(env), allowed_updates: ["message", "callback_query"], drop_pending_updates: true, max_connections: 5 });
   if (set.status !== 200 || !set.data?.ok) return no("Telegram refused the webhook. Check that APP_URL is Rosen's https address.", 502);
   const configured = botUsername(env);
   return ok({ ok: true, bot: actual, webhook: hook, usernameMatches: configured.toLowerCase() === actual.toLowerCase(), usernameSet: Boolean(configured) });

@@ -5,7 +5,7 @@ import { api } from "./api";
 import { SettingsButton } from "./Settings";
 import { useT, type TKey } from "./i18n";
 import { ProBadge, ProLock, usePro } from "./ProBits";
-import { AUTOMATION_LIMITS as L, cleanAutomation, nextRun, type AutoKind, type Automation, type RepeatType } from "./automations";
+import { AUTOMATION_LIMITS as L, COUNTDOWN_DAYS, cleanAutomation, isStudyKind, nextRun, presetFor, type AutoKind, type Automation, type RepeatType, type StudyKind } from "./automations";
 import MessagingCard from "./MessagingCard";
 import type { MessagingState } from "./messaging";
 
@@ -30,6 +30,8 @@ interface Draft {
   email_result: boolean;
   send_discord: boolean;
   send_telegram: boolean;
+  deck_id: string; // 📚 study kinds ("" = all decks)
+  days_before: number;
 }
 
 export const browserTz = () => {
@@ -49,12 +51,21 @@ export function fmtWhen(iso: string | null, locale?: string) {
 
 function draftFrom(a: Automation | null, kind: AutoKind, t: (k: TKey) => string): Draft {
   if (a)
-    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "", email_result: a.email_result === true, send_discord: a.send_discord === true, send_telegram: a.send_telegram === true };
+    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "", email_result: a.email_result === true, send_discord: a.send_discord === true, send_telegram: a.send_telegram === true, deck_id: a.deck_id || "", days_before: a.days_before || COUNTDOWN_DAYS.default };
   const tz = browserTz();
-  if (kind === "briefing") return { id: null, kind, title: t("automations.briefingName"), prompt: "", type: "daily", times: ["07:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false };
-  if (kind === "weekly") return { id: null, kind, title: t("automations.weeklyName"), prompt: "", type: "weekly", times: ["18:00"], days: [0], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false };
-  return { id: null, kind, title: "", prompt: "", type: "daily", times: ["08:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false };
+  if (isStudyKind(kind)) return studyDraft(kind, "", t);
+  if (kind === "briefing") return { id: null, kind, title: t("automations.briefingName"), prompt: "", type: "daily", times: ["07:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false, deck_id: "", days_before: COUNTDOWN_DAYS.default };
+  if (kind === "weekly") return { id: null, kind, title: t("automations.weeklyName"), prompt: "", type: "weekly", times: ["18:00"], days: [0], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false, deck_id: "", days_before: COUNTDOWN_DAYS.default };
+  return { id: null, kind, title: "", prompt: "", type: "daily", times: ["08:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false, deck_id: "", days_before: COUNTDOWN_DAYS.default };
 }
+
+const STUDY_NAMES: Record<StudyKind, TKey> = { study_daily: "studyauto.dailyName", study_countdown: "studyauto.countdownName", study_weekly: "studyauto.weeklyName" };
+/** 📚 Phase 4: a study automation with sensible defaults (📚 17:00 daily, ⏳ 07:30 daily from 7 days before, 📈 Sunday 18:00). */
+export function studyDraft(kind: StudyKind, deckId: string, t: (k: TKey) => string): Draft {
+  const p = presetFor(kind);
+  return { id: null, kind, title: t(STUDY_NAMES[kind]), prompt: "", type: p.schedule.type, times: p.schedule.times, days: p.schedule.days, date: todayIn(browserTz()), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false, deck_id: deckId, days_before: COUNTDOWN_DAYS.default };
+}
+export const KIND_ICON: Record<AutoKind, string> = { briefing: "☀️ ", weekly: "📊 ", custom: "✨ ", study_daily: "📚 ", study_countdown: "⏳ ", study_weekly: "📈 " };
 
 export function bodyFrom(d: Draft, tz: string, link?: Automation["link"]) {
   return {
@@ -69,6 +80,7 @@ export function bodyFrom(d: Draft, tz: string, link?: Automation["link"]) {
     email_result: d.email_result === true,
     send_discord: d.send_discord === true,
     send_telegram: d.send_telegram === true,
+    ...(isStudyKind(d.kind) ? { deck_id: d.deck_id || null, days_before: d.days_before } : {}),
     ...(link ? { link } : {}),
   };
 }
@@ -191,7 +203,7 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
                   <li key={a.id} className={`auto-item memory-card ${a.enabled && a.status === "active" ? "" : "off"}`}>
                     <div className="auto-row">
                       <span className="auto-name">
-                        {a.kind === "briefing" ? "☀️ " : a.kind === "weekly" ? "📊 " : "✨ "}
+                        {KIND_ICON[a.kind] || "✨ "}
                         {a.title}
                       </span>
                       {!a.enabled && <span className="auto-status">{t("automations.statusPaused")}</span>}
@@ -255,6 +267,9 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
                   <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "briefing", t))}>{t("automations.presetBriefing")}</button>
                   <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "weekly", t))}>{t("automations.presetWeekly")}</button>
                   <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "custom", t))}>{t("automations.presetCustom")}</button>
+                  <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "study_daily", t))}>{t("studyauto.presetDaily")}</button>
+                  <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "study_countdown", t))}>{t("studyauto.presetCountdown")}</button>
+                  <button type="button" className="btn" disabled={busy} onClick={() => setDraft(draftFrom(null, "study_weekly", t))}>{t("studyauto.presetWeekly")}</button>
                 </div>
               )
             )}
@@ -285,6 +300,7 @@ function appText(app: string, status: string, t: (k: TKey, v?: Record<string, st
   return t((known.includes(status) ? `automations.app_${status}` : "automations.app_failed") as TKey, { app });
 }
 function lastText(status: string, t: (k: TKey) => string) {
+  if (status === "skipped") return t("studyauto.last_skipped");
   const key = `automations.last_${status}` as TKey;
   const known = ["ok", "busy", "daily_cap", "paused_pro", "paused_moderation", "gone", "error", "missed"];
   return t(known.includes(status) ? key : "automations.last_error");
@@ -294,6 +310,12 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
   const { t, locale } = useT();
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
   const custom = draft.kind === "custom";
+  const study = isStudyKind(draft.kind);
+  // 📚 the deck picker (loaded once when a study automation is being edited)
+  const [decks, setDecks] = useState<{ id: string; name: string; emoji: string; exam_date: string }[] | null>(null);
+  useEffect(() => {
+    if (study && decks === null) api<{ decks: { id: string; name: string; emoji: string; exam_date: string }[] }>("/api/study").then((r) => setDecks(r.decks || []), () => setDecks([]));
+  }, [study]);
   const next = (() => {
     const c = cleanAutomation(bodyFrom(draft, tz));
     if (!c.ok) return null;
@@ -303,7 +325,29 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
   return (
     <div className="auto-editor">
       <div className="section-label">{draft.id ? t("automations.editTitle") : t("automations.newTitle")}</div>
-      {draft.kind !== "custom" && <p className="muted small">{draft.kind === "briefing" ? t("automations.briefingAbout") : t("automations.weeklyAbout")}</p>}
+      {draft.kind !== "custom" && (
+        <p className="muted small">
+          {draft.kind === "briefing" ? t("automations.briefingAbout") : draft.kind === "weekly" ? t("automations.weeklyAbout") : draft.kind === "study_daily" ? t("studyauto.dailyAbout") : draft.kind === "study_countdown" ? t("studyauto.countdownAbout") : t("studyauto.weeklyAbout")}
+        </p>
+      )}
+      {study && draft.kind !== "study_weekly" && (
+        <label className="auto-field">
+          {t("studyauto.deckLabel")}
+          <select value={draft.deck_id} onChange={(e) => set({ deck_id: e.target.value })}>
+            <option value="">{draft.kind === "study_countdown" ? t("studyauto.deckAllExams") : t("studyauto.deckAll")}</option>
+            {(decks || []).filter((d) => draft.kind !== "study_countdown" || d.exam_date || d.id === draft.deck_id).map((d) => (
+              <option key={d.id} value={d.id}>{d.emoji} {d.name}</option>
+            ))}
+            {draft.deck_id && decks && !decks.some((d) => d.id === draft.deck_id) && <option value={draft.deck_id}>…</option>}
+          </select>
+        </label>
+      )}
+      {draft.kind === "study_countdown" && (
+        <label className="auto-field">
+          {t("studyauto.daysBeforeLabel")}
+          <input type="number" min={COUNTDOWN_DAYS.min} max={COUNTDOWN_DAYS.max} value={draft.days_before} onChange={(e) => set({ days_before: Math.max(COUNTDOWN_DAYS.min, Math.min(COUNTDOWN_DAYS.max, Number(e.target.value) || COUNTDOWN_DAYS.default)) })} />
+        </label>
+      )}
       <label className="auto-field">
         {t("automations.nameLabel")}
         <input value={draft.title} maxLength={L.title} placeholder={t("automations.namePh")} onChange={(e) => set({ title: e.target.value })} />
@@ -340,7 +384,7 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
                   type="button"
                   className={`chip${on ? " on" : ""}`}
                   aria-pressed={on}
-                  onClick={() => set({ days: draft.kind === "weekly" ? [d] : on ? draft.days.filter((x) => x !== d) : [...draft.days, d].sort() })}
+                  onClick={() => set({ days: draft.kind === "weekly" || draft.kind === "study_weekly" ? [d] : on ? draft.days.filter((x) => x !== d) : [...draft.days, d].sort() })}
                 >
                   {t(DAY_KEYS[d])}
                 </button>
@@ -366,7 +410,7 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
         </div>
         <span className="muted small">{t("automations.tzNote", { tz })}</span>
       </div>
-      {draft.kind !== "weekly" && (
+      {draft.kind !== "weekly" && !study && (
         <label className="auto-field">
           {t("automations.cityLabel")}
           <input value={draft.city} maxLength={L.city} placeholder={t("automations.cityPh")} onChange={(e) => set({ city: e.target.value })} />

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { DeckCalendarRow, StudyPlannerModal, linkDeckToEvent, loadStudyPlans, removeStudyPlan, takeStudyOpen, type StudyPlanInfo } from "./StudyPlanner"; // 📚 Phase 3
 import { api, ApiError } from "./api";
+import { DeckAutomationsRow, DeckShareRow, SharedWithMe } from "./StudyHubExtras"; // 📚 Phase 4
 import { SettingsButton } from "./Settings";
 import { getLang, useT } from "./i18n";
 import { ProBadge, ProLock } from "./ProBits";
@@ -297,6 +298,14 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
                 />
               )
             }
+            extraRow={
+              guest ? null : (
+                <>
+                  <DeckAutomationsRow deck={deck} pro={hub.pro} />
+                  <DeckShareRow deck={deck} />
+                </>
+              )
+            }
             onSettings={() => setDeckForm({ deck })}
             onImport={() => setImporting({ deckId: deck.id })}
             onMake={() => setMaking({ deckId: deck.id })}
@@ -429,6 +438,7 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
               })}
             </div>
             {notice && <p className="small sh-ok" role="status">{notice}</p>}
+            {!guest && <SharedWithMe onCopied={(d) => replaceDeck(d)} />}
           </>
         )}
         {deckForm && (
@@ -485,6 +495,7 @@ function DeckView(props: {
   onImport: () => void;
   onMake: () => void; // ✨ Phase 2
   calendarRow?: ReactNode; // 📚 Phase 3
+  extraRow?: ReactNode; // 📚 Phase 4: 🤖 study automations + 👥 share
   onCards: (list: Card[], deck?: Deck) => void;
   onDeleted: () => void;
   limitMsg: (e: any) => string;
@@ -573,6 +584,7 @@ function DeckView(props: {
         {!guest && <button type="button" className="btn small" onClick={props.onSettings}>{t("study.deckSettings")}</button>}
       </div>
       {props.calendarRow}
+      {props.extraRow}
 
       <div className="sh-modes">
         <ModeBtn label={t("study.modeReview")} hint={reviewHint} onClick={() => props.onStudy("review")} disabled={!cards} />

@@ -27,6 +27,7 @@ import {
   examYmdOf,
   planDays,
   planSessions,
+  schoolDayInfo,
   isStudyPlanAsk,
   studyDay,
   studyPlanBlock,
@@ -184,7 +185,8 @@ export async function previewPlan(
   if (options.sessions > days.length && options.perDay === 1) options.perDay = 2;
   const events = await plannerEvents(db, uid);
   const busy = busyIntervals(events, now, exam.endMs + 86_400_000, tz, planId);
-  const { slots, unplaced } = planSessions({ busy, nowMs: now, endMs: exam.endMs, days, tz, opts: options });
+  const school = schoolDayInfo(events, days, tz); // "auto" school hours: only on days with classes, never in breaks
+  const { slots, unplaced } = planSessions({ busy, nowMs: now, endMs: exam.endMs, days, tz, opts: options, school });
   return {
     ok: true,
     data: {
@@ -495,10 +497,10 @@ export async function studyPlanChatFor(db: Firestore, uid: string, message: stri
 
 // ------------------------------------------------------------------ Phase 4 helper
 /** Today's study picture for the morning briefing / automations (Phase 4 — nothing calls this yet). */
-export async function studySummaryFor(db: Firestore, uid: string, tz?: string, now = Date.now()): Promise<StudyDaySummary> {
+export async function studySummaryFor(db: Firestore, uid: string, tz?: string, now = Date.now(), spanDays = 1): Promise<StudyDaySummary & { decks: number }> {
   const zone = tzOf(tz);
   const [deckDocs, events] = await Promise.all([db.query(`users/${uid}`, "study_decks", { limit: 50 }).catch(() => [] as Doc[]), plannerEvents(db, uid)]);
-  return studyDay(deckDocs.map((d) => readDeck(d.id, d.data)), events, now, zone);
+  return { ...studyDay(deckDocs.map((d) => readDeck(d.id, d.data)), events, now, zone, spanDays), decks: deckDocs.length };
 }
 
 export const _test = { reservePlan, refundPlan, examFor, PLAN_LIMITS };

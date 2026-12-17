@@ -1,4 +1,5 @@
 // Rosen AI 5.0w — Cloudflare Worker: serves the React app and the /api routes.
+import { handleCalFeed, handlePublicFeed } from "./calfeed";
 import { verifyUser, type User } from "./auth";
 import { Bytes, Firestore, serverTime, toFields, type Env } from "./firestore";
 import {
@@ -57,6 +58,7 @@ import { handleFastAsk } from "./fastask";
 import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type ProjectContext } from "./projects";
 import { handleTemplates } from "./templates";
 import { handleStudy } from "./study";
+import { handleDeckShares } from "./deckshares"; // 📚 Study Hub Phase 4
 import { handleStudyPlans, studyPlanChatFor } from "./studyplan"; // 📚 Study Hub Phase 3
 import { deckQuizFor, handleStudyAi, namedNormalNotes, recordDeckQuiz, studyContextFor } from "./studygen"; // 📚 Study Hub Phase 2
 import { mentionsNote, readNoteChip } from "../src/studygen";
@@ -104,7 +106,7 @@ import {
 } from "./personality";
 
 /** Bump to show the first-time guide again to everyone (e.g. after a big update). */
-const GUIDE_VERSION = 2; // keep in step with src/Guide.tsx
+const GUIDE_VERSION = 3; // keep in step with src/Guide.tsx (3 = 16 Dec 2026 📚 Study Hub step)
 /** 📰 Bump (with a new entry in src/changelog/) to show the "What's new" pop-up once to everyone. */
 const CHANGELOG_VERSION = 1; // keep in step with src/changelogVersion.ts
 
@@ -198,6 +200,8 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   if (pathname === "/api/telegram/webhook" && method === "POST") return handleTelegramWebhook(request, env);
   // 📅 Public RSVP page for the Yes/No/Maybe links in invite emails. The random per-email token is the gate.
   if (pathname === "/api/calendar/rsvp" && (method === "GET" || method === "POST")) return handlePublicRsvp(request, env, url);
+  // 📡 Private calendar feed (.ics). Public — the secret token in the link is the gate.
+  if (pathname.startsWith("/api/cal/feed/")) return handlePublicFeed(request, env, url);
 
   // 🔗 Shared chats, public part (anyone with the link). "continue" needs an account → handled after sign-in below.
   const pubShare = pathname.match(/^\/api\/share\/([A-Za-z0-9_-]{1,64})(\/view|\/check|\/image\/\d{1,2})?$/);
@@ -569,6 +573,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     // Phase 3: 📝 Test links + 📅 study plans (worker/studyplan.ts). Free 5 new plans a day, Pro unlimited.
     const plans = await handleStudyPlans(db, { uid: user.uid, email: user.email, name: user.name }, method, studyRoute[1] || "", body, pro);
     if (plans) return json(plans.body, plans.status);
+    // Phase 4: 👥 deck sharing (worker/deckshares.ts). Free 2 / Pro 20 shared decks; recipients may be free.
+    const shared = await handleDeckShares(db, env, { uid: user.uid, email: user.email }, method, studyRoute[1] || "", body, pro);
+    if (shared) return json(shared.body, shared.status);
     const r = await handleStudy(db, user.uid, method, studyRoute[1] || "", body, pro);
     return json(r.body, r.status);
   }
@@ -618,6 +625,23 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   // Danger Zone: delete ALL of the signed-in user's calendar events (their own only).
   if (pathname === "/api/events/all" && method === "DELETE") {
     return json({ ok: true, deleted: await deleteAllCalendar(db, { uid: user.uid, email: user.email, name: user.name }) });
+  }
+
+  // 📡 Private calendar feed link (create / reset / copy / turn off). Free and Pro.
+  const feedMatch = pathname.match(/^\/api\/calendar\/feed(\/reset|\/copy)?$/);
+  if (feedMatch) {
+    let body: any = {};
+    if (method === "POST") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 1_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+    }
+    const r = await handleCalFeed(db, env, user.uid, method, feedMatch[1] || "", body);
+    return json(r.body, r.status);
   }
 
   // 📅 Calendars (Google-style "My calendars": name, colour, show/hide).
