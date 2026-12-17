@@ -8,7 +8,7 @@ import { adoptAccountPersonality, loadGuestPersonality, setPersonalitySaver } fr
 import { useT } from "./i18n";
 import { setBilling, setPro, type BillingInfo, type Limits, type ProInfo } from "./pro";
 import { ProReturnToast, readProReturn, type ProReturn } from "./ProReturn";
-import { shareIdFromPath } from "./sharechat";
+import { shareIdFromPath } from "./shareCore";
 
 const SharedChatPage = lazy(() => import("./SharedChatPage")); // 🔗 /s/<id> (loaded only there)
 

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import { dateLocale, useT } from "./i18n";
-import { shareUrl, type SharedLinkInfo } from "./sharechat";
+import { shareUrl, type SharedLinkInfo } from "./shareCore";
 import { copyText } from "./ChatApp";
 
 const urlOf = (id: string) => shareUrl(location.origin, id);

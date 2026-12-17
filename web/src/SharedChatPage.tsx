@@ -8,7 +8,7 @@ import { useT } from "./i18n";
 import RichReply from "./RichReply";
 import SpeakButton from "./Speak";
 import type { UiState, UiValue } from "./blocks";
-import { OPEN_CHAT_KEY, SQUIZ_RE, splitShared, type SharedChatView, type SharedMessage, type SharedQuizPublic } from "./sharechat";
+import { OPEN_CHAT_KEY, SQUIZ_RE, splitShared, type SharedChatView, type SharedMessage, type SharedQuizPublic } from "./shareCore";
 import { renderMarkdown, siteName } from "./ChatApp";
 
 const REPORT_EMAIL = "rosen.ai.noreply@gmail.com";

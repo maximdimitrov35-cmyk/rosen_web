@@ -28,7 +28,7 @@ import {
   type SharedLinkInfo,
   type SharedMessage,
   type SharedQuizKey,
-} from "../src/sharechat";
+} from "../src/shareCore";
 
 type Reply = { status: number; body: unknown };
 const ok = (body: unknown): Reply => ({ status: 200, body });

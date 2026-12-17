@@ -33,7 +33,7 @@ const CalendarPage = lazy(() => import("./CalendarPage"));
 const VaultPage = lazy(() => import("./VaultPage"));
 import RichReply from "./RichReply";
 import SpeakButton from "./Speak";
-import { OPEN_CHAT_KEY } from "./sharechat";
+import { OPEN_CHAT_KEY } from "./shareCore";
 import Guide, { guestGuideSeen, markGuestGuideSeen } from "./Guide";
 import { guestChangelogSeen, guestFirstVisit, markGuestChangelogSeen } from "./changelogVersion";
 const Changelog = lazy(() => import("./Changelog")); // 📰 What's new pop-up (loaded only when shown)
