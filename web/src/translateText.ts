@@ -86,7 +86,7 @@ export function needsTranslation(s: string, target: TLang): boolean {
   return letters >= 12; // short and unsure (e.g. "ok", "lol") → leave it
 }
 
-const BLOCK_RE = /```[\s\S]*?```|\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\1\]\]|`[^`\n]+`|https?:\/\/[^\s)>\]]+/g;
+const BLOCK_RE = /```[\s\S]*?```|\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\1\]\]|`[^`\n]+`|https?:\/\/[^\s)>\]]+/g;
 
 /** Replaces code blocks, inline code, links and interactive blocks with ⟦0⟧, ⟦1⟧… so they stay exactly as they are. */
 export function protect(s: string): { text: string; pieces: string[] } {

@@ -1,6 +1,7 @@
 // 📚 Study Hub (Phase 1) — decks, cards, spaced repetition, Test/Match, stats, CSV import/export.
 // Lazy-loaded page. Guests get a demo deck in the browser only (nothing is saved).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { DeckCalendarRow, StudyPlannerModal, linkDeckToEvent, loadStudyPlans, removeStudyPlan, takeStudyOpen, type StudyPlanInfo } from "./StudyPlanner"; // 📚 Phase 3
 import { api, ApiError } from "./api";
 import { SettingsButton } from "./Settings";
 import { getLang, useT } from "./i18n";
@@ -124,6 +125,26 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
   useEffect(() => {
     load();
   }, []);
+  // 📚 Phase 3: study plans in the calendar (signed-in only) + "▶️ Study now" from a calendar event.
+  const [plans, setPlans] = useState<StudyPlanInfo[]>([]);
+  const [planFor, setPlanFor] = useState<{ deckId: string; planId: string | null } | null>(null);
+  const loadPlans = () => {
+    if (!guest) loadStudyPlans().then((r) => setPlans(r.plans || [])).catch(() => {});
+  };
+  useEffect(loadPlans, []);
+  useEffect(() => {
+    if (!hub || guest) return;
+    const want = takeStudyOpen();
+    const d = want ? hub.decks.find((x) => x.id === want.deckId) : null;
+    if (!d) return;
+    const s = dueSummary(d, Date.now(), dayKey(Date.now(), tz));
+    openDeck(d.id)
+      .then(() => setView({ kind: "study", id: d.id, mode: s.due > 0 || s.fresh === 0 ? "review" : "learn" }))
+      .catch(() => {
+        setView({ kind: "deck", id: d.id });
+        setNotice(t("study.loadFailed"));
+      });
+  }, [!!hub]);
   // A deck that was deleted (or never existed) → back to the hub.
   useEffect(() => {
     if (hub && view.kind !== "hub" && !hub.decks.some((d) => d.id === view.id)) setView({ kind: "hub" });
@@ -258,6 +279,24 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
             onLoad={() => openDeck(deck.id)}
             onBack={() => setView({ kind: "hub" })}
             onStudy={(mode) => setView({ kind: "study", id: deck.id, mode })}
+            calendarRow={
+              guest ? null : (
+                <DeckCalendarRow
+                  deck={deck}
+                  plans={plans}
+                  onPlan={(planId) => setPlanFor({ deckId: deck.id, planId })}
+                  onRemovePlan={async (id) => {
+                    const r = await removeStudyPlan(id);
+                    setPlans((l) => l.filter((p) => p.id !== id));
+                    setNotice(tp("studyplan.removed", (r.removed || []).length));
+                  }}
+                  onUnlink={async () => {
+                    const r = await linkDeckToEvent(deck.id, null);
+                    replaceDeck(r.deck);
+                  }}
+                />
+              )
+            }
             onSettings={() => setDeckForm({ deck })}
             onImport={() => setImporting({ deckId: deck.id })}
             onMake={() => setMaking({ deckId: deck.id })}
@@ -271,6 +310,18 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
             }}
             limitMsg={limitMsg}
           />
+          {planFor && (
+            <StudyPlannerModal
+              deckId={planFor.deckId}
+              planId={planFor.planId}
+              onClose={() => setPlanFor(null)}
+              onDone={(r) => {
+                setPlanFor(null);
+                loadPlans();
+                setNotice(tp("studyplan.added", r.events.length));
+              }}
+            />
+          )}
           {deckForm && (
             <DeckForm
               deck={deckForm.deck}
@@ -433,6 +484,7 @@ function DeckView(props: {
   onSettings: () => void;
   onImport: () => void;
   onMake: () => void; // ✨ Phase 2
+  calendarRow?: ReactNode; // 📚 Phase 3
   onCards: (list: Card[], deck?: Deck) => void;
   onDeleted: () => void;
   limitMsg: (e: any) => string;
@@ -520,6 +572,7 @@ function DeckView(props: {
         </div>
         {!guest && <button type="button" className="btn small" onClick={props.onSettings}>{t("study.deckSettings")}</button>}
       </div>
+      {props.calendarRow}
 
       <div className="sh-modes">
         <ModeBtn label={t("study.modeReview")} hint={reviewHint} onClick={() => props.onStudy("review")} disabled={!cards} />
@@ -665,7 +718,7 @@ function DeckForm({ deck, onClose, onSaved, limitMsg }: { deck: Deck | null; onC
         </label>
         <label className="sh-field">
           <span>{t("study.deckExam")}</span>
-          <input type="date" value={f.exam_date} onChange={(e) => setF({ ...f, exam_date: e.target.value })} />
+          <input type="date" value={f.exam_date} disabled={!!deck?.calendar_event_id} title={deck?.calendar_event_id ? t("studyplan.examLocked") : undefined} onChange={(e) => setF({ ...f, exam_date: e.target.value })} />
         </label>
       </div>
       <div className="sh-form-row">

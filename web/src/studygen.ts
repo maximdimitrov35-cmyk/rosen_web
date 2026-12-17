@@ -215,7 +215,7 @@ export function norm(s: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
-function containsWord(hay: string, needle: string): boolean {
+export function containsWord(hay: string, needle: string): boolean {
   if (!needle) return false;
   let i = hay.indexOf(needle);
   while (i >= 0) {

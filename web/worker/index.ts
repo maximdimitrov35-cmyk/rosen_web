@@ -57,6 +57,7 @@ import { handleFastAsk } from "./fastask";
 import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type ProjectContext } from "./projects";
 import { handleTemplates } from "./templates";
 import { handleStudy } from "./study";
+import { handleStudyPlans, studyPlanChatFor } from "./studyplan"; // 📚 Study Hub Phase 3
 import { deckQuizFor, handleStudyAi, namedNormalNotes, recordDeckQuiz, studyContextFor } from "./studygen"; // 📚 Study Hub Phase 2
 import { mentionsNote, readNoteChip } from "../src/studygen";
 import { adminListShares, continueShare, deleteShare, handlePublicShare, handleShares as handleChatShares, onChatDeleted } from "./sharechat";
@@ -565,6 +566,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     // Phase 2: ✨ Make cards / regenerate one / 🤔 Explain / the note picker (worker/studygen.ts). Daily caps live there.
     const ai = await handleStudyAi(db, env, user.uid, method, studyRoute[1] || "", body, url, pro);
     if (ai) return json(ai.body, ai.status);
+    // Phase 3: 📝 Test links + 📅 study plans (worker/studyplan.ts). Free 5 new plans a day, Pro unlimited.
+    const plans = await handleStudyPlans(db, { uid: user.uid, email: user.email, name: user.name }, method, studyRoute[1] || "", body, pro);
+    if (plans) return json(plans.body, plans.status);
     const r = await handleStudy(db, user.uid, method, studyRoute[1] || "", body, pro);
     return json(r.body, r.status);
   }
@@ -1352,6 +1356,8 @@ async function sendMessage(
     !live.notes && !live.resume && !live.answeringPending && !files.length && mentionsNote(content) ? await namedNormalNotes(db, user.uid, content).catch(() => null) : null;
   const liveNotes: NotesContext | undefined = live.notes || (named ? { allowed: true, text: named.text, used: named.titles.length, total: named.total, named: named.titles } : undefined);
   const chipLine = named ? readNoteChip(named.titles, live.lang || "en") : "";
+  let lead = chipLine; // 📚 Phase 3: + the study-plan card when a named note makes Rosen add tips under it
+  let planHint = "";
   const notesAsk = !liveNotes && !live.resume && !files.length && isNotesRequest(content);
   const weather = !notesAsk && !liveNotes && !live.search && isWeatherQuestion(content, files.length > 0);
   const patternSearch = !notesAsk && !liveNotes && !weather && !files.length && !isImageRequest(content) && (live.search === true || isSearchQuestion(content, false));
@@ -1425,6 +1431,21 @@ async function sendMessage(
     if (last?.role === "user" && last.content.trim() === content.trim()) past = past.slice(0, -1);
   } else userMessageId = await saveMessage(db, chatPath, "user", content, { files });
   let notes = liveNotes;
+  // 📚 Phase 3: "make a study plan for my Bio test" → the calendar's planner as a preview card with Accept (no AI call,
+  // nothing written until Accept). With a named Normal note, the card leads and Rosen adds focus tips from the note.
+  if (!live.resume && !live.answeringPending && !files.length) {
+    const sp = await studyPlanChatFor(db, user.uid, content, live.lang || "en", tz).catch(() => null);
+    if (sp && (!named || !sp.block)) {
+      if (isFirstMessageOf(past) && !live.editing) ctx.waitUntil(generateTitle(db, env, chatPath, content));
+      const text = chipLine + sp.text;
+      const messageId = await saveMessage(db, chatPath, "assistant", text, { timing: 0 });
+      return ndjson([{ t: text }, { done: true, seconds: 0, messageId, studyPlan: true, ...(userMessageId ? { userMessageId } : {}) }]);
+    }
+    if (sp) {
+      lead = chipLine + sp.text + "\n\n";
+      planHint = sp.hint;
+    }
+  }
   // 📚 "Quiz me on <deck>": a quiz built from that deck's real cards (no AI call); answers update the deck's schedule.
   if (!live.resume && !live.answeringPending && !files.length && !named) {
     const dq = await deckQuizFor(db, user.uid, content, live.lang || "en").catch(() => null);
@@ -1466,7 +1487,7 @@ async function sendMessage(
   // 4.3w: automatic memory saving after a normal text reply (not weather/search/files/pictures/notes paths).
   const memoryEligible = !lean && !routed && !files.length && !notes && !live.resume && !live.answeringPending && !isImageRequest(content);
   const save = async (full: string, seconds: number | null, image?: string, sources?: Source[]) => {
-    if (chipLine && full.trim()) full = chipLine + full; // 📝 Read note: <title> stays on the saved reply too
+    if (lead && full.trim()) full = lead + full; // 📝 Read note: <title> (+ 📅 plan card) stays on the saved reply too
     if (full.trim() || image) doneExtra.messageId = await saveMessage(db, chatPath, "assistant", full, { timing: seconds, image, sources });
     // 4.3w Pro Phase 2: in a project chat (with Pro) new memories go to the project's own memory list.
     const target = project && pro.pro ? { projectPath: PROJECT_DOC(user.uid, project.id), limit: PROJECT_LIMITS.memory } : undefined;
@@ -1495,7 +1516,7 @@ async function sendMessage(
     live: weather ? await weatherContext(live.geo!, content) : undefined,
     interactive: weather ? undefined : { canPlan: true, kinds: interactiveKinds(content, true), tz },
     notes,
-    study: study || undefined,
+    study: [study, planHint].filter(Boolean).join("\n\n") || undefined,
     personality,
     project,
   });
@@ -1503,7 +1524,7 @@ async function sendMessage(
     lang: live.lang,
     hist: lim,
   });
-  return chipLine ? withLeadingText(res, chipLine) : res;
+  return lead ? withLeadingText(res, lead) : res;
 }
 
 /** 📝 Phase 2: streams a short line (the "Read note" chip) before the reply. */

@@ -89,7 +89,31 @@ import {
 import { ProLock, usePro } from "./ProBits";
 import { browserTz } from "./AutomationsPage";
 import type { Automation } from "./automations";
+import {
+  DueBadge,
+  StudyEventSection,
+  StudyPlannerModal,
+  loadStudyDecks,
+  linkDeckToEvent,
+  openDeckInStudyHub,
+  removeStudyPlan,
+} from "./StudyPlanner"; // 📚 Study Hub Phase 3
+import { blockState, dueByDay } from "./studyplan";
+import { addDaysYmd as addYmd, type Deck } from "./study";
 
+// 📚 Study Hub Phase 3: the user's decks (cached stats only) → "📚 N due" day badges and ✓ on study blocks.
+const StudyCtx = createContext<{ decks: Deck[]; due: Record<string, number> }>({ decks: [], due: {} });
+const DayDue = ({ d }: { d: Date }) => <DueBadge n={useContext(StudyCtx).due[ymd(d)] || 0} />;
+/** ✓ on a "📚 Study: <deck>" block when that deck was studied on the block's day. */
+function StudyMark({ o }: { o: Occurrence }) {
+  const { decks } = useContext(StudyCtx);
+  if (!o.ev.study_plan_id) return null;
+  const deck = decks.find((d) => d.id === o.ev.study_deck_id);
+  if (!deck) return null;
+  return blockState(o.start.getTime(), o.end.getTime(), deck.studied_days || [], Date.now(), tzName()) === "done" ? (
+    <span className="study-done" role="img" aria-label="✓">✓ </span>
+  ) : null;
+}
 // 4.3w Pro Phase 3: ids of events/tasks that have a 🤖 Rosen automation (shown as a small robot mark).
 const RobotCtx = createContext<Set<string>>(new Set());
 const RobotMark = ({ id }: { id: string }) => (useContext(RobotCtx).has(id) ? <span className="robot-mark" role="img" aria-label={tr("automations.scheduledMark")} title={tr("automations.scheduledMark")}>🤖</span> : null);
@@ -377,6 +401,42 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
     api<{ automations: Automation[] }>("/api/automations").then((r) => setAutos(r.automations || [])).catch(() => {});
   }, []);
   const robotIds = useMemo(() => new Set(autos.filter((a) => a.link && a.enabled && a.status === "active").map((a) => a.link!.id)), [autos]);
+  // 📚 Study Hub Phase 3: decks (cached stats only — no card reads) for day badges, ✓ marks and 📝 links.
+  const [decks, setDecks] = useState<Deck[]>([]);
+  const [planAsk, setPlanAsk] = useState<{ deckId: string; planId?: string | null; sessions?: number } | null>(null);
+  useEffect(() => {
+    loadStudyDecks().then(setDecks).catch(() => {});
+  }, []);
+  const studyCtx = useMemo(() => {
+    const tz = browserTz();
+    const today = ymd(new Date());
+    const days = Array.from({ length: 61 }, (_, i) => addYmd(today, i));
+    return { decks, due: dueByDay(decks, Date.now(), tz, days) };
+  }, [decks]);
+  function studyNow(deckId: string) {
+    setPreview(null);
+    openDeckInStudyHub(deckId);
+  }
+  async function removePlan(planId: string) {
+    const r = await removeStudyPlan(planId);
+    const gone = new Set(r.removed || []);
+    setEvents((l) => (l || []).filter((e) => e.study_plan_id !== planId && !gone.has(e.id)));
+    setPreview(null);
+    inform(tp("studyplan.removed", gone.size));
+  }
+  function deckLinked(deck: Deck, event: CalEvent | null) {
+    setDecks((l) => (l.some((d) => d.id === deck.id) ? l.map((d) => (d.id === deck.id ? deck : d)) : [...l, deck]));
+    if (!event) return;
+    setEvents((l) => (l || []).map((e) => (e.id === event.id ? { ...e, ...event, role: e.role } : e.study_deck_id === deck.id && e.id !== event.id && !e.study_plan_id ? { ...e, study_deck_id: null } : e)));
+    setPreview((p) => (p && p.occ.ev.id === event.id ? { ...p, occ: { ...p.occ, ev: { ...p.occ.ev, ...event, role: p.occ.ev.role } } } : p));
+  }
+  async function createDeckFor(ev: CalEvent, occStart: Date) {
+    const exam = ymd(occStart); // the occurrence day (all-day starts at local midnight)
+    const r = await api<{ deck: Deck }>("/api/study/decks", { method: "POST", body: JSON.stringify({ deck: { name: Array.from(ev.title || "📝").slice(0, 60).join(""), emoji: "📚", exam_date: exam } }) });
+    const l = await linkDeckToEvent(r.deck.id, ev.id);
+    deckLinked(l.deck, l.event);
+    inform(tr("studyplan.deckCreated"));
+  }
   async function scheduleRosen(occ: Occurrence, prompt: string): Promise<string | null> {
     const tz = browserTz();
     const local = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(occ.start);
@@ -829,6 +889,7 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
 
   return (
     <RobotCtx.Provider value={robotIds}>
+    <StudyCtx.Provider value={studyCtx}>
       <header className="topbar">
         <button className="menu-btn" aria-label={tr("common.openMenu")} onClick={onMenu}>☰</button>
         <div className="topbar-title">
@@ -989,6 +1050,22 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
           onDuplicate={() => duplicateEvent(preview.occ)}
           onRsvp={(status, comment) => answerRsvp(preview.occ, status, comment)}
           onExport={() => exportIcs([preview.occ.ev], "event.ics")}
+          extra={
+            preview.occ.ev.study_plan_id || preview.occ.ev.event_type === "exam" ? (
+              <StudyEventSection
+                ev={preview.occ.ev}
+                occStart={preview.occ.start}
+                occEnd={preview.occ.end}
+                decks={decks}
+                events={events || []}
+                onStudyNow={studyNow}
+                onPlan={(a) => { setPreview(null); setPlanAsk(a); }}
+                onRemovePlan={removePlan}
+                onLinked={deckLinked}
+                onCreateDeck={() => createDeckFor(preview.occ.ev, preview.occ.start)}
+              />
+            ) : undefined
+          }
           onEmailGuests={async (message) => {
             try {
               const r = await emailGuests(preview.occ.ev.id, message, preview.occ.ev.role === "guest" ? preview.occ.ev.invite_id : undefined);
@@ -1002,6 +1079,20 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
               inform(tr("calendar.blockedDone"));
             } catch (e: any) { flash(e.message); }
           } : undefined}
+        />
+      )}
+      {planAsk && (
+        <StudyPlannerModal
+          deckId={planAsk.deckId}
+          planId={planAsk.planId}
+          sessions={planAsk.sessions}
+          onClose={() => setPlanAsk(null)}
+          onDone={(r) => {
+            const gone = new Set(r.removed || []);
+            setEvents((l) => [...(l || []).filter((e) => !gone.has(e.id)), ...r.events]);
+            setPlanAsk(null);
+            inform(tp("studyplan.added", r.events.length));
+          }}
         />
       )}
       {draft && (
@@ -1069,6 +1160,7 @@ export default function CalendarPage({ onBack, onMenu }: { onBack: () => void; o
         </div>
       )}
       <Toasts toasts={del.toasts} onUndo={del.undo} noun="Event" text={tr("calendar.eventDeleted")} />
+    </StudyCtx.Provider>
     </RobotCtx.Provider>
   );
 }
@@ -1111,7 +1203,9 @@ function TaskChip({ t, onToggle, compact }: { t: Task; onToggle: (t: Task) => vo
   );
 }
 
-const TYPE_ICON: Record<string, string> = { focus: "🎯 ", ooo: "🌴 ", working: "🏠 " };
+const TYPE_ICON: Record<string, string> = { focus: "🎯 ", ooo: "🌴 ", working: "🏠 ", exam: "📝 " };
+/** Study blocks already start with 📚, so they skip the 🎯 focus icon. */
+const evIcon = (ev: CalEvent) => (ev.study_plan_id ? "" : TYPE_ICON[ev.event_type || "event"] || "");
 function EventPill({ o, onPreview }: { o: Occurrence; onPreview: (o: Occurrence, el: HTMLElement) => void }) {
   const c = COLOR_HEX[o.ev.color];
   const declined = o.ev.role === "guest" && o.ev.my_status === "declined";
@@ -1125,7 +1219,7 @@ function EventPill({ o, onPreview }: { o: Occurrence; onPreview: (o: Occurrence,
     >
       {!o.allDay && <span className="ev-dot" />}
       {!o.allDay && <span className="ev-time">{fmtTime(o.start).replace(":00", "")}</span>}
-      <span className="chip-text">{TYPE_ICON[o.ev.event_type || "event"] || ""}{o.ev.title}</span>
+      <span className="chip-text"><StudyMark o={o} />{evIcon(o.ev)}{o.ev.title}</span>
       <RobotMark id={o.ev.id} />
     </button>
   );
@@ -1202,6 +1296,7 @@ export function MonthView({
               <span className="mday-row">
                 <button className="mday" onClick={(e) => { e.stopPropagation(); mobile ? onSelect(d) : onOpenDay(d); }}>{d.getDate()}</button>
                 {weekNumbers && d.getDay() === first && <span className="week-no">{tr("calendar.weekNumber", { n: weekNo(d) })}</span>}
+                {!out && <DayDue d={d} />}
               </span>
               {mobile ? (
                 <div className="mdots">
@@ -1226,6 +1321,7 @@ export function MonthView({
         <div className="agenda">
           <div className="agenda-head">
             <strong>{fmtDay(selected, { weekday: "long", month: "long", day: "numeric" })}</strong>
+            <DayDue d={selected} />
             <button className="btn small-btn" onClick={() => onCreate(selected)}>{tr("calendar.addShort")}</button>
           </div>
           {!(byDay.get(selKey) || []).length && !(tasksByDay.get(selKey) || []).length && <p className="muted small">{tr("calendar.nothingPlanned")}</p>}
@@ -1384,6 +1480,7 @@ export function TimeGrid({
           <button key={ymd(d)} className={`tg-day ${sameDay(d, now) ? "today" : ""}`} onClick={() => onOpenDay(d)}>
             <span className="tg-dow">{fmtDay(d, { weekday: "short" })}</span>
             <span className="tg-num">{d.getDate()}</span>
+            <DayDue d={d} />
           </button>
         ))}
       </div>
@@ -1439,7 +1536,7 @@ export function TimeGrid({
                       onClick={(ev) => ev.stopPropagation()}
                       title={p.o.ev.title}
                     >
-                      <div className="tg-ev-title"><RobotMark id={p.o.ev.id} />{TYPE_ICON[p.o.ev.event_type || "event"] || ""}{p.o.ev.title}</div>
+                      <div className="tg-ev-title"><RobotMark id={p.o.ev.id} /><StudyMark o={p.o} />{evIcon(p.o.ev)}{p.o.ev.title}</div>
                       <div className="tg-ev-time">{fmtTime(s)} – {fmtTime(e)}{p.o.ev.repeat !== "none" ? " ↻" : ""}</div>
                       {p.o.ev.location && height >= 60 && <div className="tg-ev-time">{p.o.ev.location}</div>}
                       <div className="tg-resize" onPointerDown={(ev) => down(ev, p.o, "resize", di)} />
@@ -1494,7 +1591,7 @@ export function ScheduleView({
                 <span className="agenda-bar" />
                 <span className="agenda-time">{o.allDay ? tr("calendar.allDay") : `${fmtTime(o.start)} – ${fmtTime(o.end)}`}</span>
                 <span className="agenda-title">
-                  <RobotMark id={o.ev.id} />{TYPE_ICON[o.ev.event_type || "event"] || ""}{o.ev.title}
+                  <RobotMark id={o.ev.id} /><StudyMark o={o} />{evIcon(o.ev)}{o.ev.title}
                   {o.ev.location && <span className="muted"> · {o.ev.location}</span>}
                   {(o.ev.guests?.length || 0) > 0 && <span className="muted"> · 👥 {o.ev.guests!.length}</span>}
                 </span>
@@ -1937,7 +2034,7 @@ function reminderLabel(r: EventReminder, allDay: boolean, tr: Tr, tp: Tp): strin
 // ---------------------------------------------------------------- Preview card
 const STATUS_ICON: Record<GuestStatus, string> = { accepted: "✅", declined: "❌", tentative: "❔", needsAction: "⏳" };
 export function Preview({
-  occ, rect, mobile, onClose, onEdit, onDelete, pro = false, scheduled = false, onSchedule, onDuplicate, onRsvp, onExport, onEmailGuests, onBlock,
+  occ, rect, mobile, onClose, onEdit, onDelete, pro = false, scheduled = false, onSchedule, onDuplicate, onRsvp, onExport, onEmailGuests, onBlock, extra,
 }: {
   occ: Occurrence;
   rect: DOMRect;
@@ -1953,6 +2050,7 @@ export function Preview({
   onExport?: () => void;
   onEmailGuests?: (message: string) => void;
   onBlock?: () => void;
+  extra?: React.ReactNode; // 📚 Phase 3: 📝 Test / study-block actions
 }) {
   const W = 340;
   let style: React.CSSProperties = {};
@@ -1981,7 +2079,7 @@ export function Preview({
       <div className={`pop ${mobile ? "sheet" : ""}`} style={style} role="dialog" aria-label={ev.title}>
         <div className="pop-top">
           <span className="pop-color" style={{ background: COLOR_HEX[ev.color] }} />
-          <div className="pop-title">{TYPE_ICON[ev.event_type || "event"] || ""}{ev.title}</div>
+          <div className="pop-title">{evIcon(ev)}{ev.title}</div>
           <button className="icon-btn" aria-label={tr("common.close")} onClick={onClose}>✕</button>
         </div>
         <div className="pop-line">{whenText(occ)}{ev.timezone && ev.timezone !== tzName() ? ` (${ev.timezone})` : ""}</div>
@@ -2071,6 +2169,7 @@ export function Preview({
             </div>
           </div>
         )}
+        {extra}
         {onSchedule && <ScheduleRosen occ={occ} pro={pro} scheduled={scheduled} onSchedule={onSchedule} />}
         <div className="pop-actions">
           {canEdit && <button className="btn small-btn" onClick={onEdit}>{tr("calendar.editBtn")}</button>}
@@ -2221,6 +2320,7 @@ export function Editor({
               <option value="focus">{tr("calendar.typeFocus")}</option>
               <option value="ooo">{tr("calendar.typeOoo")}</option>
               <option value="working">{tr("calendar.typeWorking")}</option>
+              <option value="exam">{tr("calendar.typeExam")}</option>
             </select>
           </label>
           <label className="toggle ev-allday">

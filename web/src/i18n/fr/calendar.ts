@@ -182,6 +182,7 @@ const calendar: Shape<typeof en> = {
   typeFocus: "🎯 Temps de concentration",
   typeOoo: "🌴 Absent",
   typeWorking: "🏠 Lieu de travail",
+  typeExam: "📝 Contrôle / Examen",
   meetingLink: "🎥 Lien de réunion (Meet, Zoom…)",
   joinMeeting: "🎥 Rejoindre la réunion",
   timeZone: "Fuseau horaire",

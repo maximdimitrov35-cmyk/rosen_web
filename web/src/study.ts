@@ -29,6 +29,7 @@ export const ADD_BATCH_MAX = 200; // cards in one add/import call (the app sends
 export const REVIEW_BATCH_MAX = 500; // results in one session save
 export const DAYS_KEPT = 400; // per-day stats kept in study_meta
 export const TESTS_KEPT = 10;
+export const STUDIED_DAYS_KEPT = 60; // 📚 Phase 3: per-deck study days (calendar ✓ on study blocks)
 export const DEFAULT_NEW_PER_DAY = 20;
 export const DEFAULT_REVIEWS_PER_DAY = 200;
 
@@ -80,6 +81,10 @@ export interface Deck {
   // Later phases (kept now so the data model doesn't change): calendar 📝 Test event + automations.
   calendar_event_id: string | null;
   automation_ids: string[];
+  // 📚 Phase 3: the time zone the linked 📝 event's date was read in, and the days (YYYY-MM-DD, user's zone) this deck
+  // was studied on — the last STUDIED_DAYS_KEPT — so a calendar study block can show ✓ without reading anything else.
+  exam_tz?: string;
+  studied_days?: string[];
   stats: DeckStats; // cached counts, refreshed whenever cards change or a session is saved
 }
 export interface DeckStats {
@@ -712,6 +717,10 @@ export function trimDays(days: Record<string, DayStat>): Record<string, DayStat>
   for (const k of keep) out[k] = days[k];
   return out;
 }
+/** 📚 Phase 3: adds today to a deck's studied days (sorted, last STUDIED_DAYS_KEPT). */
+export function addStudiedDay(list: string[] | undefined, day: string): string[] {
+  return [...new Set([...(list || []), day])].filter(isYmd).sort().slice(-STUDIED_DAYS_KEPT);
+}
 export function examCountdown(exam: string, today: string): number | null {
   if (!isYmd(exam)) return null;
   const n = daysBetween(today, exam);
@@ -909,6 +918,8 @@ export function readDeck(id: string, x: any): Deck {
     match_best: Number(x?.match_best) || 0,
     calendar_event_id: x?.calendar_event_id ? String(x.calendar_event_id) : null,
     automation_ids: Array.isArray(x?.automation_ids) ? x.automation_ids.map(String) : [],
+    exam_tz: isTz(x?.exam_tz) ? x.exam_tz : "",
+    studied_days: Array.isArray(x?.studied_days) ? x.studied_days.filter(isYmd).slice(-STUDIED_DAYS_KEPT) : [],
     stats: {
       new: Number(st.new) || 0,
       learning: Number(st.learning) || 0,

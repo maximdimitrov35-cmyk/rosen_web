@@ -30,7 +30,7 @@ export interface GuestPermissions {
 }
 export type Visibility = "default" | "public" | "private";
 export type ShowAs = "busy" | "free";
-export type EventType = "event" | "focus" | "ooo" | "working";
+export type EventType = "event" | "focus" | "ooo" | "working" | "exam"; // 📚 Phase 3: "exam" = 📝 Test / Exam
 
 export const CAL_LIMITS = {
   guests: 20, // Google allows far more; Rosen's shared Gmail sender does not (see worker/calendar.ts mail caps)

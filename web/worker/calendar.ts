@@ -17,6 +17,7 @@
 // Hitting a cap never blocks saving the event — the reply just says the mail didn't go out.
 import { Firestore, serverTime, toFields, type Doc, type Env } from "./firestore";
 import { createEvent, deleteAllEvents, deleteEvent, eventOut, listEvents, updateEvent, COLORS } from "./planner";
+import { syncExamAfterDelete, syncExamAfterUpdate } from "./studyplan"; // 📚 Phase 3: 📝 Test ↔ deck exam date
 import { findUserByEmail } from "./accounts";
 import { sendMailHtml } from "./mail";
 import { appUrl } from "./automail";
@@ -555,6 +556,8 @@ export async function updateCalendarEvent(
       };
   }
   await syncReminders(db, owner, ev, lang).catch(() => {});
+  // 📚 Phase 3: a linked 📝 Test that moved moves its deck's exam date (or unlinks when it stops being a 📝 Test).
+  await syncExamAfterUpdate(db, owner.uid, ev).catch((e) => console.error("exam sync failed", String(e).slice(0, 200)));
   return { ok: true, data: { ...ev, role: "organizer" }, mail };
 }
 
@@ -572,6 +575,8 @@ export async function deleteCalendarEvent(
   await deleteEvent(db, owner.uid, id);
   await db.commit([{ delete: db.docName(`${INVITES}/${inviteIdOf(owner.uid, id)}`) }]).catch(() => {});
   await deleteReminderDocs(db, owner.uid, id).catch(() => {});
+  // 📚 Phase 3: deleting a linked 📝 Test clears its deck's exam date.
+  if (doc?.data.study_deck_id) await syncExamAfterDelete(db, owner.uid, id, doc.data.study_deck_id).catch(() => {});
   if (sendUpdates && ev?.guests?.length) {
     const mail = await sendGuestMail(db, env, owner, ev, "cancel", ev.guests, lang, mailer);
     return { mail };
@@ -600,6 +605,8 @@ export function guestView(ev: any, invite: Doc, uid: string) {
   const seeGuests = ev.guest_permissions?.see_guests !== false;
   return {
     ...ev,
+    study_deck_id: null, // 📚 the organizer's own deck / plan ids stay theirs
+    study_plan_id: null,
     guests: seeGuests ? guests : me ? [me] : [],
     role: "guest" as const,
     invite_id: invite.id,
@@ -1042,11 +1049,11 @@ export async function sharedEvents(db: Firestore, user: CalUser) {
       ? (await db.query(`users/${ownerUid}`, "calendar_events", { limit: 500 }).catch(() => [] as Doc[])).filter((d) => !d.data.calendar_id)
       : [];
     for (const doc of [...events, ...legacy]) {
-      const ev = eventOut(doc);
+      const ev = { ...eventOut(doc), study_deck_id: null, study_plan_id: null }; // 📚 deck / plan ids stay the owner's
       const busyOnly = me.perm === "freebusy" || ev.visibility === "private";
       out.push({
         ...(busyOnly
-          ? { ...ev, title: "Busy", location: "", notes: "", meeting_url: "", guests: [], attachments: [], reminders: [] }
+          ? { ...ev, title: "Busy", location: "", notes: "", meeting_url: "", guests: [], attachments: [], reminders: [], event_type: ev.event_type === "exam" ? "event" : ev.event_type }
           : ev),
         calendar_id: share.id, // visibility filtering on the client is per share
         role: "shared",

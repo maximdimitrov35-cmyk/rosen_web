@@ -309,6 +309,17 @@ export default function ChatApp({
     window.addEventListener("rosen:open-memory", open);
     return () => window.removeEventListener("rosen:open-memory", open);
   }, [isGuest]);
+  // 📚 Study Hub Phase 3: "▶️ Study now" on a calendar study block / 📝 Test opens the deck in the Study Hub.
+  useEffect(() => {
+    const open = () => {
+      if (isGuest) return;
+      setView("study");
+      setSidebarOpen(false);
+      setMenuFor(null);
+    };
+    window.addEventListener("rosen:open-study", open);
+    return () => window.removeEventListener("rosen:open-study", open);
+  }, [isGuest]);
   const fileRef = useRef<HTMLInputElement>(null);
   // First-time guide: signed in → once per account (server remembers), guests → once per browser.
   const [guideOpen, setGuideOpen] = useState(() => (guest ? !guestGuideSeen() : me.guideSeen === false));

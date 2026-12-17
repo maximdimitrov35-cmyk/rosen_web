@@ -182,6 +182,7 @@ const calendar: Shape<typeof en> = {
   typeFocus: "🎯 Време за концентрация",
   typeOoo: "🌴 Извън офиса",
   typeWorking: "🏠 Място на работа",
+  typeExam: "📝 Тест / Изпит",
   meetingLink: "🎥 Връзка за среща (Meet, Zoom…)",
   joinMeeting: "🎥 Влез в срещата",
   timeZone: "Часова зона",

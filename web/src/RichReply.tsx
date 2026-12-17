@@ -20,6 +20,7 @@ import {
 } from "./blocks";
 import { dateLocale, useT } from "./i18n";
 import { FlashcardsView } from "./StudyMakeCards";
+import { StudyPlanCard } from "./StudyPlanner"; // 📚 Phase 3
 import { READ_NOTE_CHIP_RE } from "./studygen";
 import { addEvent, addTask, atTime, fmtDay, fmtTime, makeDeadline, parseYmd } from "./planner";
 
@@ -108,6 +109,8 @@ function BlockView({ block, value, onChange, canPlan }: { block: Block; value?: 
       return <EventButton b={block} added={value === "added"} onAdded={() => onChange("added")} canPlan={canPlan} />;
     case "flashcards":
       return <Flashcards b={block} saved={value === "added"} onSaved={() => onChange("added")} canSave={canPlan} />;
+    case "studyplan":
+      return <StudyPlanCard b={block} added={value === "added"} onAdded={() => onChange("added")} canPlan={canPlan} />;
   }
 }
 

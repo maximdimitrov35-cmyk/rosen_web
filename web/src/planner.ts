@@ -55,6 +55,9 @@ export interface CalEvent {
   exception_date?: string | null;
   organizer_email?: string;
   organizer_name?: string;
+  // 📚 Study Hub Phase 3 (set by the server only): the deck a 📝 Test is linked to / the plan a study block belongs to.
+  study_deck_id?: string | null;
+  study_plan_id?: string | null;
   // Filled in by the server for events someone else invited you to (never stored on your copy — there is no copy).
   role?: "organizer" | "guest" | "shared";
   invite_id?: string;

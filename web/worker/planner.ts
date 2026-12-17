@@ -20,6 +20,8 @@ import {
 export const PRIORITIES = ["none", "low", "medium", "high"] as const;
 export const COLORS = ["pink", "purple", "blue", "green", "yellow", "orange", "red", "gray"] as const;
 export const REPEATS = ["none", "daily", "weekly", "monthly", "yearly"] as const;
+/** Non-default event types (📚 Phase 3 added "exam" = 📝 Test / Exam). Anything else is a normal "event". */
+export const EVENT_TYPES: string[] = ["focus", "ooo", "working", "exam"];
 type Result = { ok: true; data: any } | { ok: false; status: number; message: string };
 const bad = (message: string, status = 400): Result => ({ ok: false, status, message });
 
@@ -134,7 +136,11 @@ export function eventOut(d: Doc) {
     // Google-Calendar extras (15 Dec 2026); old events get Google's defaults.
     visibility: ["public", "private"].includes(d.data.visibility) ? d.data.visibility : "default",
     show_as: d.data.show_as === "free" ? "free" : "busy",
-    event_type: ["focus", "ooo", "working"].includes(d.data.event_type) ? d.data.event_type : "event",
+    event_type: EVENT_TYPES.includes(d.data.event_type) ? d.data.event_type : "event",
+    // 📚 Study Hub Phase 3 (server-only fields, never taken from the browser): the deck a 📝 Test is linked to,
+    // and the study plan a "📚 Study: <deck>" focus block belongs to.
+    study_deck_id: typeof d.data.study_deck_id === "string" && d.data.study_deck_id ? d.data.study_deck_id : null,
+    study_plan_id: typeof d.data.study_plan_id === "string" && d.data.study_plan_id ? d.data.study_plan_id : null,
     meeting_url: safeHttpUrl(d.data.meeting_url),
     timezone: validTz(d.data.timezone),
     calendar_id: typeof d.data.calendar_id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(d.data.calendar_id) ? d.data.calendar_id : "primary",
@@ -156,7 +162,7 @@ export async function listEvents(db: Firestore, uid: string) {
   return docs.map(eventOut);
 }
 
-function eventFields(body: Record<string, any>, prev?: Record<string, any>): Record<string, any> | string {
+export function eventFields(body: Record<string, any>, prev?: Record<string, any>): Record<string, any> | string {
   const title = clean(body.title, 120);
   if (!title) return "Give the event a title.";
   const color = String(body.color || "pink");
@@ -192,7 +198,7 @@ function eventFields(body: Record<string, any>, prev?: Record<string, any>): Rec
   const pick = (key: string, cleanFn: (v: unknown) => any) => (key in body ? cleanFn(body[key]) : prev?.[key]);
   f.visibility = ["public", "private"].includes(body.visibility) ? body.visibility : "visibility" in body || !prev ? "default" : prev.visibility || "default";
   f.show_as = body.show_as === "free" ? "free" : "show_as" in body || !prev ? "busy" : prev.show_as || "busy";
-  f.event_type = ["focus", "ooo", "working"].includes(body.event_type) ? body.event_type : "event_type" in body || !prev ? "event" : prev.event_type || "event";
+  f.event_type = EVENT_TYPES.includes(body.event_type) ? body.event_type : "event_type" in body || !prev ? "event" : prev.event_type || "event";
   if (f.event_type === "focus") f.show_as = "busy"; // Google: focus time always shows as busy
   if (f.event_type === "working" && !("show_as" in body)) f.show_as = "free";
   const meeting = "meeting_url" in body ? String(body.meeting_url || "").trim() : String(prev?.meeting_url || "");

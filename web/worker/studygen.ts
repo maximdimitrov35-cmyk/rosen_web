@@ -244,7 +244,8 @@ export function studySummary(decks: Deck[], now: number, tz?: string): string {
   return (
     "STUDY HUB (the user's flashcard decks in Rosen's 📚 Study Hub; counts only, you can't see the cards):\n" +
     text +
-    '\nIf they want to practise a deck, tell them to say "quiz me on <deck name>" or open 📚 Study Hub. You can make new cards with a FLASHCARDS block.'
+    '\nIf they want to practise a deck, tell them to say "quiz me on <deck name>" or open 📚 Study Hub. You can make new cards with a FLASHCARDS block.' +
+    ' For a study plan before an exam, tell them to say "make a study plan for <deck name>" (the app plans it in their free calendar time).'
   );
 }
 export async function studyContextFor(db: Firestore, uid: string, message: string, tz?: string, now = Date.now()): Promise<string> {

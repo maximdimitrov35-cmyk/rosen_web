@@ -16,8 +16,10 @@
 // Limits (src/study.ts): Free 10 decks / 1,000 cards, Pro 50 / 10,000. Losing Pro never deletes anything:
 // studying, editing and deleting keep working; only creating decks / adding cards over the limit is blocked.
 import { Firestore, serverTime, toFields, type Doc } from "./firestore";
+import { clearEventLinkForDeck } from "./studyplan"; // 📚 Phase 3
 import {
   ADD_BATCH_MAX,
+  addStudiedDay,
   SCHEDULED_MODES,
   TESTS_KEPT,
   applyResults,
@@ -167,6 +169,9 @@ export async function handleStudy(db: Firestore, uid: string, method: string, pa
     return retrying(async () => {
       const d = await loadDeck(db, uid, deckId);
       if (!d) return no("That deck no longer exists.", 404);
+      // 📚 Phase 3: a deck linked to a 📝 Test event takes its exam date from the event (move the event, or unlink first).
+      if (d.deck.calendar_event_id && "exam_date" in c.value && c.value.exam_date !== d.deck.exam_date)
+        return no("This deck's exam date comes from its 📝 calendar event — move the event, or unlink it first.", 409, { linked: true });
       const deck = { ...d.deck, ...c.value };
       await db.commit([deckWrite(db, uid, d.doc, deck)]);
       return ok({ deck });
@@ -186,6 +191,8 @@ export async function handleStudy(db: Firestore, uid: string, method: string, pa
         { delete: db.docName(deckPath(uid, deckId)), currentDocument: { updateTime: d.doc.updateTime } },
         metaWrite(db, uid, mdoc, meta),
       ]);
+      // 📚 Phase 3: the 📝 event stays, but forgets this deck.
+      await clearEventLinkForDeck(db, uid, d.deck.calendar_event_id, deckId).catch(() => {});
       return ok({ ok: true });
     });
   }
@@ -301,7 +308,8 @@ export async function handleStudy(db: Firestore, uid: string, method: string, pa
       const stat = { ...emptyDay(), ...(meta.days[day] || {}) };
       stat.studied++;
       stat.seconds += s.seconds;
-      let deck: Deck = { ...d.deck };
+      // 📚 Phase 3: any session counts as "studied today" for this deck (✓ on its calendar study blocks).
+      let deck: Deck = { ...d.deck, studied_days: addStudiedDay(d.deck.studied_days, day) };
       const writes: any[] = [];
       if (SCHEDULED_MODES.includes(s.mode) && s.results.length) {
         const chunks = await loadChunks(db, uid, d.deck);

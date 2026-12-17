@@ -183,6 +183,7 @@ const calendar = {
   typeFocus: "🎯 Focus time",
   typeOoo: "🌴 Out of office",
   typeWorking: "🏠 Working location",
+  typeExam: "📝 Test / Exam",
   meetingLink: "🎥 Meeting link (Meet, Zoom…)",
   joinMeeting: "🎥 Join meeting",
   timeZone: "Time zone",
