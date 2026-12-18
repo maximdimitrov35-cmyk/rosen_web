@@ -1761,3 +1761,41 @@ html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14
 .cal-feed p { margin: 0; }
 .cal-feed-warn { color: var(--warning, #b45309); }
 .cal-feed-url { width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; word-break: break-all; }
+
+/* ── 18 Dec 2026 sidebar re-compaction ───────────────────────────────────────────────
+   Main destinations = tile grid (3 per row on the 280px sidebar, wraps by itself as tiles are added);
+   Update Log / Guide / What's New / Quick Links / Moderation = one row of icon chips. */
+.nav-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 6px; }
+.nav-tile {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-width: 0; min-height: 54px; padding: 7px 4px 6px; border-radius: 12px;
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--text); font: inherit; cursor: pointer;
+  transition: transform .08s, background .15s, border-color .15s;
+}
+.nav-tile:hover { border-color: var(--line-hover); background: var(--fill-hover); }
+.nav-tile:active { transform: scale(.97); }
+.nav-tile:focus-visible, .info-chip:focus-visible, .projects-toggle:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }
+.nav-tile.on { border-color: var(--accent); background: rgba(244,114,182,.12); }
+.nav-tile-ico { font-size: 18px; line-height: 1; }
+.nav-tile-label {
+  font-size: 11.5px; line-height: 1.15; text-align: center; max-width: 100%;
+  overflow-wrap: anywhere; hyphens: auto;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.info-chips { display: flex; gap: 6px; }
+.info-chip {
+  flex: 1 1 0; min-width: 0; height: 32px; display: flex; align-items: center; justify-content: center;
+  border-radius: 10px; background: transparent; border: 1px solid rgba(var(--tint),0.08); color: var(--text);
+  font-size: 15px; line-height: 1; cursor: pointer; transition: background .15s, border-color .15s;
+}
+.info-chip:hover { border-color: rgba(167,139,250,0.4); background: var(--fill-hover); }
+.info-chip.on { border-color: var(--accent); background: rgba(244,114,182,.12); }
+.sidebar .info-chip, .sidebar .info-chip.admin-btn { margin-top: 0; }
+.info-chip.admin-btn.on { border-color: var(--accent-2); background: rgba(167,139,250,.12); }
+.sidebar .quick-links { margin: -2px 0 0; padding: 4px 0; border-top: none; border-bottom: 1px solid rgba(var(--tint),0.06); }
+.projects-toggle { display: flex; justify-content: space-between; align-items: center; width: 100%; background: none; border: none; color: var(--muted); font: inherit; font-size: 11px; text-align: left; cursor: pointer; border-radius: 8px; }
+.projects-toggle .chev { color: var(--muted); font-size: 12px; padding-right: 6px; }
+@media (max-width: 768px) {
+  .nav-tile { min-height: 58px; }
+  .info-chip { height: 38px; } /* comfortable finger targets on phones */
+}

@@ -41,6 +41,8 @@ const chat: Shape<typeof en> = {
   calendar: "📅 Календар",
   vault: "💰 Финанси и бележки",
   quickLinks: "🔗 Бързи връзки",
+  navLabel: "Основно меню",
+  infoLabel: "Помощ и информация",
   bugReport: "🌐 Докладвай бъг в Росен",
   privacy: "🔏 Политика за поверителност",
   refundTerms: "📄 Възстановяване на плащания и условия",

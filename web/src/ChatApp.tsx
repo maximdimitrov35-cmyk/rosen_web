@@ -122,6 +122,11 @@ interface Message {
 }
 
 
+/** "📚 Study Hub" → { icon: "📚", text: "Study Hub" }. Sidebar tiles/chips reuse the existing labels in every language. */
+export function splitIcon(label: string): { icon: string; text: string } {
+  const m = label.match(/^((?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\uFE0F|\u20E3|[\u{1F3FB}-\u{1F3FF}])*(?:\u200D\p{Extended_Pictographic}\uFE0F?)*)\s*/u);
+  return m ? { icon: m[1], text: label.slice(m[0].length) } : { icon: "•", text: label };
+}
 const VOICE_MAX_SECONDS = 120;
 const VOICE_MAX_BYTES = 10 * 1024 * 1024;
 const canRecord = () =>
@@ -1406,6 +1411,23 @@ export default function ChatApp({
   };
   const shownChats = [...chats].sort(pinnedFirst).filter(matchesQuery);
 
+  // 18 Dec 2026 sidebar: one entry per destination. A new feature (🖼️ Canvas, 🎙️ Voice…) is one more line here.
+  const goTo = (v: typeof view) => { setView(v); setSidebarOpen(false); setMenuFor(null); };
+  const navTiles: { view: typeof view; label: string; cls: string; show: boolean }[] = [
+    { view: "tasks", label: t("chat.tasks"), cls: "tasks-btn", show: !isGuest },
+    { view: "calendar", label: t("chat.calendar"), cls: "cal-btn", show: !isGuest },
+    { view: "study", label: t("study.nav"), cls: "study-btn", show: true },
+    { view: "vault", label: t("chat.vault"), cls: "vault-btn", show: !isGuest },
+    { view: "automations", label: t("automations.nav"), cls: "auto-btn", show: !isGuest },
+  ];
+  const infoChips: { key: string; label: string; cls: string; show: boolean; on?: boolean; expanded?: boolean; onClick: () => void }[] = [
+    { key: "updates", label: t("chat.updateLog"), cls: "updlog-btn", show: true, on: view === "updates", onClick: () => goTo("updates") },
+    { key: "guide", label: t("chat.guide"), cls: "guide-btn", show: true, onClick: () => { setGuideOpen(true); setSidebarOpen(false); setMenuFor(null); } },
+    { key: "changelog", label: t("changelog.sidebar"), cls: "changelog-btn", show: true, onClick: () => { setChangelogOpen(true); setSidebarOpen(false); setMenuFor(null); } },
+    { key: "links", label: t("chat.quickLinks"), cls: "quick-toggle", show: true, on: linksOpen, expanded: linksOpen, onClick: () => setLinksOpen((o) => !o) },
+    { key: "admin", label: t("chat.moderation"), cls: "admin-btn", show: Boolean(me.isAdmin && !isGuest), on: view === "admin", onClick: () => goTo("admin") },
+  ];
+
   const firstName = (me.name || me.email).split(/[ @]/)[0];
   const initials = (me.name || me.email).split(/[ @.]/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join("");
 
@@ -1420,85 +1442,54 @@ export default function ChatApp({
         <button className="btn new-chat" onClick={newChat}>
           <span className="plus">＋</span> {t("chat.newChat")}
         </button>
-        {!isGuest && (
-          <div className="nav-row">
-            <button
-              className={`btn new-chat nav-btn ${view === "tasks" ? "on" : ""}`}
-              onClick={() => { setView("tasks"); setSidebarOpen(false); setMenuFor(null); }}
-            >
-              {t("chat.tasks")}
-            </button>
-            <button
-              className={`btn new-chat nav-btn ${view === "calendar" ? "on" : ""}`}
-              onClick={() => { setView("calendar"); setSidebarOpen(false); setMenuFor(null); }}
-            >
-              {t("chat.calendar")}
-            </button>
-          </div>
-        )}
-        <button
-          className={`btn new-chat nav-btn updlog-btn study-btn ${view === "study" ? "on" : ""}`}
-          onClick={() => { setView("study"); setSidebarOpen(false); setMenuFor(null); }}
-        >
-          {t("study.nav")}
-        </button>
-        {!isGuest && (
-          <button
-            className={`btn new-chat nav-btn updlog-btn vault-btn ${view === "vault" ? "on" : ""}`}
-            onClick={() => { setView("vault"); setSidebarOpen(false); setMenuFor(null); }}
-          >
-            {t("chat.vault")}
-          </button>
-        )}
-        {!isGuest && (
-          <button
-            className={`btn new-chat nav-btn updlog-btn auto-btn ${view === "automations" ? "on" : ""}`}
-            onClick={() => { setView("automations"); setSidebarOpen(false); setMenuFor(null); }}
-          >
-            {t("automations.nav")}
-          </button>
-        )}
+        {/* 18 Dec 2026 sidebar re-compaction: main destinations are a tile grid (add a feature = add one line to
+            navTiles), and the info buttons are one row of icon chips, so the chat list keeps its room. */}
+        <nav className="nav-tiles" aria-label={t("chat.navLabel")}>
+          {navTiles.filter((n) => n.show).map((n) => {
+            const { icon, text } = splitIcon(n.label);
+            return (
+              <button
+                key={n.view}
+                type="button"
+                className={`nav-tile ${n.cls} ${view === n.view ? "on" : ""}`}
+                aria-current={view === n.view ? "page" : undefined}
+                title={text}
+                onClick={() => goTo(n.view)}
+              >
+                <span className="nav-tile-ico" aria-hidden="true">{icon}</span> <span className="nav-tile-label">{text}</span>
+              </button>
+            );
+          })}
+        </nav>
         {!isGuest && (
           <ProjectsSection projects={projects} pro={pro} activeProjectId={view === "project" ? projectId : null} onOpen={openProject} onCreate={createProject} />
         )}
-        <div className="quick-links">
-          <button className="quick-toggle" onClick={() => setLinksOpen((o) => !o)} aria-expanded={linksOpen}>
-            <span>{t("chat.quickLinks")}</span>
-            <span className="chev">{linksOpen ? "▾" : "▸"}</span>
-          </button>
-          {linksOpen && (
+        <div className="info-chips" role="group" aria-label={t("chat.infoLabel")}>
+          {infoChips.filter((c) => c.show).map((c) => {
+            const { icon, text } = splitIcon(c.label);
+            return (
+              <button
+                key={c.key}
+                type="button"
+                className={`info-chip ${c.cls} ${c.on ? "on" : ""}`}
+                aria-label={text}
+                title={text}
+                aria-expanded={c.expanded}
+                onClick={c.onClick}
+              >
+                <span aria-hidden="true">{icon}</span>
+              </button>
+            );
+          })}
+        </div>
+        {linksOpen && (
+          <div className="quick-links">
             <div className="quick-list">
               {QUICK_LINKS.map(([label, url]) => (
                 <a key={url} href={url} target="_blank" rel="noopener noreferrer">{t(label)}</a>
               ))}
             </div>
-          )}
-        </div>
-        <button
-          className={`btn new-chat nav-btn updlog-btn ${view === "updates" ? "on" : ""}`}
-          onClick={() => { setView("updates"); setSidebarOpen(false); setMenuFor(null); }}
-        >
-          {t("chat.updateLog")}
-        </button>
-        <button
-          className="btn new-chat nav-btn updlog-btn guide-btn"
-          onClick={() => { setGuideOpen(true); setSidebarOpen(false); setMenuFor(null); }}
-        >
-          {t("chat.guide")}
-        </button>
-        <button
-          className="btn new-chat nav-btn updlog-btn guide-btn changelog-btn"
-          onClick={() => { setChangelogOpen(true); setSidebarOpen(false); setMenuFor(null); }}
-        >
-          {t("changelog.sidebar")}
-        </button>
-        {me.isAdmin && !isGuest && (
-          <button
-            className={`btn new-chat nav-btn updlog-btn admin-btn ${view === "admin" ? "on" : ""}`}
-            onClick={() => { setView("admin"); setSidebarOpen(false); setMenuFor(null); }}
-          >
-            {t("chat.moderation")}
-          </button>
+          </div>
         )}
         {isGuest ? (
           <div className="guest-box">

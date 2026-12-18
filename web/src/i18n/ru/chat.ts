@@ -53,6 +53,8 @@ const chat: Shape<typeof en> = {
   calendar: "📅 Календарь",
   vault: "💰 Финансы и заметки",
   quickLinks: "🔗 Быстрые ссылки",
+  navLabel: "Главное меню",
+  infoLabel: "Помощь и информация",
   bugReport: "🌐 Сообщить об ошибке",
   privacy: "🔏 Политика конфиденциальности",
   refundTerms: "📄 Возвраты и условия",

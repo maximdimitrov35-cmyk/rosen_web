@@ -46,6 +46,8 @@ const chat = {
   calendar: "📅 Calendar",
   vault: "💰 Finances & Notes",
   quickLinks: "🔗 Quick Links",
+  navLabel: "Main menu",
+  infoLabel: "Help & info",
   bugReport: "🌐 Rosen Bug Report Tool",
   privacy: "🔏 Rosen Privacy Policy",
   refundTerms: "📄 Refund Policy & Terms",

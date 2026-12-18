@@ -26,6 +26,23 @@ export function ProjectsSection({
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // 18 Dec 2026 sidebar re-compaction: the project list folds away (remembered per browser); the open project stays visible.
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem("rosen_projects_open") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggle = () =>
+    setOpen((o) => {
+      try {
+        localStorage.setItem("rosen_projects_open", o ? "0" : "1");
+      } catch {
+        /* storage blocked */
+      }
+      return !o;
+    });
 
   async function create() {
     if (!name.trim() || busy) return;
@@ -52,18 +69,19 @@ export function ProjectsSection({
 
   return (
     <div className="projects-box">
-      <div className="section-label">
-        {t("projects.section")} <span className="count" translate="no">{`${projects.length}/${PROJECT_LIMITS.projects}`}</span>
-      </div>
-      {!pro && <p className="muted small pad pro-note">{t("projects.readOnlyShort")}</p>}
+      <button type="button" className="section-label projects-toggle" aria-expanded={open} onClick={toggle}>
+        <span>{t("projects.section")} <span className="count" translate="no">{`${projects.length}/${PROJECT_LIMITS.projects}`}</span></span>
+        <span className="chev" aria-hidden="true">{open ? "▾" : "▸"}</span>
+      </button>
+      {open && !pro && <p className="muted small pad pro-note">{t("projects.readOnlyShort")}</p>}
       <div className="project-list">
-        {projects.map((p) => (
+        {projects.filter((p) => open || p.id === activeProjectId).map((p) => (
           <button key={p.id} type="button" className={`project-row ${p.id === activeProjectId ? "on" : ""}`} onClick={() => onOpen(p.id)} title={p.name}>
             <span aria-hidden="true">{p.emoji}</span> <span className="project-row-name">{p.name}</span>
           </button>
         ))}
       </div>
-      {pro && projects.length < PROJECT_LIMITS.projects && (
+      {open && pro && projects.length < PROJECT_LIMITS.projects && (
         adding ? (
           <div className="project-new">
             <input
