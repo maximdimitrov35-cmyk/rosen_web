@@ -5,7 +5,7 @@
 //   1. Add the new entry at the TOP of src/changelog/en.ts (version = CHANGELOG_VERSION + 1).
 //   2. Add the same entry to bg.ts / fr.ts / ru.ts (a missing translation shows the English entry).
 //   3. Bump CHANGELOG_VERSION here AND in worker/index.ts, then push. The push is the release.
-export const CHANGELOG_VERSION = 1; // 1 = 12 Dec 2026 (read aloud, auto-search, speed + QoL, + menu, automations, fixes)
+export const CHANGELOG_VERSION = 2; // 2 = Study Hub + Share chats (released 18 Dec 2026); 1 = 12 Dec 2026 (read aloud, auto-search, speed + QoL, + menu, automations, fixes)
 export const GUEST_CHANGELOG_KEY = `rosen_changelog_seen_v${CHANGELOG_VERSION}`;
 /** Guests who saw any earlier guide in this browser aren't brand-new visitors. */
 const OLD_GUEST_GUIDE_KEYS = ["rosen_guide_seen_v1"];
