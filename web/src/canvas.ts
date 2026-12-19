@@ -1,3 +1,4 @@
+import { cleanSketchContent } from "./sketch";
 // 🖼️ Rosen Canvas (Phase 1) — shared by the browser and the Worker. Pure code: no React, no DOM, no network.
 //
 // A Canvas is one document (📝 Markdown) or one piece of code (💻) that sits next to the chat. Rosen changes it with
@@ -9,17 +10,22 @@
 //   users/{uid}/canvases/{id}/versions/{v} { content, title, reason, chars, created_at }   (last N kept, N by plan)
 // Canvas never reads Notes or Finances. "Save to Notes" writes a NORMAL note only when the user taps it.
 
-export type CanvasKind = "doc" | "code";
-export const isCanvasKind = (v: unknown): v is CanvasKind => v === "doc" || v === "code";
+// 🎨 Phase 4 adds "sketch": a drawing board saved as vector strokes (see src/sketch.ts). Rosen never writes sketches.
+export type CanvasKind = "doc" | "code" | "sketch";
+export const isCanvasKind = (v: unknown): v is CanvasKind => v === "doc" || v === "code" || v === "sketch";
+/** Kinds Rosen can create or edit through a [[ROSEN_CANVAS]] block (text only). */
+export type TextCanvasKind = "doc" | "code";
 
 export interface CanvasLimits {
   canvases: number; // how many a user can have
   chars: number; // characters in one canvas
   versions: number; // saved versions kept per canvas
+  sketchBytes: number; // 🎨 size of one sketch (its saved JSON), always under CANVAS_MAX_BYTES
 }
 // Max hasn't picked final numbers yet (19 Dec 2026): these are the plan's defaults ("Free small caps, Pro more").
-export const CANVAS_FREE: CanvasLimits = { canvases: 5, chars: 20_000, versions: 5 };
-export const CANVAS_PRO: CanvasLimits = { canvases: 50, chars: 100_000, versions: 30 };
+// Sketches count toward the same canvas number. A normal page of handwriting is roughly 20–80 KB of strokes.
+export const CANVAS_FREE: CanvasLimits = { canvases: 5, chars: 20_000, versions: 5, sketchBytes: 250_000 };
+export const CANVAS_PRO: CanvasLimits = { canvases: 50, chars: 100_000, versions: 30, sketchBytes: 850_000 };
 export const canvasLimitsFor = (pro: boolean): CanvasLimits => (pro ? CANVAS_PRO : CANVAS_FREE);
 /** Hard ceiling for one Firestore doc (1 MiB): content is also checked in bytes. */
 export const CANVAS_MAX_BYTES = 900_000;
@@ -87,8 +93,13 @@ export interface CanvasFields {
 }
 
 /** Checks a new canvas (POST). `maxChars` comes from the user's plan. */
-export function cleanCanvasInput(body: any, maxChars: number): CleanResult<CanvasFields> {
+export function cleanCanvasInput(body: any, maxChars: number, maxSketchBytes: number = CANVAS_FREE.sketchBytes): CleanResult<CanvasFields> {
   const kind: CanvasKind = isCanvasKind(body?.kind) ? body.kind : "doc";
+  if (kind === "sketch") {
+    const sk = cleanSketchContent(body?.content, Math.min(maxSketchBytes, CANVAS_MAX_BYTES));
+    if (!sk.ok) return { ok: false, code: sk.code === "too_big" ? "too_long" : "bad", message: sk.message };
+    return { ok: true, value: { title: cleanTitle(body?.title) || "Untitled sketch", kind, lang: "", content: sk.json } };
+  }
   const content = cleanContent(body?.content);
   const title = cleanTitle(body?.title) || guessTitle(content, kind);
   if (chars(content) > maxChars) return { ok: false, code: "too_long", message: `A Canvas can hold up to ${maxChars.toLocaleString("en-US")} characters.` };
@@ -98,13 +109,14 @@ export function cleanCanvasInput(body: any, maxChars: number): CleanResult<Canva
 
 /** A title from the first heading / line when none was given. */
 export function guessTitle(content: string, kind: CanvasKind): string {
+  if (kind === "sketch") return "Untitled sketch";
   const first = content.split("\n").map((l) => l.trim()).find(Boolean) || "";
   const t = first.replace(/^#{1,6}\s+/, "").replace(/^(\/\/|#|--|\/\*+|\*)\s*/, "").replace(/[*_`]/g, "").trim();
   return cleanTitle(t).slice(0, 60) || (kind === "code" ? "Untitled code" : "Untitled document");
 }
 
 /** File name for ⬇️ Export: "Cells study guide.md", "bubble sort.py". */
-export function exportName(title: string, kind: CanvasKind, lang: string, as: "md" | "txt" | "code" = kind === "code" ? "code" : "md"): string {
+export function exportName(title: string, kind: CanvasKind, lang: string, as: "md" | "txt" | "code" | "png" = kind === "code" ? "code" : kind === "sketch" ? "png" : "md"): string {
   const base = (cleanTitle(title) || "canvas").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) || "canvas";
   const ext = as === "code" ? LANG_EXT[cleanLang(lang)] || "txt" : as;
   return `${base}.${ext}`;
@@ -254,7 +266,7 @@ export interface CanvasBlockData {
   action: "create" | "edit" | "rewrite";
   canvasId: string; // "" when Rosen didn't say which (= the open one)
   title: string;
-  docKind: CanvasKind; // 📝 doc or 💻 code ("kind" is the block kind)
+  docKind: TextCanvasKind; // 📝 doc or 💻 code ("kind" is the block kind); Rosen never writes sketches
   lang: string;
   summary: string;
   content: string; // create / rewrite
@@ -295,7 +307,7 @@ export function parseCanvasBlock(inner: string): CanvasBlockData | null {
   if (action === "edit" && !edits.length) action = content ? "rewrite" : action;
   if ((action === "create" || action === "rewrite") && !content) return null;
   if (action === "edit" && !edits.length) return null;
-  const kind: CanvasKind = isCanvasKind(head.kind) ? head.kind : head.lang || head.language ? "code" : "doc";
+  const kind: TextCanvasKind = head.kind === "code" || head.kind === "doc" ? head.kind : head.lang || head.language ? "code" : "doc";
   const id = String(head.canvas ?? head.canvas_id ?? head.id ?? "");
   return {
     action,

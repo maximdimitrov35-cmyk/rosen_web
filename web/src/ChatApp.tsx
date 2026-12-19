@@ -63,6 +63,10 @@ import { parseReply } from "./blocks";
 import { CanvasBusContext, useCanvasController } from "./canvasBus"; // 🖼️ Canvas Phase 1
 import { canvasLimitsFor, guessTitle } from "./canvas";
 import { VoiceLoop, type SendResult } from "./voiceLoop"; // 🎙️ hands-free voice (Canvas plan Phase 2)
+import { VOICE_APPLIED, canvasBlocksIn, matchVoiceCommand, readBackText, spokenLine, type VoiceCommand } from "./voiceCanvas"; // 🎙️🖼️ Phase 3
+import { asksAboutSketch } from "./sketch"; // 🎨 Phase 4
+import { isSketchFile, sketchUpload } from "./sketchImage";
+import { setPendingMakeText } from "./studyHandoff";
 import { cancelVoiceSpeech, createCapture, speakVoiceReply, unlockVoiceAudio, voiceSupported } from "./voiceRuntime";
 import { HandsFreeButton, VoiceBar } from "./VoiceBar";
 const CanvasPanel = lazy(() => import("./CanvasPanel"));
@@ -453,10 +457,22 @@ export default function ChatApp({
   }, []);
 
   // 🖼️ Canvas Phase 1: while the Canvas panel is open, its text (or outline + selection, if long) goes with the message.
-  async function liveInfo(content: string, files: Upload[]): Promise<LiveInfo> {
+  async function liveInfo(content: string, files: Upload[], voice = false): Promise<LiveInfo> {
     const base = await liveInfoBase(content, files);
     const cv = view === "chat" ? canvas.contextForSend() : null;
-    return cv ? { ...base, canvas: cv } : base;
+    const out = cv ? { ...base, canvas: cv } : base;
+    return voice ? { ...out, voice: true } : out;
+  }
+  /** 🎨 Phase 4: with a Sketch open, a message that asks about it ("what's wrong with my drawing?") takes a picture of it
+   *  along (same path and limits as any attached screenshot). Nothing is sent when the question isn't about the sketch. */
+  function withSketch(content: string, files: Upload[], force = false): Upload[] {
+    const d = canvas.doc;
+    if (isGuest || view !== "chat" || !canvas.panelOpen || d?.kind !== "sketch") return files;
+    if (!force && !asksAboutSketch(content)) return files;
+    if (files.some((f) => isSketchFile(f, d.title))) return files; // 💬 Ask Rosen already put it on the message
+    if (files.filter((f) => f.kind === "image").length >= 3 || files.length >= 5) return files;
+    const img = sketchUpload(d.content, d.title);
+    return img ? [...files, img] : files;
   }
   async function liveInfoBase(content: string, files: Upload[]): Promise<LiveInfo> {
     if (searchOn && !files.length) return { search: true }; // the 🔎 button wins over weather
@@ -1139,8 +1155,8 @@ export default function ChatApp({
     queueUiSave(chatId, msg.savedId, key, value);
   }
 
-  async function send(text?: string, opts: { fastAsk?: boolean; voice?: boolean } = {}): Promise<SendResult> {
-    const files = text === undefined ? pending : [];
+  async function send(text?: string, opts: { fastAsk?: boolean; voice?: boolean; files?: Upload[]; sketch?: boolean } = {}): Promise<SendResult> {
+    const files = withSketch((text ?? input).trim(), opts.files ?? (text === undefined ? pending : []), opts.sketch);
     let content = (text ?? input).trim();
     if ((!content && !files.length) || sending || preparing) return { ok: false };
     if (!content) content = t("chat.analyzeFiles");
@@ -1180,7 +1196,7 @@ export default function ChatApp({
       }
       const userMsg: Message = { id: `u-${Date.now()}`, role: "user", content, files };
       replyId = `a-${Date.now()}`;
-      const live = await liveInfo(content, files);
+      const live = await liveInfo(content, files, opts.voice);
       liveIds.current.add(userMsg.id).add(replyId);
       setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
       const handlers = replyHandlers(replyId, signal);
@@ -1216,7 +1232,7 @@ export default function ChatApp({
           return i <= 0 ? cs : [cs[i], ...cs.slice(0, i), ...cs.slice(i + 1)];
         });
       }
-      return { ok: true, text: done.notesPermission ? "" : replyText, image: replyImage };
+      return { ok: true, text: done.notesPermission ? "" : replyText, image: replyImage, replyId };
     } catch (e: any) {
       if (isAbort(e, signal)) {
         if (replyId) markStopped(replyId);
@@ -1236,7 +1252,78 @@ export default function ChatApp({
       setSending(false);
     }
   }
-  sendRef.current = (text: string) => send(text, { voice: true });
+  sendRef.current = (text: string) => voiceSend(text);
+
+  // ---- 🎙️🖼️ Canvas plan Phase 3: hands-free voice + the open Canvas ----
+  const afterVoiceOff = useRef<(() => void) | null>(null);
+  async function voiceSend(text: string): Promise<SendResult> {
+    const d = view === "chat" && canvas.panelOpen ? canvas.doc : null;
+    const cmd: VoiceCommand | null = d ? matchVoiceCommand(text) : null;
+    if (d && cmd && !(d.kind === "sketch" && cmd === "flashcards")) return { ok: true, ...(await voiceCommand(cmd, d)) };
+    const res = await send(text, { voice: true, sketch: d?.kind === "sketch" && cmd === "flashcards" });
+    if (!d || d.kind === "sketch" || !res.ok || !res.text || !res.replyId) return res;
+    const blocks = canvasBlocksIn(res.text);
+    if (!blocks.length) return res;
+    // Rosen's change applies straight away (typed edits stay preview-first); it says one line, never the document.
+    const said: string[] = [];
+    const line = spokenLine(res.text);
+    for (const { block, key } of blocks) {
+      if (block.action === "create") {
+        try {
+          await canvas.create({ title: block.title, kind: block.docKind, lang: block.lang, content: block.content });
+          changeUi(res.replyId, key, "added");
+          said.push(t("voice.cvCreated", { title: block.title }));
+        } catch (e: any) {
+          said.push(e?.data?.kind === "canvases" ? t("canvas.limitNew") : t("voice.cvFailed"));
+        }
+        continue;
+      }
+      const r = await canvas.applyBlock(block, "instant");
+      if (r.ok) {
+        changeUi(res.replyId, key, VOICE_APPLIED);
+        said.push(line ? `${line} ${t("voice.cvUndoHint")}` : t("voice.cvApplied"));
+      } else said.push(r.reason === "anchor_missing" || r.reason === "anchor_ambiguous" || r.reason === "overlap" ? t("voice.cvRefused") : t("voice.cvFailed"));
+    }
+    return { ...res, text: said.join(" ") };
+  }
+  async function voiceCommand(cmd: VoiceCommand, d: NonNullable<typeof canvas.doc>): Promise<{ text: string; endAfterSpeak?: boolean }> {
+    if (cmd === "undo") {
+      if (d.kind === "sketch") return { text: canvas.sketchUndo() ? t("voice.cvUndone") : t("voice.cvNothingToUndo") };
+      if (!canvas.undo) return { text: t("voice.cvNothingToUndo") };
+      canvas.undoLast();
+      return { text: t("voice.cvUndone") };
+    }
+    if (cmd === "readBack") {
+      if (d.kind === "sketch") return { text: t("voice.cvReadSketch") };
+      const said = readBackText(d.content, d.kind, { selection: canvas.selectionRange(), highlight: canvas.highlight });
+      return { text: said || t("voice.cvReadEmpty") };
+    }
+    if (cmd === "saveNotes") {
+      // Normal Notes only (the Worker's /note route never writes Private Notes)
+      if (d.kind === "sketch") return { text: t("voice.cvNoNotesSketch") };
+      if (!d.content.trim()) return { text: t("voice.cvReadEmpty") };
+      try {
+        await canvas.flush();
+        await api(`/api/canvas/${d.id}/note`, { method: "POST", body: JSON.stringify({ content: d.content }) });
+        return { text: t("voice.cvSaved") };
+      } catch (e: any) {
+        return { text: e?.status === 403 || e?.status === 413 ? String(e?.message || t("voice.cvFailed")) : t("voice.cvFailed") };
+      }
+    }
+    // flashcards (doc/code): Study Hub → ✨ Make cards opens with the text filled in; the user taps Make to generate.
+    if (!d.content.trim()) return { text: t("voice.cvReadEmpty") };
+    await canvas.flush();
+    setPendingMakeText(d.content);
+    afterVoiceOff.current = () => setView("study");
+    return { text: t("voice.cvFlashcards"), endAfterSpeak: true };
+  }
+  useEffect(() => {
+    if (vstate.phase === "off" && afterVoiceOff.current) {
+      const go = afterVoiceOff.current;
+      afterVoiceOff.current = null;
+      go();
+    }
+  }, [vstate.phase]);
 
   // ---- QoL 12 Dec: ✏️ edit one of your messages and send it again ----
   // Everything after it is replaced (Rosen answers again from there), incl. any ‹ 1/2 › versions of later replies.
@@ -2173,7 +2260,22 @@ export default function ChatApp({
       </main>
       {showCanvas && (
         <Suspense fallback={<section className="canvas-panel loading" aria-busy="true" />}>
-          <CanvasPanel ctrl={canvas} onFlashcards={() => { canvas.flush(); setView("study"); }} />
+          <CanvasPanel
+            ctrl={canvas}
+            onFlashcards={() => { canvas.flush(); setView("study"); }}
+            onSketchToChat={(img, mode) => {
+              // 🎨 "Ask Rosen about this sketch" puts the picture on the message box; "Make flashcards" sends it straight away
+              if (mode === "cards") {
+                if (sending) return;
+                canvas.setMobileTab("chat");
+                void send(t("canvas.sketchCardsPrompt"), { files: [img] });
+              } else {
+                setPending((p) => [...p.filter((f) => f.name !== img.name), img].slice(-5));
+                canvas.setMobileTab("chat");
+                setTimeout(() => inputRef.current?.focus(), 0);
+              }
+            }}
+          />
         </Suspense>
       )}
       {zoom && (

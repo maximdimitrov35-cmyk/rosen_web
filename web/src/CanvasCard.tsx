@@ -76,7 +76,10 @@ export function CanvasCard({ b, value, onChange, canPlan }: { b: CanvasBlock; va
   }
 
   // edit / rewrite
-  const decided = Array.isArray(value) ? value[0] : undefined; // 1 accepted, 0 rejected
+  // 1 accepted, 0 rejected, 2 = 🎙️ applied by hands-free voice (Phase 3: no Accept tap; Undo stays one tap away)
+  const raw = Array.isArray(value) ? value[0] : undefined;
+  const byVoice = raw === 2;
+  const decided = byVoice ? 1 : raw;
   const check = live && decided === undefined ? live.dryRun(b) : null;
   const accept = async () => {
     if (!live || busy) return;
@@ -113,7 +116,15 @@ export function CanvasCard({ b, value, onChange, canPlan }: { b: CanvasBlock; va
               ))}
         </div>
       )}
-      {decided === 1 && <div className="muted small">{t("canvas.accepted")}</div>}
+      {decided === 1 && !byVoice && <div className="muted small">{t("canvas.accepted")}</div>}
+      {byVoice && (
+        <div className="rb-canvas-actions">
+          <span className="muted small">{t("canvas.appliedVoice")}</span>
+          {live?.undo && (!b.canvasId || b.canvasId === live.doc?.id) && (
+            <button type="button" className="btn small" onClick={() => live.undoLast()}>{t("canvas.undo")}</button>
+          )}
+        </div>
+      )}
       {decided === 0 && <div className="muted small">{t("canvas.rejected")}</div>}
       {decided === undefined && (
         <div className="rb-canvas-actions">

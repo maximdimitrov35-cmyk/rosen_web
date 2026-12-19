@@ -31,6 +31,7 @@ import {
   type CanvasLimits,
 } from "../src/canvas";
 import { NOTE_COLLECTION, cleanNote } from "../src/notes";
+import { cleanSketchContent } from "../src/sketch"; // 🎨 Phase 4
 import { limitsFor } from "../src/pro";
 
 type Reply = { status: number; body: unknown };
@@ -42,7 +43,7 @@ const REASONS = new Set(["rosen", "manual", "auto", "restore"]);
 export interface CanvasMeta {
   id: string;
   title: string;
-  kind: "doc" | "code";
+  kind: "doc" | "code" | "sketch";
   lang: string;
   chars: number;
   updated_at: string | null;
@@ -50,7 +51,7 @@ export interface CanvasMeta {
 const toMeta = (d: Doc): CanvasMeta => ({
   id: d.id,
   title: String(d.data.title || ""),
-  kind: d.data.kind === "code" ? "code" : "doc",
+  kind: d.data.kind === "code" ? "code" : d.data.kind === "sketch" ? "sketch" : "doc",
   lang: String(d.data.lang || ""),
   chars: Number(d.data.chars || String(d.data.content || "").length || 0),
   updated_at: d.data.updated_at ? String(d.data.updated_at) : null,
@@ -68,8 +69,8 @@ export async function handleCanvas(db: Firestore, uid: string, method: string, p
   }
 
   if (path === "" && method === "POST") {
-    const c = cleanCanvasInput(body, lim.chars);
-    if (!c.ok) return no(c.message, c.code === "too_long" ? 413 : 400, { limit: lim.chars, pro });
+    const c = cleanCanvasInput(body, lim.chars, lim.sketchBytes);
+    if (!c.ok) return no(c.message, c.code === "too_long" ? 413 : 400, { limit: body?.kind === "sketch" ? lim.sketchBytes : lim.chars, pro });
     const count = await db.count(base, CANVAS_COLLECTION);
     if (count >= lim.canvases) return no(`You can have up to ${lim.canvases} canvases${pro ? "" : " on the free plan"}. Delete one first.`, 403, { limit: lim.canvases, pro, kind: "canvases" });
     const id = db.newId();
@@ -114,10 +115,16 @@ export async function handleCanvas(db: Firestore, uid: string, method: string, p
       }
       const writes: any[] = [];
       if (typeof body?.content === "string") {
-        const content = cleanContent(body.content);
         const oldContent = String(old.data.content || "");
+        let content: string;
+        if (old.data.kind === "sketch") {
+          // 🎨 sketches are capped by size (bytes of their stroke JSON), not characters
+          const sk = sketchCheck(body.content, oldContent, lim);
+          if (!sk.ok) return no(sk.message, sk.status, { limit: lim.sketchBytes, pro, kind: "sketch" });
+          content = sk.json;
+        } else content = cleanContent(body.content);
         // Written on Pro and now free: may stay as long as it is, but can't grow past the plan's size.
-        const cap = Math.max(lim.chars, content.length <= oldContent.length ? oldContent.length : 0);
+        const cap = old.data.kind === "sketch" ? Infinity : Math.max(lim.chars, content.length <= oldContent.length ? oldContent.length : 0);
         if (content.length > cap) return no(`A Canvas can hold up to ${lim.chars.toLocaleString("en-US")} characters${pro ? "" : " on the free plan"}.`, 413, { limit: lim.chars, pro, kind: "chars" });
         if (utf8Bytes(content) > CANVAS_MAX_BYTES) return no("That Canvas is too big to save.", 413);
         if (content !== oldContent) {
@@ -150,8 +157,9 @@ export async function handleCanvas(db: Firestore, uid: string, method: string, p
   if (m[2] === "/note") {
     // 💾 Save to Notes: always a NORMAL note (never Private), only when the user taps it. Reads no notes.
     if (method !== "POST") return no("Not found", 404);
-    const d = await db.get(docPath, ["title", "content"]);
+    const d = await db.get(docPath, ["title", "content", "kind"]);
     if (!d) return no("That Canvas no longer exists.", 404);
+    if (d.data.kind === "sketch") return no("Sketches can't go into Notes. Download a PNG instead.", 400, { kind: "sketch" });
     const noteLim = limitsFor(pro);
     const content = typeof body?.content === "string" ? cleanContent(body.content) : String(d.data.content || "");
     if (!content.trim()) return no("This Canvas is empty.");
@@ -178,12 +186,19 @@ export async function handleCanvas(db: Firestore, uid: string, method: string, p
     return ok({ versions: docs.slice(0, Math.max(lim.versions, 0) || 0).map((v) => ({ id: v.id, title: String(v.data.title || ""), reason: String(v.data.reason || "auto"), chars: Number(v.data.chars || 0), created_at: v.data.created_at ? String(v.data.created_at) : null })) });
   }
   if (!vid && method === "POST") {
-    const d = await db.get(docPath, ["title", "content"]);
+    const d = await db.get(docPath, ["title", "content", "kind"]);
     if (!d) return no("That Canvas no longer exists.", 404);
-    const content = typeof body?.content === "string" ? cleanContent(body.content) : String(d.data.content || "");
-    if (!content.trim()) return ok({ versions: [] });
-    const cap = Math.max(lim.chars, String(d.data.content || "").length);
-    if (content.length > cap || utf8Bytes(content) > CANVAS_MAX_BYTES) return no("That's too big to keep as a version.", 413);
+    let content = typeof body?.content === "string" ? cleanContent(body.content) : String(d.data.content || "");
+    if (d.data.kind === "sketch") {
+      const sk = sketchCheck(content, String(d.data.content || ""), lim);
+      if (!sk.ok) return no("That's too big to keep as a version.", 413);
+      if (!JSON.parse(sk.json).strokes.length) return ok({ versions: [] });
+      content = sk.json;
+    } else {
+      if (!content.trim()) return ok({ versions: [] });
+      const cap = Math.max(lim.chars, String(d.data.content || "").length);
+      if (content.length > cap || utf8Bytes(content) > CANVAS_MAX_BYTES) return no("That's too big to keep as a version.", 413);
+    }
     const reason = REASONS.has(body?.reason) ? body.reason : "manual";
     await db.commit([
       versionWrite(db, docPath, content, String(d.data.title || ""), reason),
@@ -198,6 +213,16 @@ export async function handleCanvas(db: Firestore, uid: string, method: string, p
     return ok({ version: { id: v.id, title: String(v.data.title || ""), reason: String(v.data.reason || ""), content: String(v.data.content || ""), created_at: v.data.created_at ? String(v.data.created_at) : null } });
   }
   return no("Not found", 404);
+}
+
+/** 🎨 A sketch may stay as big as it already is (written on Pro, now free) but can't grow past the plan's size. */
+function sketchCheck(content: unknown, oldContent: string, lim: CanvasLimits): { ok: true; json: string } | { ok: false; message: string; status: number } {
+  const limit = Math.min(CANVAS_MAX_BYTES, Math.max(lim.sketchBytes, utf8Bytes(oldContent)));
+  const sk = cleanSketchContent(content, limit);
+  if (!sk.ok) return { ok: false, message: sk.message, status: sk.code === "too_big" ? 413 : 400 };
+  if (utf8Bytes(sk.json) > lim.sketchBytes && utf8Bytes(sk.json) > utf8Bytes(oldContent))
+    return { ok: false, message: "This sketch is too big to save on your plan. Clear some of it or start a new sketch.", status: 413 };
+  return { ok: true, json: sk.json };
 }
 
 function versionWrite(db: Firestore, docPath: string, content: string, title: string, reason: string) {
@@ -227,11 +252,14 @@ const CREATE_FORMAT =
   "[[/ROSEN_CANVAS]]";
 
 /** Added to the system prompt when a Canvas is open (ctx) or the user asked for one ("… in Canvas"). */
-export function canvasPrompt(ctx: CanvasContext | null, wantsNew: boolean): string {
+export function canvasPrompt(ctx: CanvasContext | null, wantsNew: boolean, voice = false): string {
   let p =
     "CANVAS: Rosen has a Canvas: a document (Markdown) or code file the user edits next to the chat. " +
     "Canvas blocks are raw text sections, NOT JSON-escaped: write the Markdown/code exactly as it should appear. " +
-    "Nothing changes until the user taps Accept / Open in Canvas, so never say you already changed or saved it.\n";
+    (voice
+      ? "HANDS-FREE VOICE: the user is talking, not typing. Your Canvas edits apply straight away (they can say \"undo that\"), and your line before the block is read out loud, " +
+        "so make it ONE short spoken sentence about what you changed (no Markdown, no quoting the text).\n"
+      : "Nothing changes until the user taps Accept / Open in Canvas, so never say you already changed or saved it.\n");
   if (ctx) {
     const label = ctx.kind === "code" ? `code${ctx.lang ? ` (${ctx.lang})` : ""}` : "a Markdown document";
     p +=

@@ -1,4 +1,4 @@
-// 🖼️ Canvas Phase 1 — the Canvas list (from the 🖼️ sidebar tile): new 📝 / 💻, open, rename, delete (with confirm).
+// 🖼️ Canvas Phase 1 — the Canvas list (from the 🖼️ sidebar tile): new 📝 / 💻 / 🎨 (Phase 4), open, rename, delete (with confirm).
 // Opening a Canvas goes back to the chat with the Canvas panel open next to it.
 import { useEffect, useState } from "react";
 import { api } from "./api";
@@ -60,11 +60,12 @@ export default function CanvasPage({ ctrl, guest, onBack, onMenu, onOpened }: { 
   const limits = list?.limits || canvasLimitsFor(ctrl.pro);
   const full = Boolean(list && list.count >= limits.canvases);
 
-  async function make(kind: "doc" | "code") {
+  async function make(kind: "doc" | "code" | "sketch") {
     if (busy || !ctrl) return;
     setBusy(true);
     try {
-      await ctrl.create({ kind, title: kind === "code" ? t("canvas.untitledCode") : t("canvas.untitledDoc"), lang: kind === "code" ? "python" : "", content: "" });
+      const title = kind === "code" ? t("canvas.untitledCode") : kind === "sketch" ? t("canvas.untitledSketch") : t("canvas.untitledDoc");
+      await ctrl.create({ kind, title, lang: kind === "code" ? "python" : "", content: "" });
       onOpened();
     } catch (e: any) {
       setNotice(e?.data?.kind === "canvases" ? t("canvas.limitReached", { max: limits.canvases }) : String(e?.message || t("common.somethingWrong")));
@@ -107,6 +108,7 @@ export default function CanvasPage({ ctrl, guest, onBack, onMenu, onOpened }: { 
         <div className="cvp-row">
           <button type="button" className="btn primary" disabled={busy || full} onClick={() => make("doc")}>{t("canvas.newDoc")}</button>
           <button type="button" className="btn" disabled={busy || full} onClick={() => make("code")}>{t("canvas.newCode")}</button>
+          <button type="button" className="btn" disabled={busy || full} onClick={() => make("sketch")}>{t("canvas.newSketch")}</button>
           {list && <span className="muted small cvp-count">{t("canvas.count", { n: list.count, max: limits.canvases })}</span>}
         </div>
         {full && <p className="small muted" role="note">{t("canvas.limitReached", { max: limits.canvases })}</p>}
@@ -121,7 +123,7 @@ export default function CanvasPage({ ctrl, guest, onBack, onMenu, onOpened }: { 
           <ul className="cvp-list">
             {list.canvases.map((c) => (
               <li key={c.id} className="cvp-item">
-                <span className="cvp-ico" aria-hidden="true">{c.kind === "code" ? "💻" : "📝"}</span>
+                <span className="cvp-ico" aria-hidden="true">{c.kind === "sketch" ? "🎨" : c.kind === "code" ? "💻" : "📝"}</span>
                 {renaming?.id === c.id ? (
                   <input
                     className="cvp-rename"
@@ -140,7 +142,7 @@ export default function CanvasPage({ ctrl, guest, onBack, onMenu, onOpened }: { 
                     <span className="cvp-title">{c.title}</span>
                     <span className="muted small">
                       {c.kind === "code" && c.lang ? `${c.lang} · ` : ""}
-                      {t("canvas.chars", { n: (c.chars || 0).toLocaleString() })}
+                      {c.kind === "sketch" ? t("canvas.kindSketch") : t("canvas.chars", { n: (c.chars || 0).toLocaleString() })}
                       {c.updated_at ? ` · ${new Date(c.updated_at).toLocaleDateString([], { month: "short", day: "numeric" })}` : ""}
                     </span>
                   </button>

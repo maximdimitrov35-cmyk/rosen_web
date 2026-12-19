@@ -35,6 +35,7 @@ export const SIGNED_IN_STEPS = [
   step("⚡", "fastaskTitle", "fastaskBody"),
   step("📅", "tasksTitle", "tasksBody"),
   step("📚", "studyTitle", "studyBody"),
+  step("🖼️", "canvasTitle", "canvasBody"), // Canvas + 🎙️ voice + 🎨 sketch (added without a GUIDE_VERSION bump: reopen ❓ Guide to see it)
   step("💰", "financesTitle", "financesBody"),
   step("📁", "projectsTitle", "projectsBody"),
   step("🤖", "automationsTitle", "automationsBody"),
@@ -48,6 +49,7 @@ export const GUEST_STEPS = [
   step("✨", "interactiveTitle", "interactiveBody"),
   step("⚡", "fastaskTitle", "fastaskGuestBody"),
   step("📚", "studyTitle", "studyGuestBody"),
+  step("🖼️", "canvasTitle", "canvasGuestBody"),
   step("🔓", "moreTitle", "moreBody"),
 ];
 

@@ -35,6 +35,9 @@ const guide: Shape<typeof en> = {
   studyTitle: "Révisions",
   studyBody: "Crée des paquets de cartes (ou ✨ Créer des cartes depuis tes notes), révise avec la répétition espacée et lie un 📝 Test pour un plan. Dis « interroge-moi sur <paquet> ».",
   studyGuestBody: "Essaie le paquet de démo dans 📚 Révisions : retourne les cartes, fais un test ou joue à Match. Crée un compte gratuit pour tes paquets.",
+  canvasTitle: "Canvas, voix et croquis",
+  canvasBody: "Docs, code et 🎨 croquis à côté du chat. Demande une modif, puis Accepter. En 🎙️ mains libres, c'est immédiat : dis « annule » ou « relis ».",
+  canvasGuestBody: "Crée un compte gratuit pour utiliser 🖼️ Canvas (documents, code et 🎨 croquis à côté du chat) et la 🎙️ voix mains libres.",
 };
 
 export default guide;

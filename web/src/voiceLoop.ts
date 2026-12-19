@@ -69,6 +69,10 @@ export interface SendResult {
   rateLimited?: boolean;
   /** The user/loop stopped the reply. */
   aborted?: boolean;
+  /** 🎙️🖼️ Phase 3: say the reply, then turn voice off (e.g. "make flashcards from this" opens Study Hub). */
+  endAfterSpeak?: boolean;
+  /** The chat message id of Rosen's reply (so voice can mark its Canvas card as applied). */
+  replyId?: string;
 }
 
 export type SpeakOutcome = "done" | "noVoice" | "failed" | "cancelled";
@@ -344,6 +348,7 @@ export class VoiceLoop {
     }
     if (my !== this.gen) return; // stopped or barged in meanwhile
     if (outcome === "noVoice" || outcome === "failed") this.set({ note: { key: "voice.noteNoVoice" } });
+    if (res.endAfterSpeak) return this.stop("user");
     if (turns >= VOICE_LIMITS.maxTurns) return this.stop("turnCap", { key: "voice.noteTurnCap" });
     await this.listen();
   }

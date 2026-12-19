@@ -35,6 +35,9 @@ const guide = {
   studyTitle: "Study Hub",
   studyBody: "Make flashcard decks (or ✨ Make cards from notes), study with spaced repetition and link a 📝 Test for a study plan. Say \"quiz me on <deck>\".",
   studyGuestBody: "Try the demo deck in 📚 Study Hub: flip cards, take a test or play Match. Create a free account to make your own decks.",
+  canvasTitle: "Canvas, voice & sketch",
+  canvasBody: "Docs, code and 🎨 sketches next to the chat. Ask me to edit, then Accept. With 🎙️ hands-free, edits apply at once: say “undo that” or “read it back”.",
+  canvasGuestBody: "Create a free account to use 🖼️ Canvas (docs, code and 🎨 sketches next to the chat) and 🎙️ hands-free voice.",
 } as const;
 
 export default guide;

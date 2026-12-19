@@ -1913,6 +1913,45 @@ html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14
   .cvp-confirm { max-width: 100%; }
 }
 
+/* 🎨 Sketch (Canvas plan Phase 4): toolbar + white paper. The toolbar wraps to two short rows, so it fits a 375px phone. */
+.cv-sketch-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.cv-body.sketch { padding: 8px 10px; }
+.sk { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sk-bar { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sk-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.sk-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; touch-action: manipulation; }
+.sk-btn.on { border-color: var(--accent); background: rgba(var(--tint),0.10); box-shadow: inset 0 0 0 1px var(--accent); }
+.sk-btn:disabled { opacity: .4; cursor: default; }
+.sk-btn:focus-visible, .sk-swatch:focus-visible, .sk-width:focus-visible, .sk-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sk-colors, .sk-widths { display: inline-flex; gap: 4px; align-items: center; }
+.sk-swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--border); padding: 0; cursor: pointer; touch-action: manipulation; }
+.sk-swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--accent); }
+.sk-width { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid transparent; background: transparent; cursor: pointer; padding: 0; }
+.sk-width span { display: block; border-radius: 50%; background: var(--text); }
+.sk-width.on { border-color: var(--accent); background: rgba(var(--tint),0.08); }
+.sk-gap { flex: 1; }
+.sk-paper { position: relative; flex: 1; min-height: 240px; border: 1px solid var(--border); border-radius: 12px; background: #ffffff; overflow: hidden; }
+.sk-canvas { display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
+.sk-canvas.tool-pan { cursor: grab; }
+.sk-canvas.tool-text { cursor: text; }
+.sk-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; color: #6b6b78; font-size: 14px; pointer-events: none; }
+.sk-zoom { position: absolute; right: 8px; bottom: 8px; display: inline-flex; gap: 4px; align-items: center; background: rgba(255,255,255,.92); border: 1px solid #d9d6e3; border-radius: 10px; padding: 3px; }
+.sk-zoom .sk-btn { width: 28px; height: 28px; background: #fff; color: #1d1d24; border-color: #d9d6e3; }
+.sk-zoom-pct { min-width: 48px; height: 28px; border: none; background: transparent; color: #1d1d24; font: inherit; font-size: 12px; cursor: pointer; }
+.sk-loading { padding: 20px; }
+@media (max-width: 768px) {
+  .sk-btn { width: 36px; height: 36px; }
+  .sk-swatch { width: 26px; height: 26px; }
+  .sk-row { gap: 3px; }
+  .sk-paper { min-height: 200px; }
+}
+@media (max-width: 400px) {
+  .sk-btn { width: 34px; height: 34px; font-size: 15px; }
+  .sk-swatch { width: 23px; height: 23px; }
+  .sk-width { width: 26px; height: 26px; }
+  .sk-zoom-pct { min-width: 40px; }
+}
+
 /* 🎙️ Hands-free voice (Canvas plan Phase 2): the 🎙️ Talk button and the voice bar that replaces the composer. */
 .handsfree-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; min-width: 40px; padding: 0 14px 0 11px; border-radius: 999px; border: 1px solid var(--accent-2); background: rgba(var(--tint),0.04); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .15s, transform .15s; }
 .handsfree-btn:hover:not(:disabled) { background: rgba(var(--tint),0.09); }

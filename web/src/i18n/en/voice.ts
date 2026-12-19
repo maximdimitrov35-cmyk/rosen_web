@@ -27,5 +27,17 @@ const voice = {
   noteNoVoice: "Your device has no voice for this language, so the answer is on screen only.",
   noteTurnCap: "That was a long talk! Voice turned off. Tap 🎙️ to keep going.",
   noteTooLong: "That turn was too long to hear. Tap 🎙️ and try shorter bits.",
+  cvApplied: "Done. Say “undo that” to take it back.",
+  cvUndoHint: "Say “undo that” to take it back.",
+  cvRefused: "I didn't change anything: that part of the Canvas is different now. Tell me again what to change.",
+  cvFailed: "That didn't work, so nothing changed.",
+  cvUndone: "Undone.",
+  cvNothingToUndo: "There's nothing to undo.",
+  cvSaved: "Saved to your Notes.",
+  cvNoNotesSketch: "Sketches can't go into Notes. You can download it as a picture.",
+  cvFlashcards: "Opening Study Hub with this Canvas filled in. Tap Make cards when you're ready.",
+  cvCreated: "I made a new Canvas: {title}.",
+  cvReadEmpty: "The Canvas is empty.",
+  cvReadSketch: "It's a drawing, so I can't read it out. Ask me about it instead, like “what's in my sketch?”.",
 } as const;
 export default voice;

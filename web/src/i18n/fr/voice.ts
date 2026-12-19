@@ -30,5 +30,17 @@ const voice: Shape<typeof en> = {
   noteNoVoice: "Ton appareil n'a pas de voix pour cette langue : la réponse est seulement à l'écran.",
   noteTurnCap: "Longue conversation ! Voix désactivée. Touche 🎙️ pour continuer.",
   noteTooLong: "C'était trop long à écouter. Touche 🎙️ et parle par petits morceaux.",
+  cvApplied: "C'est fait. Dis « annule » pour revenir en arrière.",
+  cvUndoHint: "Dis « annule » pour revenir en arrière.",
+  cvRefused: "Je n'ai rien changé : cette partie du Canvas est différente maintenant. Redis-moi quoi changer.",
+  cvFailed: "Ça n'a pas marché, donc rien n'a changé.",
+  cvUndone: "Annulé.",
+  cvNothingToUndo: "Il n'y a rien à annuler.",
+  cvSaved: "Enregistré dans tes notes.",
+  cvNoNotesSketch: "Les croquis ne vont pas dans les Notes. Tu peux le télécharger en image.",
+  cvFlashcards: "J'ouvre Révisions avec ce Canvas déjà rempli. Touche Créer les cartes quand tu es prêt.",
+  cvCreated: "J'ai créé un nouveau Canvas : {title}.",
+  cvReadEmpty: "Le Canvas est vide.",
+  cvReadSketch: "C'est un dessin, je ne peux pas le lire. Pose-moi une question dessus, par exemple « qu'y a-t-il sur mon croquis ? ».",
 };
 export default voice;

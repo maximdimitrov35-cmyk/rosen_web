@@ -7,6 +7,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import type { CanvasBlock } from "./blocks";
+import { sketchBytes } from "./sketch";
 import {
   applyEdits,
   buildCanvasContext,
@@ -62,6 +63,11 @@ export interface CanvasController {
   undoLast: () => void;
   clearHighlight: () => void;
   contextForSend: () => CanvasContext | null;
+  /** 🎙️ Phase 3: what the user has selected in the Canvas right now (null = nothing). */
+  selectionRange: () => Range | null;
+  /** 🎨 Phase 4: the open Sketch board registers its own undo, so "undo that" by voice works while drawing. */
+  setSketchUndo: (fn: (() => boolean) | null) => void;
+  sketchUndo: () => boolean;
   flush: () => Promise<void>;
   setLimits: (l: CanvasLimits, pro: boolean) => void;
   forget: (id: string) => void;
@@ -85,6 +91,7 @@ export function useCanvasController(enabled: boolean): CanvasController {
   const docRef = useRef<CanvasDoc | null>(null);
   docRef.current = doc;
   const selection = useRef<Range | null>(null);
+  const sketchUndoRef = useRef<(() => boolean) | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirty = useRef<{ id: string; fields: Record<string, string> } | null>(null);
 
@@ -193,7 +200,14 @@ export function useCanvasController(enabled: boolean): CanvasController {
       const d = docRef.current;
       if (!d) return;
       const content = cleanContent(text);
-      if (content.length > limits.chars && content.length > d.content.length) {
+      if (d.kind === "sketch") {
+        // 🎨 sketches are capped by the size of their stroke JSON (may stay as big as they are, never grow past the plan)
+        const bytes = sketchBytes(content);
+        if (bytes > limits.sketchBytes && bytes > sketchBytes(d.content)) {
+          setError(`sketchmax:${limits.sketchBytes}`);
+          return;
+        }
+      } else if (content.length > limits.chars && content.length > d.content.length) {
         setError(`max:${limits.chars}`);
         return;
       }
@@ -202,7 +216,7 @@ export function useCanvasController(enabled: boolean): CanvasController {
       setHighlight([]);
       queue({ content });
     },
-    [queue, limits.chars],
+    [queue, limits.chars, limits.sketchBytes],
   );
 
   const rename = useCallback(
@@ -236,7 +250,7 @@ export function useCanvasController(enabled: boolean): CanvasController {
 
   const dryRun = useCallback((b: CanvasBlock) => {
     const d = target(b);
-    if (!d) return { ok: false as const, reason: "not_open" as const, index: 0 };
+    if (!d || d.kind === "sketch") return { ok: false as const, reason: "not_open" as const, index: 0 };
     if (b.action === "rewrite") return { ok: true as const, text: b.content, ranges: changedRange(d.content, b.content) };
     return applyEdits(d.content, b.edits, { selection: selection.current, maxChars: Math.max(limits.chars, d.content.length) });
   }, [limits.chars]);
@@ -294,7 +308,7 @@ export function useCanvasController(enabled: boolean): CanvasController {
 
   const contextForSend = useCallback((): CanvasContext | null => {
     const d = docRef.current;
-    if (!enabled || !panelOpen || !d) return null;
+    if (!enabled || !panelOpen || !d || d.kind === "sketch") return null; // 🎨 a sketch goes as a picture, only when asked about
     return buildCanvasContext(d, selection.current);
   }, [enabled, panelOpen]);
 
@@ -313,6 +327,11 @@ export function useCanvasController(enabled: boolean): CanvasController {
       setSelection: (r: Range | null) => {
         selection.current = r && r.end > r.start ? r : null;
       },
+      selectionRange: () => selection.current,
+      setSketchUndo: (fn: (() => boolean) | null) => {
+        sketchUndoRef.current = fn;
+      },
+      sketchUndo: () => (sketchUndoRef.current ? sketchUndoRef.current() : false),
       openById,
       create,
       close,

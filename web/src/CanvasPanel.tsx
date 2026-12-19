@@ -1,8 +1,11 @@
 // 🖼️ Canvas Phase 1 — the panel next to the chat (desktop) / full-screen sheet with a 💬 ↔ 🖼️ switch (phones ≤768px).
 // One light editor: a plain <textarea> over a mirror <div> that draws the highlight of Rosen's last change.
 // 📝 documents have 👁️ Preview (same marked + DOMPurify + maths path as Study Hub cards); 💻 code has a language label.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { api, type Upload } from "./api";
+import { parseSketch, sketchBytes } from "./sketch";
+import { downloadSketchPng, sketchUpload } from "./sketchImage";
+const SketchBoard = lazy(() => import("./SketchBoard")); // 🎨 Phase 4: loaded only when a sketch is open
 import { CODE_LANGS, exportName, highlightPieces } from "./canvas";
 import type { CanvasController } from "./canvasBus";
 import { useT } from "./i18n";
@@ -28,7 +31,18 @@ export function downloadText(name: string, text: string, mime = "text/plain") {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function CanvasPanel({ ctrl, onFlashcards }: { ctrl: CanvasController; onFlashcards: () => void }) {
+const kb = (n: number) => `${Math.max(0, Math.round(n / 1000)).toLocaleString()} KB`;
+
+export default function CanvasPanel({
+  ctrl,
+  onFlashcards,
+  onSketchToChat,
+}: {
+  ctrl: CanvasController;
+  onFlashcards: () => void;
+  /** 🎨 "ask" = put the sketch picture on the message box; "cards" = send it asking for flashcards */
+  onSketchToChat?: (img: Upload, mode: "ask" | "cards") => void;
+}) {
   const { t } = useT();
   const doc = ctrl.doc;
   const [previewing, setPreviewing] = useState(false);
@@ -70,9 +84,21 @@ export default function CanvasPanel({ ctrl, onFlashcards }: { ctrl: CanvasContro
 
   if (!doc) return null;
   const isCode = doc.kind === "code";
-  const over = doc.content.length > ctrl.limits.chars;
+  const isSketch = doc.kind === "sketch";
+  const bytes = isSketch ? sketchBytes(doc.content) : 0;
+  const strokes = isSketch ? parseSketch(doc.content).strokes.length : 0;
+  const over = isSketch ? bytes > ctrl.limits.sketchBytes : doc.content.length > ctrl.limits.chars;
   const saveLabel = ctrl.saveState === "saving" ? t("canvas.saving") : ctrl.saveState === "saved" ? t("canvas.saved") : ctrl.saveState === "error" ? t("canvas.saveFailed") : "";
-  const errorText = ctrl.error.startsWith("max:") ? t("canvas.tooLong", { max: ctrl.limits.chars.toLocaleString() }) : ctrl.error;
+  const errorText = ctrl.error.startsWith("max:")
+    ? t("canvas.tooLong", { max: ctrl.limits.chars.toLocaleString() })
+    : ctrl.error.startsWith("sketchmax:")
+      ? t("canvas.skFull", { max: kb(ctrl.limits.sketchBytes) })
+      : ctrl.error;
+  const sketchImg = () => {
+    const img = sketchUpload(doc.content, doc.title);
+    if (!img) setNotice(t(strokes ? "canvas.skNoImage" : "canvas.skEmptyAsk"));
+    return img;
+  };
 
   const select = () => {
     const ta = taRef.current;
@@ -132,7 +158,7 @@ export default function CanvasPanel({ ctrl, onFlashcards }: { ctrl: CanvasContro
     <section className={`canvas-panel ${ctrl.mobileTab === "canvas" ? "on-top" : ""}`} aria-label={t("canvas.panelLabel")}>
       <header className="cv-head">
         <button type="button" className="cv-mobile-switch" onClick={() => ctrl.setMobileTab("chat")}>{t("canvas.showChat")}</button>
-        <span className="cv-kind" title={isCode ? t("canvas.kindCode") : t("canvas.kindDoc")} aria-hidden="true">{isCode ? "💻" : "📝"}</span>
+        <span className="cv-kind" title={isSketch ? t("canvas.kindSketch") : isCode ? t("canvas.kindCode") : t("canvas.kindDoc")} aria-hidden="true">{isSketch ? "🎨" : isCode ? "💻" : "📝"}</span>
         <input
           className="cv-title"
           value={title}
@@ -146,7 +172,12 @@ export default function CanvasPanel({ ctrl, onFlashcards }: { ctrl: CanvasContro
         <button type="button" className="icon-btn cv-close" aria-label={t("canvas.close")} title={t("canvas.close")} onClick={ctrl.close}>✕</button>
       </header>
       <div className="cv-toolbar">
-        {isCode ? (
+        {isSketch ? (
+          <div className="cv-sketch-actions">
+            <button type="button" className="btn small primary" disabled={!strokes} title={t("canvas.skAskHint")} onClick={() => { const img = sketchImg(); if (img) onSketchToChat?.(img, "ask"); }}>{t("canvas.skAsk")}</button>
+            <button type="button" className="btn small" disabled={!strokes} onClick={() => { const img = sketchImg(); if (img) onSketchToChat?.(img, "cards"); }}>{t("canvas.skCards")}</button>
+          </div>
+        ) : isCode ? (
           <label className="cv-lang">
             <span className="muted small">{t("canvas.language")}</span>
             <select value={doc.lang || "text"} onChange={(e) => ctrl.setLang(e.target.value)}>
@@ -165,9 +196,15 @@ export default function CanvasPanel({ ctrl, onFlashcards }: { ctrl: CanvasContro
           <button type="button" className="btn small" aria-haspopup="menu" aria-expanded={menu !== null} onClick={() => setMenu(menu ? null : "more")}>⋯ {t("canvas.more")}</button>
           {menu === "more" && (
             <div className="cv-menu" role="menu">
-              <button type="button" role="menuitem" onClick={() => setMenu("download")}>{t("canvas.download")} ›</button>
-              <button type="button" role="menuitem" title={t("canvas.toNotesHint")} onClick={toNotes}>{t("canvas.toNotes")}</button>
-              <button type="button" role="menuitem" onClick={flashcards} disabled={doc.content.trim().length < 20}>{t("canvas.flashcards")}</button>
+              {isSketch ? (
+                <button type="button" role="menuitem" disabled={!strokes} onClick={() => { setMenu(null); if (!downloadSketchPng(doc.content, exportName(doc.title, "doc", "", "png"))) setNotice(t("canvas.skNoImage")); }}>{t("canvas.skDownloadPng")}</button>
+              ) : (
+                <>
+                  <button type="button" role="menuitem" onClick={() => setMenu("download")}>{t("canvas.download")} ›</button>
+                  <button type="button" role="menuitem" title={t("canvas.toNotesHint")} onClick={toNotes}>{t("canvas.toNotes")}</button>
+                  <button type="button" role="menuitem" onClick={flashcards} disabled={doc.content.trim().length < 20}>{t("canvas.flashcards")}</button>
+                </>
+              )}
               <button type="button" role="menuitem" onClick={keepVersion}>{t("canvas.keepVersion")}</button>
             </div>
           )}
@@ -198,7 +235,7 @@ export default function CanvasPanel({ ctrl, onFlashcards }: { ctrl: CanvasContro
               {versions.map((v) => (
                 <li key={v.id}>
                   <span>{v.created_at ? new Date(v.created_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "—"}</span>
-                  <span className="muted small">{reasonLabel(v.reason)} · {t("canvas.chars", { n: v.chars.toLocaleString() })}</span>
+                  <span className="muted small">{reasonLabel(v.reason)} · {isSketch ? kb(v.chars) : t("canvas.chars", { n: v.chars.toLocaleString() })}</span>
                   <button type="button" className="btn small" onClick={() => restore(v)}>{t("canvas.restore")}</button>
                 </li>
               ))}
@@ -206,8 +243,19 @@ export default function CanvasPanel({ ctrl, onFlashcards }: { ctrl: CanvasContro
           )}
         </div>
       )}
-      <div className={`cv-body ${isCode ? "code" : "doc"}`}>
-        {previewing && !isCode ? (
+      <div className={`cv-body ${isSketch ? "sketch" : isCode ? "code" : "doc"}`}>
+        {isSketch ? (
+          <Suspense fallback={<div className="sk-loading muted small">{t("common.loading")}</div>}>
+            <SketchBoard
+              key={doc.id}
+              content={doc.content}
+              maxBytes={Math.max(ctrl.limits.sketchBytes, bytes)}
+              onChange={(json) => ctrl.setContent(json)}
+              onFull={() => setNotice(t("canvas.skFull", { max: kb(ctrl.limits.sketchBytes) }))}
+              registerUndo={ctrl.setSketchUndo}
+            />
+          </Suspense>
+        ) : previewing && !isCode ? (
           <div className="cv-preview md" dangerouslySetInnerHTML={{ __html: html }} />
         ) : (
           <div className="cv-editor">
@@ -248,8 +296,17 @@ export default function CanvasPanel({ ctrl, onFlashcards }: { ctrl: CanvasContro
         )}
       </div>
       <footer className="cv-foot">
-        <span className={`small ${over ? "danger" : "muted"}`}>{doc.content.length.toLocaleString()} / {ctrl.limits.chars.toLocaleString()}</span>
-        <span className="muted small cv-tip">{t("canvas.selectionHint")}</span>
+        {isSketch ? (
+          <>
+            <span className={`small ${over ? "danger" : "muted"}`}>{t("canvas.skStrokes", { n: strokes.toLocaleString() })} · {kb(bytes)} / {kb(ctrl.limits.sketchBytes)}</span>
+            <span className="muted small cv-tip">{t("canvas.skTip")}</span>
+          </>
+        ) : (
+          <>
+            <span className={`small ${over ? "danger" : "muted"}`}>{doc.content.length.toLocaleString()} / {ctrl.limits.chars.toLocaleString()}</span>
+            <span className="muted small cv-tip">{t("canvas.selectionHint")}</span>
+          </>
+        )}
       </footer>
       {(notice || errorText) && <div className={`cv-notice ${errorText && !notice ? "err" : ""}`} role="status">{notice || errorText}</div>}
     </section>

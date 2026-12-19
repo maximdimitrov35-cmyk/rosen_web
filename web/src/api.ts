@@ -137,6 +137,7 @@ export interface LiveInfo {
   resume?: boolean; // answer the waiting weather question now that the location arrived
   search?: boolean; // the 🔎 Search button is on: search the web for this message
   canvas?: import("./canvas").CanvasContext | null; // 🖼️ Canvas Phase 1: the open Canvas (only while its panel is open)
+  voice?: boolean; // 🎙️ Canvas plan Phase 3: sent from hands-free voice (short spoken reply; Canvas edits apply at once)
 }
 
 export interface ReplyDone {

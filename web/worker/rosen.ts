@@ -178,6 +178,7 @@ export function systemPrompt(opts: {
   personality?: Personality; // 4.2w: chosen style; goes before the core rules so they always win ("classic" adds nothing)
   project?: ProjectContext | null; // 4.3w Pro Phase 2: project chats (instructions before the core rules; memory/tasks/notes after the planner)
   canvas?: string; // 🖼️ Canvas Phase 1: the open Canvas + the CANVAS block formats (worker/canvas.ts canvasPrompt)
+  voice?: boolean; // 🎙️ Canvas plan Phase 3: hands-free voice (the reply is read out loud)
 }): string {
   let p = ROSEN_PERSONALITY + "\n\n";
   const style = personalityBlock(opts.personality);
@@ -205,8 +206,14 @@ export function systemPrompt(opts: {
   p += (opts.live || LIVE_INFO_PROMPT) + "\n\n" + IMAGE_RULE_PROMPT;
   if (opts.interactive) p += "\n\n" + interactivePrompt(opts.interactive);
   if (opts.canvas) p += "\n\n" + opts.canvas;
+  if (opts.voice) p += "\n\n" + VOICE_PROMPT;
   return p;
 }
+
+/** 🎙️ Hands-free voice: the reply is read aloud by the device voice (only the first ~450 characters). */
+export const VOICE_PROMPT =
+  "HANDS-FREE VOICE: the user is talking to you out loud and hears your reply read aloud. Answer in a short, natural, spoken way " +
+  "(a few sentences), put the key answer first, and avoid tables, long lists and code unless they ask. Interactive blocks are fine when asked for.";
 
 /** Short prompt for a web-search reply: no memory, tasks or calendar, so the request stays small. */
 export function searchSystemPrompt(opts: { isAdmin: boolean; alreadyChatting: boolean; tz?: string; personality?: Personality }): string {

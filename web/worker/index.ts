@@ -1222,6 +1222,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       resume?: boolean;
       search?: boolean;
       canvas?: unknown; // 🖼️ the open Canvas (whole text or outline + selection), only while the panel is open
+      voice?: boolean; // 🎙️ Canvas plan Phase 3: sent from hands-free voice (reply is read aloud; Canvas edits apply at once)
     };
     const uploads = cleanUploads(body.files);
     if (uploads.error) return fail(uploads.error);
@@ -1236,6 +1237,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       search: body.search === true,
       lang,
       canvas: cleanCanvasContext(body.canvas),
+      voice: body.voice === true,
     });
   }
 
@@ -1570,7 +1572,8 @@ async function sendMessage(
     personality,
     project,
     // 🖼️ Canvas Phase 1: the open Canvas (or "make this in Canvas") — never on weather replies
-    canvas: !weather && (live.canvas || asksForCanvas(content)) ? canvasPrompt(live.canvas || null, !live.canvas && asksForCanvas(content)) : undefined,
+    canvas: !weather && (live.canvas || asksForCanvas(content)) ? canvasPrompt(live.canvas || null, !live.canvas && asksForCanvas(content), live.voice === true) : undefined,
+    voice: live.voice === true, // 🎙️ hands-free: keep it short and speakable
   });
   const res = await answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, {
     lang: live.lang,
@@ -1613,6 +1616,7 @@ interface LiveOpts {
   editing?: boolean; // QoL 12 Dec: re-sending an edited message (no new chat title)
   lang?: WLang; // 4.4w: UI language for fixed texts (Rosen's AI replies still follow the user's language)
   canvas?: CanvasContext | null; // 🖼️ Canvas Phase 1: the open Canvas, sent by the browser with this message
+  voice?: boolean; // 🎙️ Phase 3: the message came from hands-free voice
 }
 
 export const NOTES_CARD_TEXT = "🗒️ Rosen wants to read your Normal notes to answer this.";
