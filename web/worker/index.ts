@@ -378,7 +378,11 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   }
 
   // 3.5w Rosen Voice: speech-to-text for signed-in users (guests never reach this point).
-  if (pathname === "/api/transcribe" && method === "POST") return transcribe(request, env);
+  if (pathname === "/api/transcribe" && method === "POST") {
+    // 🎙️ Hands-free voice sends one recording per turn: a per-user cap so a stuck loop can't drain Whisper.
+    if (!transcribeAllowed(user.uid)) return fail(RATE_LIMIT_MESSAGE, 429);
+    return transcribe(request, env);
+  }
 
   // Hash Pass (3.9w on Streamlit): the separate passcode in front of 💰 Finances & Notes. Signed-in users only.
   if (pathname === "/api/hashpass" || pathname.startsWith("/api/hashpass/")) {
@@ -1635,6 +1639,21 @@ const AUDIO_EXT: Record<string, string> = {
   "audio/x-wav": "wav",
 };
 const VOICE_MAX_BYTES = 10 * 1024 * 1024;
+
+/** Per-user Whisper cap (best effort, per Worker isolate; Groq's own 429 still applies on top). */
+export const TRANSCRIBE_PER_MINUTE = 20;
+const transcribeHits = new Map<string, number[]>();
+export function transcribeAllowed(uid: string, now: number = Date.now()): boolean {
+  const recent = (transcribeHits.get(uid) || []).filter((t) => now - t < 60_000);
+  if (recent.length >= TRANSCRIBE_PER_MINUTE) {
+    transcribeHits.set(uid, recent);
+    return false;
+  }
+  recent.push(now);
+  transcribeHits.set(uid, recent);
+  if (transcribeHits.size > 5000) transcribeHits.clear(); // keep memory bounded
+  return true;
+}
 
 /** Forwards a recording to Groq whisper-large-v3 (language auto-detected) and returns the text. */
 async function transcribe(request: Request, env: Env): Promise<Response> {

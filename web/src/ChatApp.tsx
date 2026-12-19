@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import {
@@ -62,6 +62,9 @@ const TemplatesDialog = lazy(() => import("./TemplatesDialog").then((m) => ({ de
 import { parseReply } from "./blocks";
 import { CanvasBusContext, useCanvasController } from "./canvasBus"; // 🖼️ Canvas Phase 1
 import { canvasLimitsFor, guessTitle } from "./canvas";
+import { VoiceLoop, type SendResult } from "./voiceLoop"; // 🎙️ hands-free voice (Canvas plan Phase 2)
+import { cancelVoiceSpeech, createCapture, speakVoiceReply, unlockVoiceAudio, voiceSupported } from "./voiceRuntime";
+import { HandsFreeButton, VoiceBar } from "./VoiceBar";
 const CanvasPanel = lazy(() => import("./CanvasPanel"));
 const CanvasPage = lazy(() => import("./CanvasPage"));
 import type { Template } from "./templates";
@@ -579,6 +582,58 @@ export default function ChatApp({
     else if (voice === "idle") startRecording();
   }
 
+  // ---- 🎙️ Hands-free voice (Canvas plan Phase 2): talk → Rosen answers aloud → listens again ----
+  // The loop itself is src/voiceLoop.ts; here it gets the real mic, Whisper, send() and the device voice.
+  // The normal mic above is unchanged (it only fills the textbox).
+  const sendRef = useRef<(text: string) => Promise<SendResult>>(async () => ({ ok: false }));
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const voiceLoopRef = useRef<VoiceLoop | null>(null);
+  if (!voiceLoopRef.current) {
+    const cap = createCapture();
+    voiceLoopRef.current = new VoiceLoop({
+      startCapture: cap.startCapture,
+      stopCapture: cap.stopCapture,
+      transcribe: transcribeAudio,
+      send: (text) => sendRef.current(text),
+      speak: (reply) => speakVoiceReply(reply, langRef.current, t("voice.restOnScreen")),
+      cancelSpeech: cancelVoiceSpeech,
+      abortSend: () => abortRef.current?.abort(),
+      now: () => Date.now(),
+      setTimer: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    });
+  }
+  const voiceLoop = voiceLoopRef.current;
+  const vstate = useSyncExternalStore(voiceLoop.subscribe, voiceLoop.getState, voiceLoop.getState);
+  const handsFreeOn = voiceOn && voiceSupported();
+  function startHandsFree() {
+    if (voiceLoop.active || voice !== "idle" || sendingRef.current) return;
+    unlockVoiceAudio(); // inside the tap: iPhone needs this for the meter and the first spoken reply
+    setError("");
+    setMoreOpen(false);
+    void voiceLoop.start();
+  }
+  // Turned off by itself (quiet stretch, rate limit, mic blocked…): say why under the composer.
+  const lastVoicePhase = useRef(vstate.phase);
+  useEffect(() => {
+    if (lastVoicePhase.current !== "off" && vstate.phase === "off" && vstate.note)
+      setError(vstate.note.key === "voice.noteRate" && vstate.note.text ? vstate.note.text : t(vstate.note.key));
+    lastVoicePhase.current = vstate.phase;
+  }, [vstate.phase]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (view !== "chat") voiceLoop.stop(); // opening Tasks, Calendar, Study Hub… turns voice off
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving the page / switching the app away / unmounting turns voice off (the mic never stays open unseen).
+  useEffect(() => {
+    const onVis = () => document.visibilityState === "hidden" && voiceLoop.stop("hidden");
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      voiceLoop.stop();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const activeChat = chats.find((c) => c.id === activeId);
 
   // 4.2w: give the open chat its own personality (null = back to the account default).
@@ -865,6 +920,7 @@ export default function ChatApp({
   }
 
   async function openChat(id: string) {
+    voiceLoopRef.current?.stop(); // 🎙️ switching chats turns hands-free voice off
     setView("chat");
     setNewChatProject(null);
     setActiveId(id);
@@ -933,6 +989,7 @@ export default function ChatApp({
   }, [messages, sending, messagesLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function newChat() {
+    voiceLoopRef.current?.stop();
     if (isGuest && sending) return;
     if (activeIdRef.current !== null || view !== "chat") restoreDraft(null);
     setEditing(null);
@@ -1082,10 +1139,10 @@ export default function ChatApp({
     queueUiSave(chatId, msg.savedId, key, value);
   }
 
-  async function send(text?: string, opts: { fastAsk?: boolean } = {}) {
+  async function send(text?: string, opts: { fastAsk?: boolean; voice?: boolean } = {}): Promise<SendResult> {
     const files = text === undefined ? pending : [];
     let content = (text ?? input).trim();
-    if ((!content && !files.length) || sending || preparing) return;
+    if ((!content && !files.length) || sending || preparing) return { ok: false };
     if (!content) content = t("chat.analyzeFiles");
     setError("");
     setSending(true);
@@ -1098,11 +1155,16 @@ export default function ChatApp({
       setPending([]);
       if (inputRef.current) inputRef.current.style.height = "auto";
     }
-    if (guest) return sendAsGuest(content, files, opts.fastAsk);
+    if (guest) {
+      await sendAsGuest(content, files, opts.fastAsk);
+      return { ok: true };
+    }
     let chatId = activeId;
     const wasNew = !chatId;
     const signal = startStream();
     let replyId = "";
+    let replyText = ""; // 🎙️ hands-free voice reads this back
+    let replyImage = false;
     try {
       if (!chatId) {
         // 4.3w Pro Phase 2: a chat started from a project page goes into that project (the Worker checks Pro).
@@ -1121,7 +1183,18 @@ export default function ChatApp({
       const live = await liveInfo(content, files);
       liveIds.current.add(userMsg.id).add(replyId);
       setMessages((m) => [...m, userMsg, { id: replyId, role: "assistant", content: "", streaming: true, reading: replyLabel(content, files, searchOn) }]);
-      const done = await sendMessage(chatId, content, files, replyHandlers(replyId, signal), live);
+      const handlers = replyHandlers(replyId, signal);
+      const done = await sendMessage(
+        chatId,
+        content,
+        files,
+        {
+          ...handlers,
+          onDelta: (d: string) => ((replyText += d), handlers.onDelta(d)),
+          onImage: (img: string) => ((replyImage = true), handlers.onImage(img)),
+        },
+        live,
+      );
       finishReply(replyId, done.caption, done.sources, done.messageId);
       if (done.userMessageId) setMessages((m) => m.map((msg) => (msg.id === userMsg.id ? { ...msg, savedId: done.userMessageId } : msg)));
       if (done.notesPermission) setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, type: "notes_permission" } : msg)));
@@ -1143,24 +1216,27 @@ export default function ChatApp({
           return i <= 0 ? cs : [cs[i], ...cs.slice(0, i), ...cs.slice(i + 1)];
         });
       }
+      return { ok: true, text: done.notesPermission ? "" : replyText, image: replyImage };
     } catch (e: any) {
       if (isAbort(e, signal)) {
         if (replyId) markStopped(replyId);
         const id = chatId;
         if (id) setTimeout(() => syncFromServer(id), 2000); // pick up the saved ids (and the part the server kept)
-        return;
+        return { ok: false, aborted: true };
       }
       setMessages((m) => m.filter((msg) => !(msg.streaming && !msg.content)).map((msg) => ({ ...msg, streaming: false })));
       setError(friendlyError(e));
-      if (!activeId && !chatId && !opts.fastAsk) {
+      if (!activeId && !chatId && !opts.fastAsk && !opts.voice) {
         setInput(content);
         setPending(files);
       }
+      return { ok: false, rateLimited: e?.status === 429 };
     } finally {
       endStream(signal);
       setSending(false);
     }
   }
+  sendRef.current = (text: string) => send(text, { voice: true });
 
   // ---- QoL 12 Dec: ✏️ edit one of your messages and send it again ----
   // Everything after it is replaced (Rosen answers again from there), incl. any ‹ 1/2 › versions of later replies.
@@ -1920,6 +1996,9 @@ export default function ChatApp({
               </button>
             </div>
           )}
+          {vstate.phase !== "off" ? (
+            <VoiceBar state={vstate} onTap={() => voiceLoop.tap()} onStop={() => voiceLoop.stop()} />
+          ) : (
           <div className="composer">
             <input
               ref={fileRef}
@@ -2074,6 +2153,9 @@ export default function ChatApp({
                 )}
               </button>
             )}
+            {handsFreeOn && (
+              <HandsFreeButton onStart={startHandsFree} disabled={voice !== "idle" || sending || preparing > 0} />
+            )}
             {streaming ? (
               <button type="button" className="send stop" onClick={stopGenerating} aria-label={t("chat.stopGenerating")} title={t("chat.stopGeneratingTitle")}>
                 <span className="stop-square" aria-hidden="true" />
@@ -2082,6 +2164,7 @@ export default function ChatApp({
               <button className="send" onClick={() => send()} disabled={sending || preparing > 0 || (!input.trim() && !pending.length)} aria-label={t("chat.send")}>↑</button>
             )}
           </div>
+          )}
           <div className="fineprint">{t("chat.fineprint")}</div>
         </div>
         </>
