@@ -42,6 +42,7 @@ import {
 } from "./study";
 import { cardHtml, demoDeck } from "./studyRender";
 import { MakeCardsPanel } from "./StudyMakeCards";
+import { takePendingMakeText } from "./studyHandoff"; // 🖼️ Canvas → ✨ Make cards
 import { MatchGame, ReviewSession, TestSession, localTz, type Saver } from "./StudySession";
 
 interface Hub {
@@ -98,7 +99,11 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
   const [cards, setCards] = useState<Record<string, Card[]>>({});
   const [deckForm, setDeckForm] = useState<null | { deck: Deck | null }>(null);
   const [importing, setImporting] = useState<null | { deckId: string | null }>(null);
-  const [making, setMaking] = useState<null | { deckId: string | null }>(null); // ✨ Phase 2
+  const [making, setMaking] = useState<null | { deckId: string | null; text?: string }>(() => {
+    // 🖼️ Canvas Phase 1: "✨ Make flashcards" in a Canvas opens ✨ Make cards with its text (signed-in only)
+    const text = guest ? null : takePendingMakeText();
+    return text ? { deckId: null, text } : null;
+  }); // ✨ Phase 2
   const [notice, setNotice] = useState("");
   const [, setTick] = useState(0);
 
@@ -186,6 +191,7 @@ export default function StudyHubPage({ onBack, onMenu, guest = false }: { onBack
     <MakeCardsPanel
       decks={hub.decks}
       deckId={making.deckId}
+      initialText={making.text}
       guest={guest}
       cardsLeft={Math.max(0, hub.limits.cards - totalCards)}
       canCreateDeck={hub.decks.length < hub.limits.decks}

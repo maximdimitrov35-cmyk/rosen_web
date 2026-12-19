@@ -114,9 +114,10 @@ function PreviewCard({ c, onChange, onDelete, onRedo, redoing }: { c: CardInput;
 
 // ---------------------------------------------------------------- ✨ Make cards panel
 type SrcKind = GenSource["kind"];
-export function MakeCardsPanel({ decks, deckId, cardsLeft, canCreateDeck, guest, onClose, onDone }: {
+export function MakeCardsPanel({ decks, deckId, cardsLeft, canCreateDeck, guest, onClose, onDone, initialText }: {
   decks: Deck[];
   deckId: string | null;
+  initialText?: string; // 🖼️ Canvas Phase 1: text handed over from a Canvas (pasted-text source)
   cardsLeft: number;
   canCreateDeck: boolean;
   guest: boolean;
@@ -124,9 +125,9 @@ export function MakeCardsPanel({ decks, deckId, cardsLeft, canCreateDeck, guest,
   onDone: (d: Deck, n: number) => void;
 }) {
   const { t, tp } = useT();
-  const [kind, setKind] = useState<SrcKind>("topic");
+  const [kind, setKind] = useState<SrcKind>(initialText ? "text" : "topic");
   const [topic, setTopic] = useState("");
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText || "");
   const [file, setFile] = useState<null | { name: string; data: string }>(null);
   const [noteQ, setNoteQ] = useState("");
   const [notes, setNotes] = useState<{ id: string; title: string }[] | null>(null);

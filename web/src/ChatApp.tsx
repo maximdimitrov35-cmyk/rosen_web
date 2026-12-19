@@ -60,6 +60,10 @@ import type { Project, ProjectCommand } from "./projects";
 import type { TemplatesLoad } from "./TemplatesDialog";
 const TemplatesDialog = lazy(() => import("./TemplatesDialog").then((m) => ({ default: m.TemplatesDialog })));
 import { parseReply } from "./blocks";
+import { CanvasBusContext, useCanvasController } from "./canvasBus"; // 🖼️ Canvas Phase 1
+import { canvasLimitsFor, guessTitle } from "./canvas";
+const CanvasPanel = lazy(() => import("./CanvasPanel"));
+const CanvasPage = lazy(() => import("./CanvasPage"));
 import type { Template } from "./templates";
 
 interface Chat {
@@ -300,9 +304,12 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory" | "project" | "automations" | "study">("chat");
+  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory" | "project" | "automations" | "study" | "canvas">("chat");
   // 4.3w Rosen Pro: limits follow the server's answer in /api/me (guests: free, and no Pro features).
   const { pro, limits } = usePro();
+  // 🖼️ Canvas Phase 1: the open Canvas (signed-in only; guests never get one, nothing is saved for them)
+  const canvas = useCanvasController(!isGuest);
+  useEffect(() => canvas.setLimits(canvasLimitsFor(pro), pro), [pro]);
   const maxChats = isGuest ? FREE_LIMITS.chats : limits.chats;
   useEffect(() => {
     const open = () => {
@@ -442,7 +449,13 @@ export default function ChatApp({
     }).then(apply);
   }, []);
 
+  // 🖼️ Canvas Phase 1: while the Canvas panel is open, its text (or outline + selection, if long) goes with the message.
   async function liveInfo(content: string, files: Upload[]): Promise<LiveInfo> {
+    const base = await liveInfoBase(content, files);
+    const cv = view === "chat" ? canvas.contextForSend() : null;
+    return cv ? { ...base, canvas: cv } : base;
+  }
+  async function liveInfoBase(content: string, files: Upload[]): Promise<LiveInfo> {
     if (searchOn && !files.length) return { search: true }; // the 🔎 button wins over weather
     if (!isWeatherQuestion(content, files.length > 0)) return {};
     if (!coordsRef.current && geoStateRef.current === "granted") {
@@ -1393,6 +1406,16 @@ export default function ChatApp({
       }, 1600);
     });
   }
+  // 🖼️ Canvas Phase 1: "Open in Canvas" under a Rosen reply → a new 📝 Canvas with the reply's text (blocks left out).
+  async function openReplyInCanvas(m: Message) {
+    const text = copyableText(tx.textFor(m)).trim();
+    if (!text) return;
+    try {
+      await canvas.create({ kind: "doc", title: guessTitle(text, "doc"), content: text });
+    } catch (e: any) {
+      setError(e?.data?.kind === "canvases" ? t("canvas.limitNew") : String(e?.message || t("common.somethingWrong")));
+    }
+  }
   function copyReply(m: Message) {
     copyText(copyableText(tx.textFor(m))).then((ok) => {
       if (!ok) return setError(t("chat.copyFailed"));
@@ -1411,6 +1434,7 @@ export default function ChatApp({
   };
   const shownChats = [...chats].sort(pinnedFirst).filter(matchesQuery);
 
+  const showCanvas = !isGuest && view === "chat" && canvas.panelOpen && Boolean(canvas.doc);
   // 18 Dec 2026 sidebar: one entry per destination. A new feature (🖼️ Canvas, 🎙️ Voice…) is one more line here.
   const goTo = (v: typeof view) => { setView(v); setSidebarOpen(false); setMenuFor(null); };
   const navTiles: { view: typeof view; label: string; cls: string; show: boolean }[] = [
@@ -1419,6 +1443,7 @@ export default function ChatApp({
     { view: "study", label: t("study.nav"), cls: "study-btn", show: true },
     { view: "vault", label: t("chat.vault"), cls: "vault-btn", show: !isGuest },
     { view: "automations", label: t("automations.nav"), cls: "auto-btn", show: !isGuest },
+    { view: "canvas", label: t("canvas.nav"), cls: "canvas-btn", show: !isGuest }, // 🖼️ Canvas Phase 1 (the 6th tile)
   ];
   const infoChips: { key: string; label: string; cls: string; show: boolean; on?: boolean; expanded?: boolean; onClick: () => void }[] = [
     { key: "updates", label: t("chat.updateLog"), cls: "updlog-btn", show: true, on: view === "updates", onClick: () => goTo("updates") },
@@ -1432,7 +1457,8 @@ export default function ChatApp({
   const initials = (me.name || me.email).split(/[ @.]/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase()).join("");
 
   return (
-    <div className={`layout ${sidebarOpen ? "sidebar-open" : ""}`}>
+    <CanvasBusContext.Provider value={isGuest ? null : canvas}>
+    <div className={`layout ${sidebarOpen ? "sidebar-open" : ""}${showCanvas ? ` canvas-open canvas-tab-${canvas.mobileTab}` : ""}`}>
       <div className="scrim" onClick={() => setSidebarOpen(false)} />
       <aside className="sidebar">
         <div className="sidebar-top">
@@ -1634,6 +1660,8 @@ export default function ChatApp({
             onBack={() => setView("chat")}
             onMenu={() => setSidebarOpen(true)}
           />
+        ) : view === "canvas" ? (
+          <CanvasPage ctrl={isGuest ? null : canvas} guest={isGuest} onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} onOpened={() => setView("chat")} />
         ) : view === "study" ? (
           <StudyHubPage guest={isGuest} onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "vault" && !isGuest ? (
@@ -1686,6 +1714,11 @@ export default function ChatApp({
           <div className="model-pill"><span className="dot small" /> gpt-oss-120b</div>
           <SettingsButton />
           {me.isAdmin && !isGuest && <AdminStatsButton />}
+          {showCanvas && (
+            <button type="button" className="share-btn cv-to-canvas" aria-label={splitIcon(t("canvas.showCanvas")).text} title={splitIcon(t("canvas.showCanvas")).text} onClick={() => canvas.setMobileTab("canvas")}>
+              <span aria-hidden="true">{splitIcon(t("canvas.showCanvas")).icon}</span>
+            </button>
+          )}
         </header>
 
         {me.moderation.warnings > 0 && !warningSeen && (
@@ -1822,6 +1855,11 @@ export default function ChatApp({
                       <span aria-hidden="true">{copiedId === m.id ? "✓" : "📋"}</span>
                     </button>
                     <SpeakButton chatId={activeId || "guest"} message={m} />
+                    {!isGuest && (
+                      <button type="button" className="tool-btn cv-open-btn" aria-label={t("canvas.openInCanvas")} title={t("canvas.openInCanvas")} onClick={() => openReplyInCanvas(m)}>
+                        <span aria-hidden="true">🖼️</span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <SpeakButton chatId={activeId || "guest"} message={m} />
@@ -2050,6 +2088,11 @@ export default function ChatApp({
         )}
         </Suspense>
       </main>
+      {showCanvas && (
+        <Suspense fallback={<section className="canvas-panel loading" aria-busy="true" />}>
+          <CanvasPanel ctrl={canvas} onFlashcards={() => { canvas.flush(); setView("study"); }} />
+        </Suspense>
+      )}
       {zoom && (
         <div className="lightbox" onClick={() => setZoom(null)}>
           <img src={zoom} alt="" />
@@ -2097,6 +2140,7 @@ export default function ChatApp({
         />
       )}
     </div>
+    </CanvasBusContext.Provider>
   );
 }
 

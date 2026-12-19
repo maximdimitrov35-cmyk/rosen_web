@@ -58,6 +58,8 @@ import { handleFastAsk } from "./fastask";
 import { handleProjects, projectContextFor, projectExists, PROJECT_DOC, type ProjectContext } from "./projects";
 import { handleTemplates } from "./templates";
 import { handleStudy } from "./study";
+import { canvasPrompt, handleCanvas } from "./canvas"; // 🖼️ Canvas Phase 1
+import { asksForCanvas, cleanCanvasContext, type CanvasContext } from "../src/canvas";
 import { handleDeckShares } from "./deckshares"; // 📚 Study Hub Phase 4
 import { handleStudyPlans, studyPlanChatFor } from "./studyplan"; // 📚 Study Hub Phase 3
 import { deckQuizFor, handleStudyAi, namedNormalNotes, recordDeckQuiz, studyContextFor } from "./studygen"; // 📚 Study Hub Phase 2
@@ -549,6 +551,24 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       }
     }
     const r = await handleChatShares(db, { uid: user.uid, name: user.name }, method, sharesRoute[1] || "", body, url.searchParams, (await readPro(db, user.uid)).pro);
+    return json(r.body, r.status);
+  }
+
+  // 🖼️ Canvas (Phase 1): documents and code next to the chat. Signed-in only, no AI calls (edits come through chat). See worker/canvas.ts.
+  const canvasRoute = pathname.match(/^\/api\/canvas(\/.*)?$/);
+  if (canvasRoute) {
+    let body: any = {};
+    if (method === "POST" || method === "PUT" || method === "PATCH") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 1_200_000) return fail("That's too much at once.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
+    }
+    const r = await handleCanvas(db, user.uid, method, canvasRoute[1] || "", body, (await readPro(db, user.uid)).pro);
     return json(r.body, r.status);
   }
 
@@ -1197,6 +1217,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       geoState?: string;
       resume?: boolean;
       search?: boolean;
+      canvas?: unknown; // 🖼️ the open Canvas (whole text or outline + selection), only while the panel is open
     };
     const uploads = cleanUploads(body.files);
     if (uploads.error) return fail(uploads.error);
@@ -1210,6 +1231,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       resume: body.resume === true,
       search: body.search === true,
       lang,
+      canvas: cleanCanvasContext(body.canvas),
     });
   }
 
@@ -1395,7 +1417,7 @@ async function sendMessage(
   // 12 Dec 2026: the patterns said no → a tiny model gets a second opinion (≤1.5 s, in parallel with the reads below).
   // It sees Rosen's last reply too, for follow-ups. Any failure = no search.
   const routerP: Promise<boolean> =
-    !lean && !notesAsk && !liveNotes && !live.resume && !live.answeringPending && shouldAskRouter(content, files.length > 0)
+    !lean && !notesAsk && !liveNotes && !live.resume && !live.answeringPending && !live.canvas && !asksForCanvas(content) && shouldAskRouter(content, files.length > 0)
       ? historyP
           .then((h) => askSearchRouter(env, content, String(h.find((d) => d.data.role === "assistant")?.data.content || "")))
           .catch(() => false)
@@ -1543,6 +1565,8 @@ async function sendMessage(
     study: [study, planHint].filter(Boolean).join("\n\n") || undefined,
     personality,
     project,
+    // 🖼️ Canvas Phase 1: the open Canvas (or "make this in Canvas") — never on weather replies
+    canvas: !weather && (live.canvas || asksForCanvas(content)) ? canvasPrompt(live.canvas || null, !live.canvas && asksForCanvas(content)) : undefined,
   });
   const res = await answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, {
     lang: live.lang,
@@ -1584,6 +1608,7 @@ interface LiveOpts {
   answeringPending?: boolean; // answering the question that was waiting behind the notes card
   editing?: boolean; // QoL 12 Dec: re-sending an edited message (no new chat title)
   lang?: WLang; // 4.4w: UI language for fixed texts (Rosen's AI replies still follow the user's language)
+  canvas?: CanvasContext | null; // 🖼️ Canvas Phase 1: the open Canvas, sent by the browser with this message
 }
 
 export const NOTES_CARD_TEXT = "🗒️ Rosen wants to read your Normal notes to answer this.";

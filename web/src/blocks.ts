@@ -3,6 +3,7 @@
 // Block formats are the Streamlit ones (CARD, TABLE, PROGRESS, QUIZ, TASK, CALENDAR_ACTION) plus
 // CHECKLIST, CHART, DIAGRAM and EVENT (a shorter name for CALENDAR_ACTION), and FLASHCARDS (📚 Study Hub Phase 2).
 import { cleanCard, type CardInput } from "./study";
+import { parseCanvasBlock, type CanvasBlockData } from "./canvas";
 
 export interface CardBlock { kind: "card"; title: string; body: string; metrics: { label: string; value: string }[] }
 export interface TableBlock { kind: "table"; headers: string[]; rows: string[][] }
@@ -42,7 +43,9 @@ export interface StudyPlanBlock {
   sessions: { start: string; end: string }[];
   unplaced: number;
 }
-export type Block = CardBlock | TableBlock | ProgressBlock | QuizBlock | ChecklistBlock | ChartBlock | DiagramBlock | TaskBlock | EventBlock | FlashcardsBlock | StudyPlanBlock;
+/** 🖼️ Canvas Phase 1: a new Canvas, or anchored edits to the open one (raw text sections, not JSON — see canvas.ts). */
+export interface CanvasBlock extends CanvasBlockData { kind: "canvas" }
+export type Block = CardBlock | TableBlock | ProgressBlock | QuizBlock | ChecklistBlock | ChartBlock | DiagramBlock | TaskBlock | EventBlock | FlashcardsBlock | StudyPlanBlock | CanvasBlock;
 
 export type Segment =
   | { type: "text"; text: string }
@@ -67,15 +70,16 @@ const TAGS: Record<string, Block["kind"]> = {
   CALENDAR_ACTION: "event",
   FLASHCARDS: "flashcards",
   STUDYPLAN: "studyplan",
+  CANVAS: "canvas",
 };
 
 const TAG_NAMES = Object.keys(TAGS);
 // Every way a block can start ("[[ROSEN_QUIZ]]" or "[[QUIZ]]"), for holding back a half-streamed tag.
 const TAG_STARTS = TAG_NAMES.flatMap((t) => [`[[ROSEN_${t}]]`, `[[${t}]]`]);
-const OPEN_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN)\]\]/;
-const BLOCK_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN)\]\]([\s\S]*?)\[\[\/(?:ROSEN_)?\1\]\]/g;
+const OPEN_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN|CANVAS)\]\]/;
+const BLOCK_RE = /\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN|CANVAS)\]\]([\s\S]*?)\[\[\/(?:ROSEN_)?\1\]\]/g;
 // A whole block wrapped in a ``` fence: unwrap it so it still renders.
-const FENCED_RE = /```[a-zA-Z]*[ \t]*\n?\s*(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])\s*\n?```/g;
+const FENCED_RE = /```[a-zA-Z]*[ \t]*\n?\s*(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN|CANVAS)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])\s*\n?```/g;
 
 const str = (v: unknown, max: number) => (typeof v === "string" || typeof v === "number" ? String(v).replace(/\s+/g, " ").trim().slice(0, max) : "");
 const num = (v: unknown): number | null => {
@@ -276,6 +280,10 @@ function validate(kind: Block["kind"], d: any): Block | null {
 export function parseBlock(tag: string, inner: string): Block | null {
   const kind = TAGS[tag];
   if (!kind) return null;
+  if (kind === "canvas") {
+    const c = parseCanvasBlock(inner);
+    return c ? { kind: "canvas", ...c } : null;
+  }
   const raw = stripJsonFence(inner);
   // 1) as written, 2) LaTeX backslashes fixed, 3) 12 Dec: full repair of common model JSON slips
   // (unescaped inner quotes, raw line breaks, smart/single quotes, trailing commas, unquoted keys, odd spaces).
@@ -471,15 +479,15 @@ export function repairJsonBackslashes(src: string): string {
   return out;
 }
 
-const TAG_ALT = "CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR\\\\?_ACTION|FLASHCARDS|STUDYPLAN";
+const TAG_ALT = "CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR\\\\?_ACTION|FLASHCARDS|STUDYPLAN|CANVAS";
 const ZW = "[\\u200b\\u200c\\u2060\\ufeff]*";
 // [[ROSEN_X]] the way models sometimes mangle it: \[\[ROSEN_X\]\] (Markdown-escaped), ROSEN\_X, lower case,
 // spaces or zero-width characters inside the brackets.
 const LOOSE_TAG_RE = new RegExp(`\\\\?\\[${ZW}\\\\?\\[${ZW}\\s*(\\/?)${ZW}(?:ROSEN\\\\?_)?(${TAG_ALT})${ZW}\\s*\\\\?\\]${ZW}\\\\?\\]`, "g");
 // Lower case only counts with the rosen_ prefix, so wiki-style [[task]] in normal text is left alone.
 const LOWER_TAG_RE = new RegExp(`\\[\\[(\\/?)rosen\\\\?_(${TAG_ALT})\\]\\]`, "gi");
-const TICKED_BLOCK_RE = /`(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])`/g;
-const TICKED_TAG_RE = /`+(\[\[\/?ROSEN_(?:CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN)\]\])`+/g;
+const TICKED_BLOCK_RE = /`(\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN|CANVAS)\]\][\s\S]*?\[\[\/(?:ROSEN_)?\2\]\])`/g;
+const TICKED_TAG_RE = /`+(\[\[\/?ROSEN_(?:CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN|CANVAS)\]\])`+/g;
 
 /** 12 Dec: puts mangled block tags back into the exact [[ROSEN_X]] / [[/ROSEN_X]] form. */
 export function normalizeTags(content: string): string {
@@ -493,7 +501,7 @@ export function normalizeTags(content: string): string {
 /** Splits a reply into text and blocks. While streaming, an unfinished block becomes a "pending" placeholder. */
 export function parseReply(content: string, streaming = false): Segment[] {
   const text = normalizeTags(content).replace(FENCED_RE, "$1");
-  if (!/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN)\]\]/.test(text) && !(streaming && /\[\[?[A-Z_]*$/.test(text))) return text ? [{ type: "text", text }] : [];
+  if (!/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN|CANVAS)\]\]/.test(text) && !(streaming && /\[\[?[A-Z_]*$/.test(text))) return text ? [{ type: "text", text }] : [];
   const out: Segment[] = [];
   let last = 0;
   let index = 0;
@@ -527,7 +535,7 @@ export function parseReply(content: string, streaming = false): Segment[] {
     }
   }
   if (streaming) {
-    const open = tail.search(/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN)\]\]/);
+    const open = tail.search(/\[\[(?:ROSEN_)?(CARD|TABLE|PROGRESS|QUIZ|CHECKLIST|CHART|DIAGRAM|TASK|EVENT|CALENDAR_ACTION|FLASHCARDS|STUDYPLAN|CANVAS)\]\]/);
     if (open >= 0) {
       push(tail.slice(0, open).replace(/`{3}[a-zA-Z]*\s*$/, ""));
       out.push({ type: "pending" });

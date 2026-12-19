@@ -177,6 +177,7 @@ export function systemPrompt(opts: {
   study?: string; // 📚 Phase 2: deck names + due/new counts + exam dates (study talk only; never cards, notes or finances)
   personality?: Personality; // 4.2w: chosen style; goes before the core rules so they always win ("classic" adds nothing)
   project?: ProjectContext | null; // 4.3w Pro Phase 2: project chats (instructions before the core rules; memory/tasks/notes after the planner)
+  canvas?: string; // 🖼️ Canvas Phase 1: the open Canvas + the CANVAS block formats (worker/canvas.ts canvasPrompt)
 }): string {
   let p = ROSEN_PERSONALITY + "\n\n";
   const style = personalityBlock(opts.personality);
@@ -203,6 +204,7 @@ export function systemPrompt(opts: {
   if (opts.study) p += opts.study + "\n\n";
   p += (opts.live || LIVE_INFO_PROMPT) + "\n\n" + IMAGE_RULE_PROMPT;
   if (opts.interactive) p += "\n\n" + interactivePrompt(opts.interactive);
+  if (opts.canvas) p += "\n\n" + opts.canvas;
   return p;
 }
 
