@@ -1628,7 +1628,7 @@ export default function ChatApp({
       <aside className="sidebar">
         <div className="sidebar-top">
           <div className="brand">РОСЕН<span className="dot" /></div>
-          <span className="beta">5.0w</span>
+          <span className="beta">5.2w</span>
         </div>
         <button className="btn new-chat" onClick={newChat}>
           <span className="plus">＋</span> {t("chat.newChat")}

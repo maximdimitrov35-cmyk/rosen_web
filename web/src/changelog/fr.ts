@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./types";
 
 // Translated from en.ts (not checked by a native speaker). A version missing here shows the English entry.
 const FR_CHANGELOG: ChangelogEntry[] = [
+  // v3 (Canvas, Voice & Sketch, 5.2w): approved by Max 20 Dec 2026. Not native-checked.
+  {
+    version: 3,
+    date: "19 décembre 2026",
+    title: "Canvas, voix et croquis",
+    items: [
+      { icon: "🖼️", title: "Canvas", body: "Docs et code à côté du chat. Demande une modif, vois le changement exact, puis Accepter ou Annuler." },
+      { icon: "🎙️", title: "Voix mains libres", body: "Touche Parler et parle. Росен écoute, répond à voix haute et réécoute." },
+      { icon: "⚡", title: "Voix + Canvas", body: "Canvas ouvert, les modifs dites à voix haute s'appliquent tout de suite. Dis « annule ça », « relis-le », « enregistre dans mes notes » ou « fais des flashcards »." },
+      { icon: "🎨", title: "Croquis", body: "Dessine au doigt, à la souris ou au stylet. Télécharge-le en image." },
+      { icon: "💬", title: "Demande à propos du dessin", body: "Росен regarde ton croquis et peut en faire des flashcards." },
+    ],
+  },
   // DRAFT (16 Dec 2026, Study Hub P1–P4 + Share chats): hidden until CHANGELOG_VERSION is bumped to 2 — Max approves the text first. Not native-checked.
   {
     version: 2,

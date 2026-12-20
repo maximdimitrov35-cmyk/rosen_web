@@ -134,7 +134,7 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
       <div className="login">
         <LanguageSwitch />
         <div className="login-card">
-          <div className="brand">РОСЕН<span className="dot" /> <span className="beta">5.0w PREVIEW</span></div>
+          <div className="brand">РОСЕН<span className="dot" /> <span className="beta">5.2w PREVIEW</span></div>
           <h1>{isSignup ? t("login.createTitle") : t("login.forgotTitle")}</h1>
           <p className="muted">
             {isSignup
@@ -183,7 +183,7 @@ export default function Login({ onGuest }: { onGuest: () => Promise<void> }) {
     <div className="login">
       <LanguageSwitch />
       <div className="login-card">
-        <div className="brand">РОСЕН<span className="dot" /> <span className="beta">5.0w PREVIEW</span></div>
+        <div className="brand">РОСЕН<span className="dot" /> <span className="beta">5.2w PREVIEW</span></div>
         <h1>{t("login.welcomeBack")}</h1>
         <p className="muted">{t("login.signInHint")}</p>
 

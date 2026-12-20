@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./types";
 
 // English is the source of truth. Newest entry first. No prices, ever.
 const EN_CHANGELOG: ChangelogEntry[] = [
+  // v3 (Canvas, Voice & Sketch, 5.2w): approved by Max 20 Dec 2026.
+  {
+    version: 3,
+    date: "December 19th, 2026",
+    title: "Canvas, voice & sketch",
+    items: [
+      { icon: "🖼️", title: "Canvas", body: "Docs and code open next to the chat. Ask Rosen to write or change something, see the exact change, and Accept or Undo. Versions, Preview, downloads, Save to Notes and Make flashcards are included." },
+      { icon: "🎙️", title: "Hands-free voice", body: "Tap Talk and just speak. Rosen listens, answers out loud, and listens again. Tap to interrupt any time." },
+      { icon: "⚡", title: "Voice + Canvas", body: "With a canvas open, spoken edits apply straight away. Say \"undo that\", \"read it back\", \"save this to Notes\" or \"make flashcards from this\"." },
+      { icon: "🎨", title: "Sketch", body: "Draw with your finger, mouse or stylus, using pens, highlighter, shapes, text, eraser and zoom. Download it as a picture." },
+      { icon: "💬", title: "Ask about your drawing", body: "Tap Ask Rosen or ask \"what's wrong with my drawing?\" and Rosen looks at your sketch. It can even turn it into flashcards." },
+    ],
+  },
   // DRAFT (16 Dec 2026, Study Hub P1–P4 + Share chats): hidden until CHANGELOG_VERSION is bumped to 2 — Max approves the text first.
   {
     version: 2,

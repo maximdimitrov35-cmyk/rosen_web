@@ -108,7 +108,7 @@ import {
 /** Bump to show the first-time guide again to everyone (e.g. after a big update). */
 const GUIDE_VERSION = 3; // keep in step with src/Guide.tsx (3 = 16 Dec 2026 📚 Study Hub step)
 /** 📰 Bump (with a new entry in src/changelog/) to show the "What's new" pop-up once to everyone. */
-const CHANGELOG_VERSION = 2; // keep in step with src/changelogVersion.ts
+const CHANGELOG_VERSION = 3; // keep in step with src/changelogVersion.ts
 
 // 4.4w: allowed values for the app language and theme (anything else is rejected or ignored).
 const UI_LANGS = ["en", "bg", "fr", "ru"];

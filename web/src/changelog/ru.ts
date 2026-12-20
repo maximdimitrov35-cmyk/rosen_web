@@ -2,6 +2,19 @@ import type { ChangelogEntry } from "./types";
 
 // Translated from en.ts (not checked by a native speaker). A version missing here shows the English entry.
 const RU_CHANGELOG: ChangelogEntry[] = [
+  // v3 (Canvas, Voice & Sketch, 5.2w): approved by Max 20 Dec 2026. Not native-checked.
+  {
+    version: 3,
+    date: "19 декабря 2026 г.",
+    title: "Холст, голос и набросок",
+    items: [
+      { icon: "🖼️", title: "Холст", body: "Документы и код рядом с чатом. Попроси Росен что-то написать или изменить, посмотри правку и нажми «Принять» или «Отменить»." },
+      { icon: "🎙️", title: "Голос без рук", body: "Нажми «Говорить» и говори. Росен слушает, отвечает вслух и снова слушает." },
+      { icon: "⚡", title: "Голос + Холст", body: "С открытым холстом голосовые правки применяются сразу. Скажи «отмени», «прочитай», «сохрани в заметки» или «сделай карточки»." },
+      { icon: "🎨", title: "Набросок", body: "Рисуй пальцем, мышью или стилусом. Скачай как картинку." },
+      { icon: "💬", title: "Спроси о рисунке", body: "Росен смотрит на набросок и может сделать из него карточки." },
+    ],
+  },
   // DRAFT (16 Dec 2026, Study Hub P1–P4 + Share chats): hidden until CHANGELOG_VERSION is bumped to 2 — Max approves the text first. Not native-checked.
   {
     version: 2,
