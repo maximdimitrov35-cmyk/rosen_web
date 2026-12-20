@@ -11,6 +11,7 @@
 import { Firestore, serverTime, toFields, type Doc, type Env } from "./firestore";
 import { BIG_TEXT_MODEL, BusyError, DOC_MODEL, analyzeWithGoogle, type Upload } from "./media";
 import { countGroq } from "./statsAdmin";
+import { AllFailed, chainFor, completeText } from "./ai"; // 🔀 provider mix
 import { NOTE_COLLECTION } from "../src/notes";
 import { dayKey, examCountdown, readCard, readDeck, type Card, type Deck } from "../src/study";
 import {
@@ -102,31 +103,23 @@ export async function aiLeft(db: Firestore, uid: string, pro: boolean, now = Dat
 
 // ------------------------------------------------------------------ model calls
 async function groq(env: Env, system: string, user: string, opts: { json?: boolean; maxTokens: number }): Promise<string> {
-  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      model: GEN_MODEL,
-      messages: [
+  // 🔀 Background chain: Gemma 4 → Flash-Lite → Groq gpt-oss-20b (worker/ai.ts). Name kept so callers don't change.
+  try {
+    const r = await completeText(
+      env,
+      chainFor("background"),
+      [
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-      temperature: 0.3,
-      max_tokens: opts.maxTokens,
-      reasoning_effort: "low",
-      ...(opts.json ? { response_format: { type: "json_object" } } : {}),
-    }),
-  });
-  if (res.status === 429 || res.status === 503) throw new BusyError();
-  const data = (await res.json().catch(() => ({}))) as any;
-  if (!res.ok) {
-    // json_object mode can refuse a reply that isn't perfect JSON: Groq hands back what the model wrote.
-    const failed = String(data?.error?.failed_generation || "");
-    if (failed) return failed;
-    throw new Error(`Groq ${res.status}`);
+      { json: opts.json, maxTokens: opts.maxTokens, temperature: 0.3 },
+    );
+    if (r.model.provider === "groq") countGroq(env, r.data); // 📊
+    return r.text;
+  } catch (err) {
+    if (err instanceof AllFailed && err.status === 429) throw new BusyError();
+    throw new Error(`AI ${err instanceof AllFailed ? err.status : 502}`);
   }
-  countGroq(env, data); // 📊
-  return String(data?.choices?.[0]?.message?.content || "");
 }
 
 /** Text of the source (note / pasted / text file), Normal notes only. */

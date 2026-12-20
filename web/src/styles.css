@@ -1990,3 +1990,14 @@ html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14
   .voice-status { font-size: 15px; }
 }
 @media (prefers-reduced-motion: reduce) { .voice-bar .voice-orb { animation: none; } }
+
+/* 🔀 AI provider mix (19 Dec 2026): admins-only "answered by" line + AI meter / override in 📊 stats */
+.msg-ai { margin-top: 4px; font-size: 11px; opacity: .75; overflow-wrap: anywhere; }
+.as-ai-head { margin: 6px 0 0; font-size: 13px; font-weight: 600; }
+.as-ai-row dd { max-width: 62%; }
+.as-ai-row.cool dt::after { content: " ⏸"; }
+.as-override { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.as-override button { font-size: 13px; padding: 5px 12px; border-radius: 999px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); cursor: pointer; }
+.as-override button[aria-pressed="true"] { border-color: var(--accent-2); font-weight: 600; }
+.as-override button:disabled { opacity: .6; cursor: default; }
+.as-override button:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }

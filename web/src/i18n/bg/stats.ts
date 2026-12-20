@@ -28,6 +28,20 @@ const stats: Shape<typeof en> = {
   proExpired: { one: "+{n} още е с Pro, но е изтекъл", other: "+{n} още са с Pro, но им е изтекъл" },
   proCapped: "Проверени са само първите {n} Pro потребители.",
   since: "Броенето започна на {date}; някои числа включват само активност оттогава.",
+  // 🔀 AI provider mix (19 Dec 2026) — not native-checked
+  aiTitle: "🔀 AI доставчици днес",
+  aiUsed: "{used} / ~{limit} {unit}",
+  aiReq: "заявки",
+  aiMin: "мин",
+  aiReset: "нулира се {time}",
+  aiCooling: "На пауза засега, след като удари лимит",
+  aiNote: "Лимитите са приблизителни безплатни стойности (Google и Groq могат да ги сменят). Google и Groq се нулират в полунощ тихоокеанско време, Cloudflare в 00:00 UTC.",
+  override: "Кой отговаря на теб (само за теб)",
+  overrideAuto: "Авто",
+  overrideGemini: "Само Gemini",
+  overrideGroq: "Само Groq",
+  overrideHint: "За A/B тестове. Сменят се само твоите чатове; всички други остават на Авто.",
+  overrideFailed: "Не успях да го сменя. Опитай пак.",
 };
 
 export default stats;

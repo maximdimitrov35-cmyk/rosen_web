@@ -36,6 +36,17 @@ export function count(env: Env, by: Partial<Record<StatKey, number>>, db?: Fires
   return p;
 }
 
+/** Hands a background promise to the request's ctx.waitUntil (when there is one). Never throws. */
+export function keepAlive(p: Promise<unknown>): void {
+  const ctx = als.getStore();
+  if (!ctx) return;
+  try {
+    ctx.waitUntil(p);
+  } catch {
+    /* ctx already finished: the promise still runs */
+  }
+}
+
 /** Total tokens from a Groq chat-completion body or final stream chunk (usage or x_groq.usage). 0 if absent. */
 export function groqTokens(data: any): number {
   const u = data?.usage || data?.x_groq?.usage;

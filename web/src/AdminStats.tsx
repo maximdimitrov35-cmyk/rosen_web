@@ -28,7 +28,28 @@ export interface AdminStatsData {
   counters: Partial<Record<StatKey, number | null>>;
   groqAllowance: number;
   pro: { total: number; stripe: number; admin: number; expired: number; capped: boolean } | null;
+  ai?: AiMeterRow[]; // 🔀 provider mix: per-model use today vs the approximate free allowance
+  aiOverride?: AiOverride;
 }
+
+/** 🔀 One row of the AI meter (worker/ai.ts aiMeter). */
+export interface AiMeterRow {
+  key: string;
+  label: string;
+  provider: "gemini" | "groq" | "cf";
+  used: number;
+  limit: number;
+  unit: "requests" | "minutes";
+  resetAt: number;
+  resetZone: string;
+  cooling: boolean;
+}
+export type AiOverride = "auto" | "gemini" | "groq";
+const OVERRIDE_LABELS: [AiOverride, TKey][] = [
+  ["auto", "stats.overrideAuto"],
+  ["gemini", "stats.overrideGemini"],
+  ["groq", "stats.overrideGroq"],
+];
 
 /** Rows in the order they show (Groq tokens has its own row with calls + share of the daily allowance). */
 const ROWS: { key: StatKey; label: TKey; icon: string }[] = [
@@ -71,6 +92,8 @@ export function AdminStatsPanel({ onClose }: { onClose: () => void }) {
   const [data, setData] = useState<AdminStatsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [ovBusy, setOvBusy] = useState(false);
+  const [ovFailed, setOvFailed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
   const alive = useRef(true);
@@ -107,6 +130,22 @@ export function AdminStatsPanel({ onClose }: { onClose: () => void }) {
     if (isNaN(d.getTime())) return day;
     return new Intl.DateTimeFormat(loc, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(d);
   };
+
+  async function setOverride(mode: AiOverride) {
+    if (ovBusy || data?.aiOverride === mode) return;
+    setOvBusy(true);
+    setOvFailed(false);
+    try {
+      const r = await api<{ aiOverride: AiOverride }>("/api/admin/ai-override", { method: "POST", body: JSON.stringify({ mode }) });
+      if (alive.current) setData((d) => (d ? { ...d, aiOverride: r.aiOverride } : d));
+    } catch {
+      if (alive.current) setOvFailed(true);
+    } finally {
+      if (alive.current) setOvBusy(false);
+    }
+  }
+  const fmtReset = (ms: number) =>
+    new Intl.DateTimeFormat(loc, { weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(ms));
 
   function onKey(e: React.KeyboardEvent) {
     if (e.key === "Escape") {
@@ -186,6 +225,42 @@ export function AdminStatsPanel({ onClose }: { onClose: () => void }) {
               </dd>
             </div>
           </dl>
+        )}
+
+        {data?.ai && data.ai.length > 0 && (
+          <>
+            <h3 className="as-ai-head">{t("stats.aiTitle")}</h3>
+            <dl className="as-list as-ai" aria-busy={loading}>
+              {data.ai.map((r) => {
+                const share = r.limit > 0 ? Math.min(999, Math.round((r.used / r.limit) * 100)) : 0;
+                return (
+                  <div className={`as-row as-ai-row ${r.cooling ? "cool" : ""}`} key={r.key} title={r.cooling ? t("stats.aiCooling") : undefined}>
+                    <dt>{r.label}</dt>
+                    <dd>
+                      <strong className="as-num" data-stat={`ai_${r.key}`}>
+                        {t("stats.aiUsed", { used: num(r.used), limit: num(r.limit), unit: t(r.unit === "minutes" ? "stats.aiMin" : "stats.aiReq") })}
+                      </strong>
+                      <span className="as-sub muted small">{t("stats.aiReset", { time: fmtReset(r.resetAt) })}</span>
+                      <span className={`as-meter ${share >= 80 ? "hot" : ""}`} aria-hidden="true">
+                        <span style={{ width: `${Math.min(100, share)}%` }} />
+                      </span>
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+            <p className="muted small settings-hint">{t("stats.aiNote")}</p>
+            <div className="settings-label" id="as-override-label">{t("stats.override")}</div>
+            <div className="as-override" role="group" aria-labelledby="as-override-label">
+              {OVERRIDE_LABELS.map(([mode, label]) => (
+                <button key={mode} type="button" aria-pressed={(data.aiOverride || "auto") === mode} disabled={ovBusy} onClick={() => void setOverride(mode)}>
+                  {t(label)}
+                </button>
+              ))}
+            </div>
+            <p className="muted small settings-hint">{t("stats.overrideHint")}</p>
+            {ovFailed && <p className="small as-error" role="alert">{t("stats.overrideFailed")}</p>}
+          </>
         )}
 
         <p className="muted small settings-hint as-foot">{t("stats.since", { date: fmtDay(STATS_SINCE) })}</p>

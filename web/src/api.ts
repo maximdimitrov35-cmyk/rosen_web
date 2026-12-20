@@ -153,6 +153,7 @@ export interface ReplyDone {
   userMessageId?: string; // QoL 12 Dec: id of the saved user message (for ✏️ Edit)
   versions?: number; // 4.3w Rosen Pro: how many versions the regenerated reply has now
   version?: number; // …and which one is shown (0-based)
+  ai?: string; // 🔀 admins only: the model that answered ("answered by")
 }
 
 /** Sends a message (with optional files) and streams Rosen's reply. */

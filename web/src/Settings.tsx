@@ -137,6 +137,9 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
 
         {canUseCustom() && <SharedLinksEntry />}
 
+        {/* 🔀 AI provider mix (19 Dec 2026): who writes the replies, and what never leaves Rosen */}
+        <p className="muted small settings-hint settings-ai-privacy">{t("settings.aiPrivacy")}</p>
+
         <p className="small settings-status" role="status" aria-live="polite">
           {status === "account" ? t("settings.savedAccount") : status === "device" ? t("settings.savedDevice") : status === "failed" ? t("settings.saveFailed") : ""}
         </p>

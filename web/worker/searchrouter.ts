@@ -10,6 +10,7 @@
 // It never blocks chat: a timeout, a 429, an error or an odd answer all mean "no search".
 import type { Env } from "./firestore";
 import { count, groqTokens } from "./statsAdmin";
+import { AllFailed, byId, chainFor, completeText } from "./ai"; // 🔀 provider mix
 
 export const ROUTER_MODEL = "qwen/qwen3.8-27b";
 export const ROUTER_TIMEOUT_MS = 1500;
@@ -49,46 +50,32 @@ export async function askSearchRouter(
   lastReply = "",
   fetcher: typeof fetch = fetch,
 ): Promise<boolean> {
-  if (String(env.SEARCH_ROUTER || "").toLowerCase() === "off" || !env.GROQ_API_KEY) return false;
+  if (String(env.SEARCH_ROUTER || "").toLowerCase() === "off" || (!env.GROQ_API_KEY && !env.GOOGLE_API_KEY)) return false;
   if (Date.now() < pausedUntil) return false;
-  const model = String(env.SEARCH_ROUTER_MODEL || "").trim() || ROUTER_MODEL;
   const context = lastReply.trim() ? `Rosen's previous reply (for context): ${lastReply.trim().slice(0, 300)}\n\n` : "";
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), ROUTER_TIMEOUT_MS);
+  // 🔀 Provider mix: Gemma 4 → Flash-Lite → Groq Qwen3 (worker/ai.ts), all inside the same 1.5 s budget.
+  // SEARCH_ROUTER_MODEL (optional text variable) still puts one specific model id first.
+  const custom = String(env.SEARCH_ROUTER_MODEL || "").trim();
+  const chain = chainFor("router");
+  const first = custom ? byId(custom) : undefined;
+  const ordered = first ? [first, ...chain.filter((x) => x.key !== first.key)] : chain;
   try {
-    const res = await fetcher("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: routerPrompt() },
-          { role: "user", content: `${context}Message: ${message.slice(0, 600)}` },
-        ],
-        temperature: 0,
-        max_tokens: 3,
-        reasoning_effort: "none",
-      }),
-      signal: ctl.signal,
-    });
-    if (res.status === 429) {
-      const wait = Number(res.headers.get("retry-after"));
-      pausedUntil = Date.now() + Math.min(3600, Number.isFinite(wait) && wait > 0 ? wait : 60) * 1000;
-      return false;
-    }
-    if (!res.ok) {
-      console.error("Search router failed", res.status);
-      return false;
-    }
-    const data = (await res.json()) as any;
-    const text = String(data?.choices?.[0]?.message?.content || "");
-    const yes = /^\W*search\b/i.test(text);
-    void count(env, { router_calls: 1, router_tokens: groqTokens(data), ...(yes ? { router_searches: 1 } : {}) }); // 📊
+    const r = await completeText(
+      env,
+      ordered,
+      [
+        { role: "system", content: routerPrompt() },
+        { role: "user", content: `${context}Message: ${message.slice(0, 600)}` },
+      ],
+      { temperature: 0, maxTokens: 16, timeoutMs: ROUTER_TIMEOUT_MS },
+      fetcher,
+    );
+    const yes = /^\W*search\b/i.test(r.text);
+    const tokens = r.model.provider === "groq" ? groqTokens(r.data) : 0;
+    void count(env, { router_calls: 1, router_tokens: tokens, ...(yes ? { router_searches: 1 } : {}) }); // 📊
     return yes;
   } catch (err) {
-    if (!ctl.signal.aborted) console.error("Search router error", String(err).slice(0, 120));
+    if (err instanceof AllFailed && err.status === 429) pausedUntil = Date.now() + 60_000;
     return false;
-  } finally {
-    clearTimeout(timer);
   }
 }

@@ -29,6 +29,20 @@ const stats = {
   proExpired: p({ one: "+{n} still marked Pro but expired", other: "+{n} still marked Pro but expired" }),
   proCapped: "Only the first {n} Pro users were checked.",
   since: "Counting started on {date}; some numbers only include activity since then.",
+  // 🔀 AI provider mix (19 Dec 2026)
+  aiTitle: "🔀 AI providers today",
+  aiUsed: "{used} / ~{limit} {unit}",
+  aiReq: "requests",
+  aiMin: "min",
+  aiReset: "resets {time}",
+  aiCooling: "Paused for now after hitting a limit",
+  aiNote: "Limits are approximate free-tier numbers (Google and Groq can change them). Google and Groq reset at midnight Pacific, Cloudflare at 00:00 UTC.",
+  override: "Who answers your replies (only you)",
+  overrideAuto: "Auto",
+  overrideGemini: "Force Gemini",
+  overrideGroq: "Force Groq",
+  overrideHint: "For A/B tests. Only your own chats change; everyone else stays on Auto.",
+  overrideFailed: "Couldn't change it. Try again.",
 } as const;
 
 export default stats;

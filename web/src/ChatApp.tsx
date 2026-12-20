@@ -130,6 +130,7 @@ interface Message {
   versions?: number; // 4.3w Rosen Pro: regenerated versions of this reply (≥ 2 when present)
   version?: number; // which version is shown (0-based)
   stopped?: boolean; // QoL 12 Dec: ⏹ Stop generating cut this reply short
+  ai?: string; // 🔀 admins only: which model answered (from the server's done line)
 }
 
 
@@ -1091,7 +1092,7 @@ export default function ChatApp({
         .map((msg) => (msg.id === replyId ? { ...msg, streaming: false, reading: undefined, stopped: true } : msg.streaming ? { ...msg, streaming: false } : msg)),
     );
   }
-  const finishReply = (replyId: string, caption?: string, sources?: ReplyDone["sources"], savedId?: string) =>
+  const finishReply = (replyId: string, caption?: string, sources?: ReplyDone["sources"], savedId?: string, ai?: string) =>
     setMessages((m) =>
       m.map((msg) =>
         msg.id === replyId
@@ -1101,6 +1102,7 @@ export default function ChatApp({
               content: caption && msg.image ? caption : msg.content,
               ...(sources?.length ? { sources } : {}),
               ...(savedId ? { savedId } : {}),
+              ...(ai ? { ai } : {}),
             }
           : msg,
       ),
@@ -1211,7 +1213,7 @@ export default function ChatApp({
         },
         live,
       );
-      finishReply(replyId, done.caption, done.sources, done.messageId);
+      finishReply(replyId, done.caption, done.sources, done.messageId, done.ai);
       if (done.userMessageId) setMessages((m) => m.map((msg) => (msg.id === userMsg.id ? { ...msg, savedId: done.userMessageId } : msg)));
       if (done.notesPermission) setMessages((m) => m.map((msg) => (msg.id === replyId ? { ...msg, type: "notes_permission" } : msg)));
       flushWaitingUi(replyId, done.messageId);
@@ -1356,7 +1358,7 @@ export default function ChatApp({
     try {
       const live = await liveInfo(content, []);
       const done = await editMessage(chatId, m.savedId, content, replyHandlers(replyId, signal), live);
-      finishReply(replyId, done.caption, done.sources, done.messageId);
+      finishReply(replyId, done.caption, done.sources, done.messageId, done.ai);
       if (done.notesPermission) setMessages((ms) => ms.map((x) => (x.id === replyId ? { ...x, type: "notes_permission" } : x)));
       if (done.userMessageId) setMessages((ms) => ms.map((x) => (x.id === userMsg.id ? { ...x, savedId: done.userMessageId } : x)));
       flushWaitingUi(replyId, done.messageId);
@@ -1391,7 +1393,7 @@ export default function ChatApp({
     const signal = startStream();
     try {
       const done = await answerNotesCard(chatId, savedId, choice, replyHandlers(replyId, signal));
-      finishReply(replyId, done.caption, done.sources, done.messageId);
+      finishReply(replyId, done.caption, done.sources, done.messageId, done.ai);
       flushWaitingUi(replyId, done.messageId);
     } catch (e: any) {
       if (isAbort(e, signal)) {
@@ -1422,7 +1424,7 @@ export default function ChatApp({
     const signal = startStream();
     try {
       const done = await sendGuestMessage(guest!.token, history, content, files, replyHandlers(replyId, signal), live);
-      finishReply(replyId, done.caption, done.sources);
+      finishReply(replyId, done.caption, done.sources, undefined, done.ai);
       if (done.usage) onGuestUpdate?.({ ...guest!, usage: done.usage });
       if (done.needLocation) setTimeout(() => afterReply(done, content, null), 0);
     } catch (e: any) {
@@ -1475,7 +1477,7 @@ export default function ChatApp({
     const signal = startStream();
     try {
       const done = await regenerateMessage(chatId, m.savedId, replyHandlers(id, signal));
-      setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, streaming: false, versions: done.versions ?? x.versions, version: done.version ?? x.version } : x)));
+      setMessages((ms) => ms.map((x) => (x.id === id ? { ...x, streaming: false, versions: done.versions ?? x.versions, version: done.version ?? x.version, ...(done.ai ? { ai: done.ai } : {}) } : x)));
     } catch (e: any) {
       if (isAbort(e, signal)) {
         // Stopped before any text: the old version stays. Otherwise keep the part that arrived.
@@ -2034,6 +2036,11 @@ export default function ChatApp({
                         🔗 {s.label || siteName(s.url) || s.title || t("chat.source")}
                       </a>
                     ))}
+                  </div>
+                )}
+                {m.ai && !m.streaming && (
+                  <div className="msg-ai muted" title="Answered by (admins only)">
+                    🛠️ {m.ai}
                   </div>
                 )}
               </div>

@@ -1,5 +1,6 @@
 // 5.0w: image generation (Cloudflare Workers AI) and file / screenshot analysis.
 import type { Env } from "./firestore";
+import { MODELS, available, byId, noteRateLimit, recordUse } from "./ai"; // 🔀 provider mix
 
 export const VISION_MODEL = "qwen/qwen3.8-27b"; // same as Streamlit's GROQ_VISION_MODEL
 export const DOC_MODEL = "gemma-4-26b-a4b-it"; // same as Streamlit's GOOGLE_DOC_MODEL
@@ -103,27 +104,41 @@ export async function analyzeWithGoogle(env: Env, prompt: string, files: Upload[
     .map((f) => ({ inline_data: { mime_type: f.mime, data: f.data } }));
   parts.push({ text: prompt });
   const body = JSON.stringify({ contents: [{ role: "user", parts }] });
-  let res: Response | null = null;
-  let data: any = {};
-  // Google sometimes answers 503 "high demand" / 429 for a moment: wait and try again (3 tries in total).
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await new Promise((r) => setTimeout(r, attempt * 2000));
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": env.GOOGLE_API_KEY },
-      body,
-    });
-    data = await res.json().catch(() => ({}));
-    if (res.ok || (res.status !== 503 && res.status !== 429 && res.status !== 500)) break;
+  // 🔀 Fallback chain: the asked model first, then the other free Google models that read PDFs/long text.
+  const chain = [model, ...(model === DOC_MODEL ? [MODELS.flash31.id, MODELS.flash35.id] : [MODELS.flash35.id, DOC_MODEL])].filter((id, i, a) => a.indexOf(id) === i);
+  let busy = false;
+  let lastError = "";
+  for (const id of chain) {
+    const info = byId(id);
+    if (info && !(await available(env, info))) continue;
+    let res: Response | null = null;
+    let data: any = {};
+    // Google sometimes answers 503 "high demand" / 500 for a moment: wait and try the same model once more.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 1500));
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${id}:generateContent`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": env.GOOGLE_API_KEY },
+        body,
+      });
+      data = await res.json().catch(() => ({}));
+      if (res.ok || (res.status !== 503 && res.status !== 500)) break;
+    }
+    if (!res!.ok) {
+      if (res!.status === 503 || res!.status === 429) busy = true;
+      if (info && res!.status === 429) noteRateLimit(info, res!.headers.get("retry-after"), JSON.stringify(data));
+      lastError = `Google ${res!.status}: ${String(data?.error?.message || "").slice(0, 200)}`;
+      if (res!.status === 400 || res!.status === 413) break; // the file itself is the problem: another model won't help
+      continue;
+    }
+    if (info) void recordUse(env, info);
+    // Gemma can return its thinking as separate "thought" parts: show only the real answer.
+    const parts2 = (data?.candidates?.[0]?.content?.parts || []) as any[];
+    const answer = parts2.filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
+    return answer || parts2.map((p) => p.text || "").join("").trim();
   }
-  if (!res!.ok) {
-    if (res!.status === 503 || res!.status === 429) throw new BusyError();
-    throw new Error(`Google ${res!.status}: ${String(data?.error?.message || "").slice(0, 200)}`);
-  }
-  // Gemma can return its thinking as separate "thought" parts: show only the real answer.
-  const parts2 = (data?.candidates?.[0]?.content?.parts || []) as any[];
-  const answer = parts2.filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
-  return answer || parts2.map((p) => p.text || "").join("").trim();
+  if (busy) throw new BusyError();
+  throw new Error(lastError || "Google: every model is busy");
 }
 
 /** Text/code file contents, added to the prompt the same way Streamlit does. */

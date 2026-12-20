@@ -14,6 +14,8 @@ const settings: Shape<typeof en> = {
   savedAccount: "Запазено в профила ти.",
   savedDevice: "Запазено на това устройство.",
   saveFailed: "Не успях да запазя в профила ти. На това устройство пак работи.",
+  // 🔀 AI provider mix (19 Dec 2026) — not native-checked
+  aiPrivacy: "🔏 Отговорите се пишат от AI модели на Google (Gemini) и Groq. При безплатния план на Google, Google може да използва изпратеното от теб, за да подобрява продуктите си (извън ЕС/ЕИП, Обединеното кралство и Швейцария). Росен никога не изпраща твоите Финанси или Лични бележки.",
 };
 
 export default settings;

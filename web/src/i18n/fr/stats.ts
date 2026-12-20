@@ -28,6 +28,20 @@ const stats: Shape<typeof en> = {
   proExpired: { one: "+{n} encore marqué Pro mais expiré", other: "+{n} encore marqués Pro mais expirés" },
   proCapped: "Seuls les {n} premiers utilisateurs Pro ont été vérifiés.",
   since: "Le comptage a commencé le {date} ; certains chiffres ne comptent que l'activité depuis.",
+  // 🔀 AI provider mix (19 Dec 2026) — not native-checked
+  aiTitle: "🔀 Fournisseurs d'IA aujourd'hui",
+  aiUsed: "{used} / ~{limit} {unit}",
+  aiReq: "requêtes",
+  aiMin: "min",
+  aiReset: "remise à zéro {time}",
+  aiCooling: "En pause pour l'instant après une limite atteinte",
+  aiNote: "Les limites sont des chiffres approximatifs de l'offre gratuite (Google et Groq peuvent les changer). Google et Groq repartent à zéro à minuit (heure du Pacifique), Cloudflare à 00:00 UTC.",
+  override: "Qui répond à tes messages (toi seul)",
+  overrideAuto: "Auto",
+  overrideGemini: "Forcer Gemini",
+  overrideGroq: "Forcer Groq",
+  overrideHint: "Pour les tests A/B. Seuls tes propres chats changent ; tout le monde reste en Auto.",
+  overrideFailed: "Impossible de changer. Réessaie.",
 };
 
 export default stats;

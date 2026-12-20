@@ -2,7 +2,7 @@
 // Model: openai/gpt-oss-20b (its own Groq limits, so it doesn't eat into chat's gpt-oss-120b budget).
 // Each translation is cached in Firestore, so a message/title is translated once per language.
 import { Firestore, toFields, type Env } from "./firestore";
-import { TITLE_MODEL } from "./rosen";
+import { AllFailed, chainFor, completeText } from "./ai"; // 🔀 provider mix
 import { countGroq } from "./statsAdmin"; // 📊
 import { LANG_NAMES, contentHash, needsTranslation, protect, restore, translatable, type TLang } from "../src/translateText";
 
@@ -32,29 +32,25 @@ export async function translateItems(env: Env, items: Item[], lang: TLang, kind:
     (kind === "titles" ? "These are short chat titles: keep them short (2-6 words), no quotes. " : "Keep Markdown, emoji, line breaks, names, numbers and formatting. ") +
     "Copy placeholders like ⟦0⟧ exactly, once each. If an item is already in " + name + ", return it unchanged. " +
     'Reply with JSON only: {"items":[{"id":"…","text":"…"}]} with every id.';
-  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      model: TITLE_MODEL,
-      messages: [
+  // 🔀 Background chain: Gemma 4 → Flash-Lite → Groq gpt-oss-20b (worker/ai.ts). All busy → BusyError.
+  let r;
+  try {
+    r = await completeText(
+      env,
+      chainFor("background"),
+      [
         { role: "system", content: system },
         { role: "user", content: JSON.stringify({ items }) },
       ],
-      temperature: 0.2,
-      reasoning_effort: "low",
-      response_format: { type: "json_object" },
-      max_completion_tokens: Math.min(6000, 600 + Math.ceil(items.reduce((n, i) => n + i.text.length, 0) * 1.2)),
-    }),
-  });
-  if (res.status === 429) throw new BusyError("busy");
-  if (!res.ok) {
-    console.error("Translate error", res.status, (await res.text().catch(() => "")).slice(0, 300));
-    throw new Error(`translate ${res.status}`);
+      { json: true, temperature: 0.2, maxTokens: Math.min(6000, 600 + Math.ceil(items.reduce((n, i) => n + i.text.length, 0) * 1.2)) },
+    );
+  } catch (err) {
+    if (err instanceof AllFailed && err.status === 429) throw new BusyError("busy");
+    console.error("Translate error", err instanceof AllFailed ? err.tried.join(", ") : String(err).slice(0, 200));
+    throw new Error(`translate ${err instanceof AllFailed ? err.status : 502}`);
   }
-  const data = (await res.json()) as any;
-  countGroq(env, data); // 📊
-  const raw = String(data.choices?.[0]?.message?.content || "");
+  if (r.model.provider === "groq") countGroq(env, r.data); // 📊
+  const raw = r.text;
   return parseItems(raw, new Set(items.map((i) => i.id)));
 }
 

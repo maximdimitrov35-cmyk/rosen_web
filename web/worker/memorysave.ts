@@ -9,7 +9,7 @@ import { Firestore, toFields, type Env } from "./firestore";
 import { MEMORY_DOC, readMemoryItems } from "./memory";
 import { MEMORY_ITEM_MAX } from "../src/pro";
 import { readProjectMemory } from "../src/projects";
-import { TITLE_MODEL } from "./rosen";
+import { chainFor, completeText, parseJsonLoose } from "./ai"; // 🔀 provider mix
 import { countGroq } from "./statsAdmin"; // 📊
 
 /** Most messages skip the AI call entirely: only first-person "about me" statements go through. */
@@ -113,30 +113,19 @@ export async function saveMemoriesFrom(
     if (project) limit = project.limit;
     if (items.length >= limit) return []; // full: never evict
     const known = project ? [...accountItems, ...items] : items; // what the model sees as "already remembered"
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: TITLE_MODEL,
-        messages: [
-          { role: "system", content: SYSTEM },
-          { role: "user", content: "Existing memories:\n" + known.map((m) => "- " + m).join("\n") + "\n\nUser message:\n" + userMessage.slice(0, 2000) },
-        ],
-        temperature: 0,
-        max_tokens: 300,
-        reasoning_effort: "low",
-        response_format: { type: "json_object" },
-      }),
-    });
-    if (!res.ok) return []; // 429 / errors: silently skip
-    const data = (await res.json().catch(() => ({}))) as any;
-    countGroq(env, data); // 📊
-    let parsed: any = {};
-    try {
-      parsed = JSON.parse(String(data.choices?.[0]?.message?.content || "{}"));
-    } catch {
-      return [];
-    }
+    // 🔀 Background chain (Gemma 4 → Flash-Lite → Groq 20b). Busy / errors: silently skip.
+    const r = await completeText(
+      env,
+      chainFor("background"),
+      [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: "Existing memories:\n" + known.map((m) => "- " + m).join("\n") + "\n\nUser message:\n" + userMessage.slice(0, 2000) },
+      ],
+      { json: true, temperature: 0, maxTokens: 300 },
+    ).catch(() => null);
+    if (!r) return [];
+    if (r.model.provider === "groq") countGroq(env, r.data); // 📊
+    const parsed: any = parseJsonLoose(r.text) || {};
     const add = cleanCandidates(parsed?.add, known, limit - items.length);
     if (!add.length) return [];
     const next = [...items, ...add];

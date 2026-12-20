@@ -24,6 +24,7 @@ import { MEMORY_DOC, memoryForChat } from "./memory";
 import { plannerContext } from "./planner";
 import { systemPrompt, searchSystemPrompt } from "./rosen";
 import { runSearch, SearchError, type Source } from "./search";
+import { AllFailed, chainFor, completeText } from "./ai"; // 🔀 provider mix
 import { geocodeCity, weatherContext, weatherLine } from "./live";
 import { emailResult, newMeter, type MailResult, type Meter } from "./automail";
 import { MSG_FIELDS, sendToApps, type AppsResult } from "./messaging"; // 📨 Discord / Telegram
@@ -258,19 +259,13 @@ export interface TickResult {
 type Groq = { text: string } | { busy: true } | { error: string };
 
 async function groqText(env: Env, messages: { role: string; content: string }[], maxTokens: number, meter?: Meter): Promise<Groq> {
+  // 🔀 Background chain: Gemma 4 → Flash-Lite → Groq gpt-oss-20b (worker/ai.ts). Name kept so callers don't change.
   try {
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: AUTO_MODEL, messages, stream: false, reasoning_effort: "low", max_completion_tokens: maxTokens, temperature: 0.7 }),
-    });
-    if (res.status === 429) return { busy: true };
-    if (!res.ok) return { error: `Groq ${res.status}` };
-    const data = (await res.json().catch(() => null)) as any;
-    if (meter) meter.tokens += Number(data?.usage?.total_tokens) || 0; // admin stats (groq_tokens)
-    const text = String(data?.choices?.[0]?.message?.content || "").trim();
-    return text ? { text } : { error: "empty answer" };
+    const r = await completeText(env, chainFor("background"), messages, { maxTokens, temperature: 0.7 });
+    if (meter && r.model.provider === "groq") meter.tokens += Number(r.data?.usage?.total_tokens) || 0; // admin stats (groq_tokens)
+    return { text: r.text };
   } catch (err) {
+    if (err instanceof AllFailed) return err.status === 429 ? { busy: true } : { error: `AI ${err.status}` };
     return { error: String(err).slice(0, 120) };
   }
 }

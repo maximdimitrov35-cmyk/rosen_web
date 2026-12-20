@@ -4,7 +4,6 @@ import { verifyUser, type User } from "./auth";
 import { Bytes, Firestore, serverTime, toFields, type Env } from "./firestore";
 import {
   STORE_LIMIT_B64,
-  VISION_MODEL,
   BusyError,
   analyzeWithGoogle,
   cleanUploads,
@@ -75,6 +74,7 @@ import { UI_KEY_RE, cleanUiValue, parseReply } from "../src/blocks";
 import { SearchError, runSearch, searchHistory, type Source } from "./search";
 import { isLocationReply, localizeResponse, reqLang, wt, type WLang } from "./i18n";
 import { cachedEntry, titleFor, translateMessages, translateTitles } from "./translate";
+import { AllFailed, OVERRIDES, OVERRIDE_FIELD, aiMeter, chainFor, completeText, isHardMessage, openChatStream, quickTitle, transcribeAudio, type Override, type Task as AiTask } from "./ai"; // 🔀 provider mix
 import { LEAN_HISTORY_LIMIT, cleanGeo, maskSecrets, weatherContext, type Geo } from "./live";
 import { guestStart, guestUse, resetFinish, resetStart, signupFinish, signupStart } from "./accounts";
 import {
@@ -86,9 +86,7 @@ import {
   requireUnlocked,
 } from "./hashpass";
 import {
-  MAIN_MODEL,
   RATE_LIMIT_MESSAGE,
-  TITLE_MODEL,
   searchSystemPrompt,
   systemPrompt,
   trimHistory as trimHistoryTo,
@@ -437,7 +435,28 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     if (!user.isAdmin) return fail("You do not have permission to access User Management.", 403);
     if (pathname === "/api/admin/users" && method === "GET") return json({ users: await listUsers(db, env) });
     if (pathname === "/api/admin/log" && method === "GET") return json({ log: await recentLog(db) });
-    if (pathname === "/api/admin/stats" && method === "GET") return json(await adminStats(db)); // 📊 today's numbers
+    if (pathname === "/api/admin/stats" && method === "GET") {
+      // 📊 today's numbers + 🔀 AI meter (2 more reads) + this admin's provider override (1 small read)
+      const [stats, ai, me] = await Promise.all([
+        adminStats(db),
+        aiMeter(db).catch(() => []),
+        db.get(`users/${user.uid}`, [OVERRIDE_FIELD]).catch(() => null),
+      ]);
+      return json({ ...stats, ai, aiOverride: readOverride(me?.data?.[OVERRIDE_FIELD], true) });
+    }
+    // 🔀 POST /api/admin/ai-override {mode: "auto"|"gemini"|"groq"} — Max's A/B switch, stored on his own account only.
+    if (pathname === "/api/admin/ai-override" && method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+      const mode = String(body.mode || "");
+      if (!(OVERRIDES as string[]).includes(mode)) return fail("Pick Auto, Gemini or Groq.", 400);
+      await db.commit([
+        {
+          update: { name: db.docName(`users/${user.uid}`), fields: toFields({ [OVERRIDE_FIELD]: mode }) },
+          updateMask: { fieldPaths: [OVERRIDE_FIELD] },
+        },
+      ]);
+      return json({ aiOverride: mode });
+    }
     // 📨 One-time Telegram setup: checks the bot token (getMe) and registers Rosen's webhook (setWebhook).
     if (pathname === "/api/admin/telegram/setup" && method === "POST") {
       const r = await setupTelegram(env);
@@ -1435,7 +1454,7 @@ async function sendMessage(
     lean ? Promise.resolve("") : plannerContext(db, user.uid, tz).catch(() => ""),
     // 4.2w: account personality (two small fields). A failed read just means Classic.
     // 4.3w: the Pro fields come along in the same read (a failed read = free, Classic).
-    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ACTIVE_FIELD]).catch(() => null),
+    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...PRO_FIELD_LIST, ACTIVE_FIELD, ...(user.isAdmin ? [OVERRIDE_FIELD] : [])]).catch(() => null),
     routerP,
     // 📚 Phase 2: deck names + due/new counts + exam dates, only when the message is about studying (≤ 50 deck reads).
     lean ? Promise.resolve("") : studyContextFor(db, user.uid, content, tz),
@@ -1578,6 +1597,7 @@ async function sendMessage(
   const res = await answer(env, ctx, system, weather ? past.slice(-LEAN_HISTORY_LIMIT) : past, content, files, save, after, doneExtra, {
     lang: live.lang,
     hist: lim,
+    route: chatRoute(content, { canvasKind: weather ? null : live.canvas?.kind, isAdmin: user.isAdmin, override: account?.data?.[OVERRIDE_FIELD] }),
   });
   return lead ? withLeadingText(res, lead) : res;
 }
@@ -1644,8 +1664,8 @@ const AUDIO_EXT: Record<string, string> = {
 };
 const VOICE_MAX_BYTES = 10 * 1024 * 1024;
 
-/** Per-user Whisper cap (best effort, per Worker isolate; Groq's own 429 still applies on top). */
-export const TRANSCRIBE_PER_MINUTE = 20;
+/** Per-user Whisper cap (best effort, per Worker isolate; the providers' own limits still apply on top). */
+export const TRANSCRIBE_PER_MINUTE = 8; // 🔀 was 20 — Groq Whisper is ~10/min for the whole app now
 const transcribeHits = new Map<string, number[]>();
 export function transcribeAllowed(uid: string, now: number = Date.now()): boolean {
   const recent = (transcribeHits.get(uid) || []).filter((t) => now - t < 60_000);
@@ -1659,7 +1679,7 @@ export function transcribeAllowed(uid: string, now: number = Date.now()): boolea
   return true;
 }
 
-/** Forwards a recording to Groq whisper-large-v3 (language auto-detected) and returns the text. */
+/** Transcribes a recording (language auto-detected) and returns the text. */
 async function transcribe(request: Request, env: Env): Promise<Response> {
   const type = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   const ext = AUDIO_EXT[type];
@@ -1669,25 +1689,15 @@ async function transcribe(request: Request, env: Env): Promise<Response> {
   const audio = await request.arrayBuffer();
   if (audio.byteLength > VOICE_MAX_BYTES) return fail("That recording is too long. Try a shorter one.", 413);
   if (audio.byteLength < 200) return fail("Rosen didn't catch any words. Please try recording again.");
-  const form = new FormData();
-  form.append("file", new File([audio], `voice.${ext}`, { type }));
-  form.append("model", "whisper-large-v3");
-  form.append("temperature", "0");
-  form.append("response_format", "json");
-  const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
-    method: "POST",
-    headers: { authorization: `Bearer ${env.GROQ_API_KEY}` },
-    body: form,
-  });
-  if (res.status === 429) return fail(RATE_LIMIT_MESSAGE, 429);
-  if (!res.ok) {
-    console.error("Whisper error", res.status, maskSecrets(await res.text().catch(() => "")));
-    return fail("Rosen couldn't hear that one. Please try recording again.", 502);
+  // 🔀 Workers AI Whisper turbo first, then Groq whisper-large-v3 / -turbo (see worker/ai.ts).
+  const r = await transcribeAudio(env, audio, type, ext);
+  if ("error" in r) {
+    if (r.error === "empty") return fail("Rosen didn't catch any words. Please try recording again.");
+    console.error("Transcription failed", r.tried.join(", "));
+    return r.error === "busy" ? fail(RATE_LIMIT_MESSAGE, 429) : fail("Rosen couldn't hear that one. Please try recording again.", 502);
   }
-  countGroq(env); // 📊 whisper: calls only (audio isn't billed in tokens)
-  const data = (await res.json().catch(() => ({}))) as { text?: string };
-  const text = String(data.text || "").trim();
-  if (!text) return fail("Rosen didn't catch any words. Please try recording again.");
+  if (r.model.provider === "groq") countGroq(env); // 📊 whisper: calls only (audio isn't billed in tokens)
+  const text = r.text;
   return json({ text });
 }
 
@@ -1702,7 +1712,7 @@ async function answer(
   save: (full: string, seconds: number | null, image?: string, sources?: Source[]) => Promise<void>,
   after?: () => Promise<void>,
   extraDone: Record<string, unknown> = {},
-  opts: { search?: boolean; lang?: WLang; hist?: { history: number; historyChars: number } } = {},
+  opts: { search?: boolean; lang?: WLang; hist?: { history: number; historyChars: number }; route?: AiRoute } = {},
 ): Promise<Response> {
   const lang = opts.lang || "en";
   // 4.3w: Rosen Pro sends a longer history (30 messages / 12,000 characters instead of 15 / 6,000).
@@ -1737,8 +1747,8 @@ async function answer(
       : userText;
     const messages = [{ role: "system", content: system }, ...trimHistory(past), { role: "user", content: userContent }];
     return streamReply(env, ctx, messages, (full, s) => save(full, s), undefined, extraDone, images.length
-      ? { model: VISION_MODEL, extra: { temperature: 0.2, max_completion_tokens: 2048 }, lang }
-      : { lang });
+      ? { extra: { temperature: 0.2, max_completion_tokens: 2048 }, lang, route: { ...opts.route, task: "vision" } }
+      : { lang, route: opts.route });
   }
 
   // The latest picture Rosen made within its last 3 replies (so "can you make it green?" works
@@ -1780,7 +1790,7 @@ async function answer(
   }
 
   const messages = [{ role: "system", content: system }, ...trimHistory([...past, { role: "user", content }])];
-  return streamReply(env, ctx, messages, (full, s) => save(full, s), undefined, extraDone, { lang });
+  return streamReply(env, ctx, messages, (full, s) => save(full, s), undefined, extraDone, { lang, route: opts.route });
 }
 
 function ndjson(lines: unknown[]) {
@@ -1789,7 +1799,25 @@ function ndjson(lines: unknown[]) {
   });
 }
 
-/** Streams a Groq reply as NDJSON text deltas, then calls onDone with the full text. */
+/** 🔀 Which chain a reply uses (worker/ai.ts). `admin` adds the tiny "answered by" model id to the done line. */
+export interface AiRoute {
+  task?: AiTask;
+  override?: Override;
+  admin?: boolean;
+}
+export function readOverride(v: unknown, isAdmin: boolean): Override {
+  return isAdmin && (OVERRIDES as unknown[]).includes(v) ? (v as Override) : "auto";
+}
+/** Normal chat or "hard" (maths / code / code Canvas / long) for this message. */
+export function chatRoute(content: string, opts: { canvasKind?: string | null; isAdmin: boolean; override?: unknown }): AiRoute {
+  return {
+    task: isHardMessage(content, { canvasKind: opts.canvasKind }) ? "chat_hard" : "chat",
+    override: readOverride(opts.override, opts.isAdmin),
+    admin: opts.isAdmin,
+  };
+}
+
+/** Streams a reply (first provider in the chain that answers) as NDJSON text deltas, then calls onDone with the full text. */
 async function streamReply(
   env: Env,
   ctx: ExecutionContext,
@@ -1797,23 +1825,22 @@ async function streamReply(
   onDone: (full: string, seconds: number | null) => Promise<void>,
   after?: () => Promise<void>,
   extraDone: Record<string, unknown> = {},
-  opts: { model?: string; extra?: Record<string, unknown>; lang?: WLang } = {},
+  opts: { extra?: Record<string, unknown>; lang?: WLang; route?: AiRoute } = {},
 ): Promise<Response> {
   const started = Date.now();
-  const call = (extra: Record<string, unknown>) =>
-    fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-      // QoL 12 Dec: include_usage makes Groq send a final usage chunk (choices: []), so 📊 counts chat tokens too.
-      body: JSON.stringify({ model: opts.model || MAIN_MODEL, messages, stream: true, stream_options: { include_usage: true }, ...extra }),
-    });
-  const groq = await call(opts.extra || {});
-
-  if (!groq.ok || !groq.body) {
-    const reply = groq.status === 429 ? RATE_LIMIT_MESSAGE : "Rosen couldn't answer this time. Please try again.";
-    console.error("Groq error", groq.status, (await groq.text().catch(() => "")).slice(0, 300));
-    return fail(reply, groq.status === 429 ? 429 : 502);
+  // 🔀 Gemini Flash-Lite first, Groq as overflow (or Groq first for hard messages / vision). include_usage makes the
+  // provider send a final usage chunk (choices: []), so 📊 still counts Groq chat tokens.
+  const route = opts.route || {};
+  let pick: Awaited<ReturnType<typeof openChatStream>>;
+  try {
+    pick = await openChatStream(env, chainFor(route.task || "chat", route.override || "auto"), messages, opts.extra || {});
+  } catch (err) {
+    const status = err instanceof AllFailed ? err.status : 502;
+    console.error("All AI providers failed", err instanceof AllFailed ? err.tried.join(", ") : String(err).slice(0, 200));
+    return fail(status === 429 ? RATE_LIMIT_MESSAGE : "Rosen couldn't answer this time. Please try again.", status === 429 ? 429 : 502);
   }
+  const isGroq = pick.model.provider === "groq";
+  if (route.admin) extraDone = { ...extraDone, ai: pick.model.id }; // 🛠️ admins only: "answered by"
 
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
@@ -1826,7 +1853,7 @@ async function streamReply(
     let tokens = 0; // 📊 Groq puts usage (x_groq.usage / usage with include_usage) in the last chunk
     let counted = false;
     let saved = false; // onDone runs once, even if the browser leaves while the last line is written
-    const reader = groq.body!.getReader();
+    const reader = pick.body.getReader();
     try {
       while (true) {
         const { done, value } = await reader.read();
@@ -1854,7 +1881,7 @@ async function streamReply(
       }
       const seconds = Math.round((Date.now() - started) / 100) / 10;
       counted = true;
-      countGroq(env, { usage: { total_tokens: tokens } }); // 📊
+      if (isGroq) countGroq(env, { usage: { total_tokens: tokens } }); // 📊
       saved = true;
       await onDone(full, seconds);
       await writer.write(encoder.encode(JSON.stringify({ done: true, seconds, ...extraDone }) + "\n"));
@@ -1862,7 +1889,7 @@ async function streamReply(
       // Also lands here when the user taps ⏹ Stop (the browser closes the connection, so writes fail):
       // stop Groq generating, count what was used, and keep the part of the reply written so far.
       reader.cancel().catch(() => {});
-      if (!counted) countGroq(env, { usage: { total_tokens: tokens || Math.ceil(full.length / 4) } }); // 📊 estimate when cut short
+      if (!counted && isGroq) countGroq(env, { usage: { total_tokens: tokens || Math.ceil(full.length / 4) } }); // 📊 estimate when cut short
       if (!/abort|cancel|disconnect|closed/i.test(String(err))) console.error("Stream error", err);
       if (!saved) await onDone(full, null).catch(() => {});
       await writer.write(encoder.encode(JSON.stringify({ error: wt(opts.lang || "en", "cutOff") }) + "\n")).catch(() => {});
@@ -1967,32 +1994,29 @@ async function guestSend(db: Firestore, env: Env, ctx: ExecutionContext, body: R
       : { canPlan: false, kinds: interactiveKinds(content, false), tz: typeof body.tz === "string" ? body.tz : undefined },
     personality,
   });
-  return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { lang });
+  return answer(env, ctx, system, past, content, uploads.files, async () => {}, undefined, { usage: use.usage }, { lang, route: chatRoute(content, { isAdmin: false }) });
 }
 
 async function generateTitle(db: Firestore, env: Env, chatPath: string, firstMessage: string) {
   try {
-    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.GROQ_API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: TITLE_MODEL,
-        messages: [
+    // 🔀 Short, clean first messages name the chat themselves (no AI call); the rest use the background chain.
+    let title = quickTitle(firstMessage) || "";
+    if (!title) {
+      const r = await completeText(
+        env,
+        chainFor("background"),
+        [
           {
             role: "system",
             content: "Generate a concise title of 2-6 words based only on the user's first message. Return only the title, without quotes.",
           },
           { role: "user", content: firstMessage.slice(0, 2000) },
         ],
-        temperature: 0.3,
-        max_tokens: 100,
-        reasoning_effort: "low",
-      }),
-    });
-    if (!res.ok) return;
-    const data = (await res.json()) as any;
-    countGroq(env, data); // 📊
-    const title = String(data.choices?.[0]?.message?.content || "").trim().replace(/^["']|["']$/g, "").slice(0, 80);
+        { maxTokens: 100, temperature: 0.3 },
+      );
+      if (r.model.provider === "groq") countGroq(env, r.data); // 📊
+      title = r.text.split("\n")[0].trim().replace(/^[\"'*#]+|[\"'*]+$/g, "").slice(0, 80);
+    }
     if (!title) return;
     await db.commit([
       {
@@ -2057,7 +2081,7 @@ async function regenerate(
     }),
     db.get(MEMORY_DOC(user.uid), ["items", "paused"]).catch(() => null),
     plannerContext(db, user.uid, tz).catch(() => ""),
-    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom]).catch(() => null),
+    db.get(`users/${user.uid}`, [ACCOUNT_FIELDS.id, ACCOUNT_FIELDS.custom, ...(user.isAdmin ? [OVERRIDE_FIELD] : [])]).catch(() => null),
   ]);
   if (!chat) return fail("That chat no longer exists.", 404);
   const [latest, question, ...older] = recent;
@@ -2125,7 +2149,10 @@ async function regenerate(
     doneExtra.versions = list.length;
     doneExtra.version = list.length - 1;
   };
-  return streamReply(env, ctx, messages, onDone, undefined, doneExtra, { lang });
+  return streamReply(env, ctx, messages, onDone, undefined, doneExtra, {
+    lang,
+    route: chatRoute(q, { isAdmin: user.isAdmin, override: account?.data?.[OVERRIDE_FIELD] }),
+  });
 }
 
 /**
