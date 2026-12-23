@@ -67,6 +67,7 @@ import { adminListShares, continueShare, deleteShare, handlePublicShare, handleS
 import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
 import { handleShares } from "./shares";
 import { handleMessaging, handleTelegramWebhook, setupTelegram } from "./messaging"; // 📨 automations → Discord / Telegram
+import { handleTgChat } from "./tgchat"; // 💬 talk to Rosen on Telegram
 import { ACTIVE_FIELD, SIGNUP_FIELD, adminStats, count as countStat, countGroq, countMessage, checkSignup, groqTokens, withStatsCtx } from "./statsAdmin"; // 📊 admin stats
 import { STRIPE_FIELDS, STRIPE_FIELD_LIST, StripeError, billingInfo, createCheckout, createPortal, handleWebhook, paymentsEnabled } from "./stripe";
 import { PROJECT_LIMITS, isProjectId } from "../src/projects";
@@ -196,8 +197,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
 
   // 4.3w Rosen Pro payments: Stripe's webhook. Public — the Stripe-Signature check is the gate.
   if (pathname === "/api/stripe/webhook" && method === "POST") return handleWebhook(request, env);
-  // 📨 Telegram bot webhook (automations → Telegram). Public — the X-Telegram-Bot-Api-Secret-Token check is the gate.
-  if (pathname === "/api/telegram/webhook" && method === "POST") return handleTelegramWebhook(request, env);
+  // 📨 Telegram bot webhook (automations → Telegram, 💬 + chatting with Rosen). Public — the X-Telegram-Bot-Api-Secret-Token
+  // check is the gate. The AI reply runs in ctx.waitUntil, so Telegram gets its 200 straight away.
+  if (pathname === "/api/telegram/webhook" && method === "POST") return handleTelegramWebhook(request, env, Date.now(), (db, m) => handleTgChat(env, ctx, db, m));
   // 📅 Public RSVP page for the Yes/No/Maybe links in invite emails. The random per-email token is the gate.
   if (pathname === "/api/calendar/rsvp" && (method === "GET" || method === "POST")) return handlePublicRsvp(request, env, url);
   // 📡 Private calendar feed (.ics). Public — the secret token in the link is the gate.
@@ -624,7 +626,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
   }
 
   // 📨 Messaging apps for automations (Discord webhook / Telegram bot). Connecting and testing = Pro; disconnecting = everyone.
-  const msgRoute = pathname.match(/^\/api\/messaging(\/(?:discord|telegram)(?:\/(?:test|link))?)?$/);
+  const msgRoute = pathname.match(/^\/api\/messaging(\/(?:discord|telegram)(?:\/(?:test|link|sync))?)?$/);
   if (msgRoute) {
     let body: any = {};
     if (method === "PUT" || method === "POST") {
@@ -637,7 +639,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       }
       if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
     }
-    const r = await handleMessaging(db, env, { uid: user.uid, isAdmin: user.isAdmin }, method, msgRoute[1] || "", body, (await readPro(db, user.uid)).pro);
+    const r = await handleMessaging(db, env, { uid: user.uid, isAdmin: user.isAdmin, email: user.email }, method, msgRoute[1] || "", body, (await readPro(db, user.uid)).pro);
     return json(r.body, r.status);
   }
 

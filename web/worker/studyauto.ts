@@ -67,6 +67,19 @@ export async function studyFor(db: Firestore, uid: string, j: Automation, now: n
   return { text: weeklyText(lang, weekStats(readMeta(meta?.data).days, dayKey(now, tz)), next, tz) };
 }
 
+/** 💬 Telegram /quiz: today's due summary + a mini quiz from the deck with most due cards (same pick as 📚 Daily study).
+ *  null = no deck with at least 2 cards. Card text never goes to the AI. */
+export async function telegramQuizFor(db: Firestore, uid: string, now: number, tzRaw: string, lang: SLang): Promise<{ text: string; quiz: StudyQuizOut | null }> {
+  const tz = tzOf(tzRaw);
+  const decks = await loadDecks(db, uid);
+  const text = dailyText(lang, decks, now, tz);
+  const qd = quizDeck(decks, now, tz);
+  if (!qd) return { text, quiz: null };
+  const quiz = buildDeckQuiz(qd.name, await loadCards(db, uid, qd), now, STUDY_QUIZ_SIZE, Math.random, "weakest");
+  if (!quiz) return { text, quiz: null };
+  return { text: `${text}\n\n${quizIntro(lang, qd.name, quiz.questions.length)}`, quiz: { deck_id: qd.id, deck: qd.name, questions: quiz.questions, items: quiz.items } };
+}
+
 /** ☀️ Morning briefing: the compact Study section ("" when there's nothing / no decks / a read fails). */
 export async function briefingStudyFor(db: Firestore, uid: string, tz: string, now: number, lang: SLang): Promise<string> {
   try {

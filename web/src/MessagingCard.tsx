@@ -5,6 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import { useT } from "./i18n";
 import type { MessagingState } from "./messaging";
+import { TG_CHAT_LIMITS, TG_COMMANDS } from "./tgcommands";
+
+/** The browser's time zone ("" when the browser won't say). */
+const browserTz = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
+};
 
 type Note = { kind: "ok" | "error"; text: string } | null;
 
@@ -57,6 +67,15 @@ export default function MessagingCard({ state, setState, pro }: { state: Messagi
     };
   }, [tgLink, state.telegram.connected]);
 
+  // 💬 Telegram chat: keep the saved time zone (for /today and /task) in step with this browser. Once per change, silent.
+  const synced = useRef("");
+  useEffect(() => {
+    const tz = browserTz();
+    if (!state.telegram.connected || !tz || state.telegram.tz === tz || synced.current === tz) return;
+    synced.current = tz;
+    api<MessagingState>("/api/messaging/telegram/sync", { method: "POST", body: JSON.stringify({ tz }) }).then(setState, () => {});
+  }, [state.telegram.connected, state.telegram.tz]);
+
   const connectDiscord = () =>
     act("discord", async () => {
       setState(await api<MessagingState>("/api/messaging/discord", { method: "PUT", body: JSON.stringify({ url: url.trim() }) }));
@@ -76,7 +95,7 @@ export default function MessagingCard({ state, setState, pro }: { state: Messagi
     });
   const linkTelegram = () =>
     act("telegram", async () => {
-      const r = await api<{ url: string; expiresInMinutes: number }>("/api/messaging/telegram/link", { method: "POST", body: "{}" });
+      const r = await api<{ url: string; expiresInMinutes: number }>("/api/messaging/telegram/link", { method: "POST", body: JSON.stringify({ tz: browserTz() }) });
       setTgLink({ url: r.url, until: Date.now() + r.expiresInMinutes * 60_000 });
     });
   const checkTelegram = () =>
@@ -188,6 +207,27 @@ export default function MessagingCard({ state, setState, pro }: { state: Messagi
           </>
         ) : (
           <p className="muted small">{state.telegram.broken ? t("automations.tgBroken") : t("automations.notConnected")}</p>
+        )}
+        {state.telegram.connected && state.telegram.available && (
+          <div className="msg-tg-chat" data-testid="tg-chat-info">
+            <p className="small">
+              <strong>{t("automations.tgChatTitle")}</strong>
+              {state.telegram.bot && (
+                <>
+                  {" "}
+                  <a href={`https://t.me/${state.telegram.bot}`} target="_blank" rel="noopener noreferrer" translate="no">@{state.telegram.bot} ↗</a>
+                </>
+              )}
+            </p>
+            <ul className="msg-tg-cmds small">
+              {TG_COMMANDS.map((c) => (
+                <li key={c}>
+                  <code translate="no">/{c}</code> — {t(`automations.tgCmd_${c}`)}
+                </li>
+              ))}
+            </ul>
+            <p className="muted small">{canConnect ? t("automations.tgChatHint", { n: TG_CHAT_LIMITS.perDay }) : t("automations.tgChatPro")}</p>
+          </div>
         )}
         <Note n={notes.telegram} />
       </div>

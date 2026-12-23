@@ -1410,6 +1410,12 @@ html[data-theme="light"] .composer-menu { box-shadow: 0 14px 34px rgba(0,0,0,.14
 .msg-tg-link { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 8px; }
 .msg-tg-link a.btn { text-decoration: none; }
 .msg-admin { border-top: 1px dashed var(--border); margin-top: 10px; padding-top: 8px; }
+/* 💬 Talk to Rosen on Telegram (23 Dec 2026) */
+.msg-tg-chat { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2, rgba(127,127,127,.08)); }
+.msg-tg-chat p { margin: 0 0 4px; }
+.msg-tg-cmds { margin: 4px 0 6px; padding-left: 18px; }
+.msg-tg-cmds li { margin: 2px 0; }
+.msg-tg-cmds code { font-size: .92em; }
 .warn-text { color: var(--warn-text); }
 
 /* Google-Calendar extras (15 Dec 2026): guests, reminders, calendars, schedule/year, search */

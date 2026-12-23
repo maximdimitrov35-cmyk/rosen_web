@@ -8,6 +8,8 @@
 //   Linking: "Connect Telegram" → one-time code (10 min, tg_links/{code}) → t.me/<bot>?start=<code> → Telegram calls
 //   POST /api/telegram/webhook (checked with X-Telegram-Bot-Api-Secret-Token) → the chat id is saved on the account.
 //   /stop in Telegram unlinks. The webhook is registered once by an admin (POST /api/admin/telegram/setup).
+// 💬 23 Dec 2026: linked Pro users can also CHAT with Rosen and use /today /task /quiz — see worker/tgchat.ts.
+//   Everything that isn't /start or /stop is handed to that handler (index.ts passes it in).
 //
 // Sending happens after an automation's result is saved in the chat (worker/automations.ts → deliver()), next to the
 // 📧 email. A failed send NEVER fails the run; the job just gets last_discord_status / last_telegram_status.
@@ -23,6 +25,7 @@ import { TG_QUIZ_HOURS, answerIndex, parseQuizCallback, st as studyText, tgQuizH
 import { proState } from "./pro";
 import { PRO_FIELD_LIST } from "../src/pro";
 import { handleStudy } from "./study";
+import { TG_COMMANDS, TG_COMMAND_TEXT } from "../src/tgcommands";
 
 /** 📚 Telegram mini quizzes (Phase 4): tg_quiz/{id} — uid, chat_id, deck_id, questions, items, picks, message_id, expires_at. */
 export const TG_QUIZ = "tg_quiz";
@@ -52,6 +55,8 @@ export const MSG_FIELDS = [
   "msg_day",
   "msg_discord_n",
   "msg_tg_n",
+  "msg_tg_tz", // 💬 Telegram chat: the browser's time zone (for /today, /task and the planner), saved on Connect / sync
+  "msg_tg_email", // 💬 the sign-in email at Connect / sync (admin check for the Telegram chat)
 ];
 export const TG_LINKS = "tg_links";
 
@@ -146,7 +151,7 @@ export function discordParts(o: { title: string; content: string; sources?: Sour
   return splitText(text, L.discordChars, L.maxParts, `${MORE[o.lang]} <${o.url}>`);
 }
 
-const escHtml = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export const escHtml = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Markdown → the small HTML subset Telegram accepts (b, i, code, pre, a). Everything else is escaped. */
 export function mdToTelegramHtml(md: string): string {
@@ -203,7 +208,7 @@ export function telegramParts(o: { title: string; content: string; sources?: Sou
     (srcs.length ? `\n\n**${SOURCES[o.lang]}**\n${srcs.map((x) => `- [${x.title.replace(/[\[\]]/g, "")}](${x.url})`).join("\n")}` : "");
   return splitText(md, L.telegramChars, L.maxParts, `${MORE[o.lang]} ${o.url}`).map((p) => ({ html: mdToTelegramHtml(p), plain: mdToPlain(p) }));
 }
-function mdToPlain(md: string): string {
+export function mdToPlain(md: string): string {
   return md
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/\*\*([^*\n]+)\*\*/g, "$1")
@@ -442,6 +447,7 @@ export function stateFrom(env: Env, account: Record<string, any> | undefined, pr
       name: chat ? String(account?.msg_tg_name || "") : "",
       broken: !chat && account?.msg_tg_status === "disconnected",
       sentToday: today.telegram,
+      tz: chat ? String(account?.msg_tg_tz || "") : "",
     },
   };
 }
@@ -454,7 +460,7 @@ function randomCode(): string {
 export async function handleMessaging(
   db: Firestore,
   env: Env,
-  user: { uid: string; isAdmin: boolean },
+  user: { uid: string; isAdmin: boolean; email?: string },
   method: string,
   sub: string,
   body: any,
@@ -474,6 +480,17 @@ export async function handleMessaging(
     if (sub === "/discord") await save({ msg_discord_url: null, msg_discord_name: null, msg_discord_status: null });
     else await save({ msg_tg_chat: null, msg_tg_name: null, msg_tg_status: null });
     return ok(stateFrom(env, await read(), pro, user.isAdmin, now));
+  }
+
+  // 💬 The 📨 card tells the Worker the browser's time zone (and the sign-in email) for the Telegram chat. Linked users only;
+  // no Pro needed (it only keeps /today and /task in the right day). Writes nothing when nothing changed.
+  if (sub === "/telegram/sync" && method === "POST") {
+    const account = await read();
+    if (!account?.msg_tg_chat) return ok(stateFrom(env, account, pro, user.isAdmin, now));
+    const fields = tgPrefs(body, user.email);
+    const changed = Object.keys(fields).filter((k) => fields[k] !== (account as any)[k]);
+    if (changed.length) await save(Object.fromEntries(changed.map((k) => [k, fields[k]])));
+    return ok(stateFrom(env, changed.length ? await read() : account, pro, user.isAdmin, now));
   }
 
   if (!pro) return no("Sending automations to messaging apps is a Rosen Pro feature.", 403, { pro: true });
@@ -532,7 +549,7 @@ export async function handleMessaging(
     const code = randomCode();
     const writes: any[] = [
       { update: { name: db.docName(`${TG_LINKS}/${code}`), fields: toFields({ uid, expires_at: new Date(now + L.linkMinutes * 60_000) }) }, currentDocument: { exists: false } },
-      { update: { name: db.docName(userPath), fields: toFields({ msg_tg_code: code }) }, updateMask: { fieldPaths: ["msg_tg_code"] } },
+      { update: { name: db.docName(userPath), fields: toFields({ msg_tg_code: code, ...tgPrefs(body, user.email) }) }, updateMask: { fieldPaths: ["msg_tg_code", ...Object.keys(tgPrefs(body, user.email))] } },
     ];
     // Only the newest link works: the previous one (if any) is deleted in the same commit.
     const old = String(account?.msg_tg_code || "");
@@ -542,6 +559,22 @@ export async function handleMessaging(
   }
 
   return no("Not found", 404);
+}
+
+/** 💬 msg_tg_tz (only a real IANA zone) + msg_tg_email (lower-cased), from the browser's body / the signed-in user. */
+function tgPrefs(body: any, email?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const tz = String(body?.tz || "").slice(0, 64);
+  if (tz && /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(tz)) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: tz });
+      out.msg_tg_tz = tz;
+    } catch {
+      /* not a time zone */
+    }
+  }
+  if (email) out.msg_tg_email = String(email).toLowerCase().slice(0, 200);
+  return out;
 }
 
 function bumpApps(env: Env, db: Firestore, n: number) {
@@ -568,7 +601,7 @@ function sameText(a: string, b: string): boolean {
 
 const BOT: Record<BLang, { linked: string; expired: string; noCode: string; stopped: string; notLinked: string; help: string }> = {
   en: {
-    linked: "✅ Connected to Rosen. Automations you turn on for Telegram will arrive here. Send /stop to disconnect.",
+    linked: "✅ Connected to Rosen. Automations you turn on for Telegram will arrive here, and you can chat with Rosen right here (Rosen Pro). Send /help for commands, /stop to disconnect.",
     expired: "That link has expired or was already used. In Rosen, open 🤖 Automations → 📨 Messaging apps and tap Connect Telegram again.",
     noCode: "Hi! To connect, open Rosen → 🤖 Automations → 📨 Messaging apps and tap Connect Telegram.",
     stopped: "Disconnected. Rosen won't send anything here any more.",
@@ -576,7 +609,7 @@ const BOT: Record<BLang, { linked: string; expired: string; noCode: string; stop
     help: "I only deliver your Rosen automations. To chat with Rosen, open {url}",
   },
   bg: {
-    linked: "✅ Свързан с Rosen. Автоматизациите, за които включиш Telegram, ще идват тук. Изпрати /stop, за да прекъснеш връзката.",
+    linked: "✅ Свързан с Rosen. Автоматизациите, за които включиш Telegram, ще идват тук, а можеш и да пишеш с Rosen направо тук (Rosen Pro). Изпрати /help за командите, /stop, за да прекъснеш връзката.",
     expired: "Тази връзка е изтекла или вече е използвана. В Rosen отвори 🤖 Автоматизации → 📨 Приложения за съобщения и пак натисни „Свържи Telegram“.",
     noCode: "Здравей! За да се свържеш, отвори Rosen → 🤖 Автоматизации → 📨 Приложения за съобщения и натисни „Свържи Telegram“.",
     stopped: "Връзката е прекъсната. Rosen няма да изпраща нищо тук.",
@@ -584,7 +617,7 @@ const BOT: Record<BLang, { linked: string; expired: string; noCode: string; stop
     help: "Аз само доставям автоматизациите ти от Rosen. За да пишеш с Rosen, отвори {url}",
   },
   fr: {
-    linked: "✅ Connecté à Rosen. Les automatisations pour lesquelles tu actives Telegram arriveront ici. Envoie /stop pour te déconnecter.",
+    linked: "✅ Connecté à Rosen. Les automatisations pour lesquelles tu actives Telegram arriveront ici, et tu peux discuter avec Rosen ici même (Rosen Pro). Envoie /help pour les commandes, /stop pour te déconnecter.",
     expired: "Ce lien a expiré ou a déjà servi. Dans Rosen, ouvre 🤖 Automatisations → 📨 Messageries et touche « Connecter Telegram ».",
     noCode: "Salut ! Pour te connecter, ouvre Rosen → 🤖 Automatisations → 📨 Messageries et touche « Connecter Telegram ».",
     stopped: "Déconnecté. Rosen n'enverra plus rien ici.",
@@ -592,7 +625,7 @@ const BOT: Record<BLang, { linked: string; expired: string; noCode: string; stop
     help: "Je livre seulement tes automatisations Rosen. Pour discuter avec Rosen, ouvre {url}",
   },
   ru: {
-    linked: "✅ Подключено к Rosen. Сюда будут приходить автоматизации, для которых ты включишь Telegram. Отправь /stop, чтобы отключить.",
+    linked: "✅ Подключено к Rosen. Сюда будут приходить автоматизации, для которых ты включишь Telegram, а ещё можно общаться с Rosen прямо здесь (Rosen Pro). Отправь /help для списка команд, /stop, чтобы отключить.",
     expired: "Эта ссылка устарела или уже использована. В Rosen открой 🤖 Автоматизации → 📨 Мессенджеры и снова нажми «Подключить Telegram».",
     noCode: "Привет! Чтобы подключиться, открой Rosen → 🤖 Автоматизации → 📨 Мессенджеры и нажми «Подключить Telegram».",
     stopped: "Отключено. Rosen больше ничего сюда не пришлёт.",
@@ -605,8 +638,20 @@ const tgLang = (code: unknown): BLang => {
   return isLang(c) ? c : "en";
 };
 
+/** 💬 What the webhook hands to the Telegram chat handler (worker/tgchat.ts) for everything except /start and /stop. */
+export interface TgIncoming {
+  updateId: number;
+  chatId: string;
+  rawChatId: number;
+  text: string | null; // null = not a text message (voice, photo, sticker…)
+  name: string;
+  lang: BLang; // from Telegram's language_code (the account's language wins later)
+  now: number;
+}
+export type TgChatHandler = (db: Firestore, m: TgIncoming) => Promise<Response>;
+
 /** POST /api/telegram/webhook. Always answers 200 (Telegram retries anything else); the reply rides in the response. */
-export async function handleTelegramWebhook(request: Request, env: Env, now = Date.now()): Promise<Response> {
+export async function handleTelegramWebhook(request: Request, env: Env, now = Date.now(), chat?: TgChatHandler): Promise<Response> {
   if (!String(env.TELEGRAM_BOT_TOKEN || "").trim()) return new Response("Not found", { status: 404 });
   const got = request.headers.get("x-telegram-bot-api-secret-token") || "";
   if (!sameText(got, await webhookSecret(env))) return new Response("Forbidden", { status: 401 });
@@ -629,7 +674,8 @@ export async function handleTelegramWebhook(request: Request, env: Env, now = Da
     }
   }
   const msg = update?.message;
-  if (!msg || msg.chat?.type !== "private" || typeof msg.text !== "string") return new Response("ok");
+  if (!msg || msg.chat?.type !== "private") return new Response("ok"); // groups / channels: ignored
+  if (typeof msg.text !== "string" && !chat) return new Response("ok");
   const chatId = String(msg.chat.id);
   if (!/^-?\d{1,20}$/.test(chatId)) return new Response("ok");
   const from = msg.from || {};
@@ -640,7 +686,7 @@ export async function handleTelegramWebhook(request: Request, env: Env, now = Da
       headers: { "content-type": "application/json" },
     });
   const db = new Firestore(env);
-  const input = msg.text.trim();
+  const input = typeof msg.text === "string" ? msg.text.trim() : "";
   try {
     const start = input.match(/^\/start(?:@\w+)?(?:\s+(\S+))?$/i);
     if (start) {
@@ -679,6 +725,11 @@ export async function handleTelegramWebhook(request: Request, env: Env, now = Da
       if (isLang(linked[0].data.ui_language)) lang = linked[0].data.ui_language;
       await db.commit(linked.map((d) => ({ update: { name: d.name, fields: toFields({ msg_tg_chat: null, msg_tg_name: null, msg_tg_status: null }) }, updateMask: { fieldPaths: ["msg_tg_chat", "msg_tg_name", "msg_tg_status"] } })));
       return reply(BOT[lang].stopped);
+    }
+    // 💬 Everything else: the Telegram chat (linked check, Pro, limits, commands, AI) — worker/tgchat.ts.
+    if (chat) {
+      const updateId = Number(update?.update_id);
+      return await chat(db, { updateId: Number.isSafeInteger(updateId) ? updateId : 0, chatId, rawChatId: msg.chat.id, text: typeof msg.text === "string" ? msg.text : null, name, lang, now });
     }
     return reply(BOT[lang].help);
   } catch (err) {
@@ -790,6 +841,13 @@ export async function setupTelegram(env: Env): Promise<Reply> {
   const hook = `${appUrl(env)}/api/telegram/webhook`;
   const set = await tgCall(env, "setWebhook", { url: hook, secret_token: await webhookSecret(env), allowed_updates: ["message", "callback_query"], drop_pending_updates: true, max_connections: 5 });
   if (set.status !== 200 || !set.data?.ok) return no("Telegram refused the webhook. Check that APP_URL is Rosen's https address.", 502);
+  // 💬 The "/" command menu: English for everyone, plus Bulgarian / French / Russian Telegram apps. A failure here
+  // doesn't fail the setup (the commands still work when typed); it's reported as commands: false.
+  let commands = true;
+  for (const lang of ["en", "bg", "fr", "ru"] as const) {
+    const r = await tgCall(env, "setMyCommands", { commands: TG_COMMANDS.map((c) => ({ command: c, description: TG_COMMAND_TEXT[lang][c] })), ...(lang === "en" ? {} : { language_code: lang }) });
+    if (r.status !== 200 || !r.data?.ok) commands = false;
+  }
   const configured = botUsername(env);
-  return ok({ ok: true, bot: actual, webhook: hook, usernameMatches: configured.toLowerCase() === actual.toLowerCase(), usernameSet: Boolean(configured) });
+  return ok({ ok: true, bot: actual, webhook: hook, usernameMatches: configured.toLowerCase() === actual.toLowerCase(), usernameSet: Boolean(configured), commands });
 }

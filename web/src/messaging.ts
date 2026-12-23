@@ -1,5 +1,6 @@
 // 📨 Messaging apps for 🤖 Automations (12 Dec 2026): Discord (channel webhook) + Telegram (one Rosen bot).
-// Shared by the browser and the Worker. Automations ONLY for now — normal chats are never sent anywhere.
+// Shared by the browser and the Worker. Automations, plus (23 Dec 2026) the 💬 Telegram chat: only messages sent TO the
+// bot get replies there (saved in the 💬 Telegram chat); website chats are never sent anywhere.
 // The Worker enforces every limit again (worker/messaging.ts).
 
 export type MsgChannel = "discord" | "telegram";
@@ -22,7 +23,7 @@ export interface MessagingState {
   isAdmin: boolean;
   limits: { perChannelPerDay: number };
   discord: { connected: boolean; name: string; masked: string; broken: boolean; sentToday: number };
-  telegram: { available: boolean; bot: string; connected: boolean; name: string; broken: boolean; sentToday: number };
+  telegram: { available: boolean; bot: string; connected: boolean; name: string; broken: boolean; sentToday: number; tz?: string }; // 💬 tz: saved for the Telegram chat
 }
 
 // Discord webhook links: discord.com / discordapp.com, also the ptb. and canary. clients, optional /v10.
