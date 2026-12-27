@@ -18,7 +18,7 @@ const stats: Shape<typeof en> = {
   guestSessions: "Начато гостевых сессий",
   searches: "Поиски в интернете",
   images: "Создано картинок",
-  automationRuns: "Запуски автоматизаций",
+  automationRuns: "Запуски агентов",
   emails: "Отправлено писем",
   appMessages: "Отправлено в Discord / Telegram",
   routerChecks: "Проверки автопоиска",

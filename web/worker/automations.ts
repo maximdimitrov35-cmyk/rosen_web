@@ -33,6 +33,9 @@ import { briefingStudyFor, studyFor, type StudyQuizOut } from "./studyauto"; // 
 import { appUrl } from "./automail";
 import { deckQuizBlock } from "../src/studygen";
 import { discordQuiz, emailQuizLine } from "../src/studyauto";
+// 🧠 Agents Phase 1 (26 Dec 2026): kind "agent" lives in this same collection and queue; the engine is worker/agents.ts.
+import { AGENT_ACCOUNT_FIELDS, agentFieldsFrom, agentOut, deleteAgentExtras, ensureAgentChat, pruneLog, runAgent, usageOf, type AgentRun } from "./agents";
+import { AGENT_LIMITS } from "../src/agentCore";
 import {
   AUTOMATION_LIMITS as L,
   AUTOMATION_KINDS,
@@ -54,8 +57,10 @@ import {
 
 export const AUTOMATIONS = "automations";
 export const AUTO_MODEL = "openai/gpt-oss-20b";
-export const AUTOMATIONS_CHAT_TITLE = "🤖 Automations";
-const CHAT_TITLES: Record<BLang, string> = { en: "🤖 Automations", bg: "🤖 Автоматизации", fr: "🤖 Automatisations", ru: "🤖 Автоматизации" };
+// 🧠 26 Dec 2026: Automations → Agents. A chat made before keeps its old title (nothing is renamed in Firestore).
+export const AUTOMATIONS_CHAT_TITLE = "🤖 Agents";
+const CHAT_TITLES: Record<BLang, string> = { en: "🤖 Agents", bg: "🤖 Агенти", fr: "🤖 Agents", ru: "🤖 Агенты" };
+export const PRO_ONLY = "Agents are a Rosen Pro feature.";
 
 type Reply = { status: number; body: unknown };
 const ok = (body: unknown): Reply => ({ status: 200, body });
@@ -90,6 +95,7 @@ export function jobOut(d: Doc): Automation {
     last_telegram_status: typeof x.last_telegram_status === "string" ? x.last_telegram_status : null,
     deck_id: typeof x.deck_id === "string" && x.deck_id ? x.deck_id : null,
     days_before: Number.isInteger(x.days_before) && x.days_before >= COUNTDOWN_DAYS.min && x.days_before <= COUNTDOWN_DAYS.max ? x.days_before : COUNTDOWN_DAYS.default,
+    ...(x.kind === "agent" ? { agent: agentOut(x) } : {}),
   };
 }
 
@@ -166,18 +172,26 @@ export async function handleAutomations(
   pro: boolean,
   lang: BLang = "en",
   now = Date.now(),
+  rosenHost = "", // 🧠 agents may not call / watch Rosen itself
 ): Promise<Reply> {
   const uid = user.uid;
   if (sub === "" && method === "GET") {
     const docs = await listJobs(db, uid);
-    return ok({ automations: docs.map(jobOut).sort((a, b) => a.title.localeCompare(b.title)), limit: L.jobs, pro, runsPerDay: L.runsPerDay });
+    return ok({ automations: docs.map(jobOut).sort((a, b) => a.title.localeCompare(b.title)), limit: L.jobs, pro, runsPerDay: L.runsPerDay, agentLimit: AGENT_LIMITS.agentsPerUser, agentRunsPerDay: AGENT_LIMITS.aiRunsPerDay });
   }
   if (sub === "" && method === "POST") {
-    if (!pro) return no("Automations are a Rosen Pro feature.", 403, { pro: true });
+    if (!pro) return no(PRO_ONLY, 403, { pro: true });
     const c = cleanAutomation(body);
     if (!c.ok) return no(c.message);
     const existing = await listJobs(db, uid);
-    if (existing.length >= L.jobs) return no(`You can have up to ${L.jobs} automations.`, 409);
+    if (existing.length >= L.jobs) return no(`You can have up to ${L.jobs} agents.`, 409);
+    let agentF: Record<string, any> | null = null;
+    if (c.value.kind === "agent") {
+      if (existing.filter((d) => d.data.kind === "agent").length >= AGENT_LIMITS.agentsPerUser) return no(`You can have up to ${AGENT_LIMITS.agentsPerUser} goal agents (🧠).`, 409);
+      const a = agentFieldsFrom(body, null, rosenHost);
+      if (typeof a === "string") return no(a);
+      agentF = a;
+    }
     if (c.value.chat_id && !(await chatExists(db, uid, c.value.chat_id))) return no("That chat no longer exists.", 404);
     if (c.value.link && !(await linkExists(db, uid, c.value.link))) return no("That calendar item no longer exists.", 404);
     if (c.value.deck_id && !(await deckExists(db, uid, c.value.deck_id))) return no("That deck no longer exists.", 404);
@@ -185,7 +199,11 @@ export async function handleAutomations(
     if (next === null) return no("That time has already passed.");
     const f = await fieldsFrom(c, null, lang);
     if (typeof f === "string") return no(f);
-    if (!c.value.chat_id) await ensureAutomationsChat(db, uid);
+    if (agentF) {
+      // An agent reports in its own chat ("🧠 <name>"), made now so it shows up straight away.
+      f.chat_id = await ensureAgentChat(db, uid, c.value.title, lang);
+      Object.assign(f, agentF, { agent_memory: "", search: false, email_result: false });
+    } else if (!c.value.chat_id) await ensureAutomationsChat(db, uid);
     const id = db.newId();
     const fields = { ...f, uid, email: String(user.email || "").toLowerCase(), enabled: true, status: "active", attempts: 0, due_at: new Date(next), next_run_at: new Date(next).toISOString(), last_status: null, last_run_at: null };
     await db.commit([
@@ -201,6 +219,7 @@ export async function handleAutomations(
   if (!doc || doc.data.uid !== uid) return no("That automation no longer exists.", 404);
   if (method === "DELETE") {
     await db.commit([{ delete: doc.name }]);
+    if (doc.data.kind === "agent") await deleteAgentExtras(db, uid, doc.id);
     return ok({ ok: true });
   }
   if (method !== "PATCH") return no("Not found", 404);
@@ -217,7 +236,7 @@ export async function handleAutomations(
     ]);
     return ok({ automation: jobOut((await db.get(path))!) });
   }
-  if (!pro) return no("Automations are a Rosen Pro feature.", 403, { pro: true });
+  if (!pro) return no(PRO_ONLY, 403, { pro: true });
   const old = jobOut(doc);
   let fields: Record<string, any> = {};
   let schedule = old.schedule;
@@ -227,6 +246,7 @@ export async function handleAutomations(
   } else {
     const c = cleanAutomation({ ...old, city: old.city?.name || "", ...body });
     if (!c.ok) return no(c.message);
+    if ((old.kind === "agent") !== (c.value.kind === "agent")) return no("Make a new agent instead.");
     if (c.value.chat_id && c.value.chat_id !== old.chat_id && !(await chatExists(db, uid, c.value.chat_id))) return no("That chat no longer exists.", 404);
     if (c.value.link && c.value.link.id !== old.link?.id && !(await linkExists(db, uid, c.value.link))) return no("That calendar item no longer exists.", 404);
     if (c.value.deck_id && c.value.deck_id !== old.deck_id && !(await deckExists(db, uid, c.value.deck_id))) return no("That deck no longer exists.", 404);
@@ -235,7 +255,11 @@ export async function handleAutomations(
     fields = f;
     schedule = c.value.schedule;
     tz = c.value.tz;
-    if (!c.value.chat_id) await ensureAutomationsChat(db, uid);
+    if (old.kind === "agent") {
+      const a = agentFieldsFrom(body, doc.data, rosenHost);
+      if (typeof a === "string") return no(a);
+      Object.assign(fields, a, { chat_id: old.chat_id, search: false, email_result: false, agent_sig: null }); // edited → next run decides again
+    } else if (!c.value.chat_id) await ensureAutomationsChat(db, uid);
   }
   const next = nextRun(schedule, tz, now);
   if (next === null) return no("That time has already passed.");
@@ -323,12 +347,12 @@ async function finish(db: Firestore, job: Doc, j: Automation, occurrence: number
     last_status: lastStatus,
     attempts: 0,
     next_run_at: next ? new Date(next).toISOString() : null,
-    status: next ? "active" : lastStatus === "ok" ? "done" : "missed",
+    status: next ? "active" : ["ok", "nothing", "unchanged"].includes(lastStatus) ? "done" : "missed",
   };
   if (next) fields.due_at = new Date(next);
   if (ran) fields.last_run_at = new Date(now).toISOString();
   Object.assign(fields, more.jobFields || {});
-  const userFields = usage ? { auto_day: usage.day, auto_runs: usage.runs, ...(more.userFields || {}) } : {};
+  const userFields = usage ? { auto_day: usage.day, auto_runs: usage.runs, ...(more.userFields || {}) } : { ...(more.userFields || {}) }; // 🧠 agents: their own counters only
   await db.commit([
     {
       update: { name: job.name, fields: toFields(fields as any) },
@@ -337,7 +361,7 @@ async function finish(db: Firestore, job: Doc, j: Automation, occurrence: number
       updateTransforms: [serverTime("updated_at")],
     },
     // The per-user daily run counter rides in the same commit (one request instead of two).
-    ...(usage ? [{ update: { name: db.docName(`users/${usage.uid}`), fields: toFields(userFields) }, updateMask: { fieldPaths: Object.keys(userFields) } }] : []),
+    ...(Object.keys(userFields).length ? [{ update: { name: db.docName(`users/${String(job.data.uid)}`), fields: toFields(userFields) }, updateMask: { fieldPaths: Object.keys(userFields) } }] : []),
     ...(more.writes || []), // 📧 app-wide email counter
   ]);
 }
@@ -383,6 +407,7 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number, met
     return "paused_pro";
   }
   const day = localParts(now, j.tz).ymd;
+  if (j.kind === "agent") return runAgentJob(db, env, claimed, j, uid, occurrence, now, account?.data, attempts + 1 >= L.maxAttempts, meter);
   const runsToday = account?.data?.auto_day === day ? Number(account?.data?.auto_runs || 0) : 0;
   if (runsToday >= L.runsPerDay) {
     await finish(db, claimed, j, occurrence, now, "daily_cap", false);
@@ -422,7 +447,30 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number, met
   return "ok";
 }
 
-const ACCOUNT_FIELDS = ["ui_language", "auto_day", "auto_runs", "auto_mail_day", "auto_mails", ...MSG_FIELDS];
+const ACCOUNT_FIELDS = [...new Set(["ui_language", "auto_day", "auto_runs", "auto_mail_day", "auto_mails", ...MSG_FIELDS, ...AGENT_ACCOUNT_FIELDS])];
+
+/** 🧠 One due agent (cron). Its runs have their own daily cap; a run where nothing changed is skipped and not counted. */
+async function runAgentJob(db: Firestore, env: Env, job: Doc, j: Automation, uid: string, occurrence: number, now: number, account: Record<string, any> | undefined, lastTry: boolean, meter: Meter): Promise<string> {
+  const lang: BLang = isLang(account?.ui_language) ? account!.ui_language : "en";
+  const day = localParts(now, j.tz).ymd;
+  let r: AgentRun;
+  try {
+    r = await runAgent({ db, env, uid, email: String(job.data.email || ""), job: j, raw: job.data, account, lang, now, usage: usageOf(account, day), msgCount: { d: 0, t: 0 }, globalMail: { sent: meter.globalSent ?? null, add: 0 }, spend: { n: 4, max: AGENT_LIMITS.subrequests }, manual: false });
+  } catch (err) {
+    console.error("Agent run failed", job.id, String(err).slice(0, 200));
+    await finish(db, job, j, occurrence, now, "error", false);
+    return "error";
+  }
+  if (r.status === "busy" && !lastTry) {
+    await db.commit([{ update: { name: job.name, fields: toFields({ due_at: new Date(now), last_status: "busy", ...r.userFields }) }, updateMask: { fieldPaths: ["due_at", "last_status"] } }]);
+    return "busy";
+  }
+  const ran = r.status === "ok" || r.status === "nothing";
+  await finish(db, job, j, occurrence, now, r.status === "busy" ? "busy" : r.status, ran, undefined, { jobFields: r.jobFields, userFields: r.userFields, writes: r.writes });
+  if (r.logId) await pruneLog(db, job.id);
+  if (r.status === "ok") meter.runs++;
+  return r.status === "busy" ? "missed" : r.status;
+}
 
 const mailMore = (mail: MailResult, apps?: AppsResult): More => ({
   jobFields: { ...(mail.status ? { last_email_status: mail.status } : {}), ...(apps?.jobFields || {}) },
@@ -604,6 +652,9 @@ export async function runDueAutomations(env: Env, now = Date.now()): Promise<Tic
   const out: TickResult = { picked: due.length, results: [], busy: false };
   const meter = newMeter(); // one stats bump per tick (not per job) keeps the subrequest count low
   for (const job of due) {
+    // 🧠 An agent run can use most of the 50-subrequest budget, so it always runs alone in a tick (the rest wait 15 min).
+    const isAgent = job.data.kind === "agent";
+    if (isAgent && out.results.length) break;
     let outcome = "error";
     try {
       outcome = await runOne(db, env, job, now, meter);
@@ -615,6 +666,7 @@ export async function runDueAutomations(env: Env, now = Date.now()): Promise<Tic
       out.busy = true; // Groq is out of breath: leave the rest for the next tick
       break;
     }
+    if (isAgent) break;
   }
   if (meter.runs || meter.tokens) await bumpStats(env, { automation_runs: meter.runs, emails: meter.emails, groq_tokens: meter.tokens, app_messages: meter.apps || 0 }, now, db);
   return out;
@@ -642,7 +694,7 @@ export async function runAutomationNow(
   ctx?: { waitUntil(p: Promise<any>): void } | null,
   now = Date.now(),
 ): Promise<Reply> {
-  if (!pro) return no("Automations are a Rosen Pro feature.", 403, { pro: true });
+  if (!pro) return no(PRO_ONLY, 403, { pro: true });
   if (!isAutomationId(id)) return no("Not found", 404);
   const uid = user.uid;
   const job = await db.get(`${AUTOMATIONS}/${id}`);
@@ -659,7 +711,9 @@ export async function runAutomationNow(
   const account = await db.get(`users/${uid}`, ACCOUNT_FIELDS).catch(() => null);
   const day = localParts(now, j.tz).ymd;
   const runsToday = account?.data?.auto_day === day ? Number(account?.data?.auto_runs || 0) : 0;
-  if (runsToday >= L.runsPerDay) return no(`You've used all ${L.runsPerDay} automation runs for today. Try again tomorrow.`, 429, { cap: true });
+  const isAgent = j.kind === "agent"; // 🧠 agents have their own daily cap (checked below)
+  if (isAgent && usageOf(account?.data, day).runs >= AGENT_LIMITS.aiRunsPerDay) return no(`You've used all ${AGENT_LIMITS.aiRunsPerDay} agent runs for today. Try again tomorrow.`, 429, { cap: true });
+  if (!isAgent && runsToday >= L.runsPerDay) return no(`You've used all ${L.runsPerDay} automation runs for today. Try again tomorrow.`, 429, { cap: true });
   if (j.link && !(await linkExists(db, uid, j.link))) return no("That calendar item no longer exists.", 404);
 
   const dueNow = j.enabled && Number.isFinite(dueMs) && dueMs <= now; // due (or waiting for a retry) → this is that run
@@ -677,6 +731,45 @@ export async function runAutomationNow(
   };
 
   const lang: BLang = isLang(account?.data?.ui_language) ? account!.data.ui_language : "en";
+  if (isAgent) {
+    // 🧠 ▶️ Run now on an agent: always decides (no nothing-changed skip), same caps, approvals and report as the cron.
+    let r: AgentRun;
+    try {
+      r = await runAgent({ db, env, uid, email: user.email || String(job.data.email || ""), job: j, raw: job.data, account: account?.data, lang, now, usage: usageOf(account?.data, day), msgCount: { d: 0, t: 0 }, globalMail: { sent: null, add: 0 }, spend: { n: 3, max: AGENT_LIMITS.subrequests }, manual: true });
+    } catch (err) {
+      console.error("Agent run now failed", id, String(err).slice(0, 200));
+      await unclaim();
+      return no("Something went wrong running this agent. Try again later.", 502);
+    }
+    if (r.status === "busy") {
+      await unclaim();
+      return no("Rosen is busy right now — try again in a minute.", 503, { busy: true });
+    }
+    if (r.status === "error" || r.status === "agent_cap") {
+      await unclaim();
+      return no("Something went wrong running this agent. Try again later.", 502);
+    }
+    const af: Record<string, any> = { ...r.jobFields, last_status: r.status, last_run_at: new Date(now).toISOString() };
+    const remove: string[] = [];
+    if (j.schedule.type === "once" && j.enabled && j.status === "active") {
+      Object.assign(af, { status: "done", next_run_at: null, attempts: 0 });
+      remove.push("due_at");
+    } else if (dueNow) {
+      const next = nextRun(j.schedule, j.tz, now);
+      Object.assign(af, { attempts: 0, next_run_at: next ? new Date(next).toISOString() : null, status: next ? "active" : "done" });
+      if (next) af.due_at = new Date(next);
+      else remove.push("due_at");
+    }
+    await db.commit([
+      { update: { name: job.name, fields: toFields(af as any) }, updateMask: { fieldPaths: [...Object.keys(af), ...remove] }, currentDocument: { exists: true }, updateTransforms: [serverTime("updated_at")] },
+      ...(Object.keys(r.userFields).length ? [{ update: { name: db.docName(`users/${uid}`), fields: toFields(r.userFields) }, updateMask: { fieldPaths: Object.keys(r.userFields) } }] : []),
+      ...r.writes,
+    ]);
+    if (r.logId) await pruneLog(db, id);
+    if (r.status === "ok") bump(env, { automation_runs: 1 }, ctx, db);
+    const fresh = await db.get(`${AUTOMATIONS}/${id}`);
+    return ok({ automation: fresh ? jobOut(fresh) : { ...j, ...af }, chat_id: r.chatId || j.chat_id || "", automations_chat: false, agent: { status: r.status, summary: r.summary, done: r.done } });
+  }
   const meter = newMeter();
   let target = "";
   let mail: MailResult;

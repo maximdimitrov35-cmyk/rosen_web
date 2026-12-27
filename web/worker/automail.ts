@@ -26,10 +26,10 @@ const S = {
   open: { en: "Open Rosen", bg: "Отвори Rosen", fr: "Ouvrir Rosen", ru: "Открыть Rosen" },
   sources: { en: "Sources", bg: "Източници", fr: "Sources", ru: "Источники" },
   footer: {
-    en: "You're getting this because 'Also email me' is on for this automation in Rosen → Automations. Turn it off there.",
-    bg: "Получаваш това, защото „Изпрати ми резултата и по имейл“ е включено за тази автоматизация в Rosen → Автоматизации. Можеш да го изключиш там.",
-    fr: "Tu reçois ceci parce que « M'envoyer aussi le résultat par e-mail » est activé pour cette automatisation dans Rosen → Automatisations. Tu peux le désactiver là-bas.",
-    ru: "Ты получаешь это письмо, потому что для этой автоматизации включено «Присылать результат и на почту» в Rosen → Автоматизации. Отключить можно там.",
+    en: "You're getting this because 'Also email me' is on for this agent in Rosen → Agents. Turn it off there.",
+    bg: "Получаваш това, защото „Изпрати ми резултата и по имейл“ е включено за тази автоматизация в Rosen → Агенти. Можеш да го изключиш там.",
+    fr: "Tu reçois ceci parce que « M'envoyer aussi le résultat par e-mail » est activé pour cette automatisation dans Rosen → Agents. Tu peux le désactiver là-bas.",
+    ru: "Ты получаешь это письмо, потому что для этой автоматизации включено «Присылать результат и на почту» в Rosen → Агенты. Отключить можно там.",
   },
 } as const;
 const s = (lang: BLang, k: keyof typeof S, vars: Record<string, string> = {}) =>

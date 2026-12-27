@@ -237,7 +237,10 @@ const ERRORS: [RegExp, Tr][] = [
   // 4.4w fixes: chat translation
   [/^Translation is busy right now\. Showing the original for now\.$/, { bg: "Преводът е зает в момента. Засега показваме оригинала.", fr: "La traduction est occupée. On affiche l'original pour l'instant.", ru: "Перевод сейчас занят. Пока показываем оригинал." }],
   // 4.3w Rosen Pro Phase 3: 🤖 Automations + 👥 Shared Notes
+  [/^Agents are a Rosen Pro feature\.$/, { bg: "Агентите са функция на Rosen Pro.", fr: "Les agents sont une fonction Rosen Pro.", ru: "Агенты — функция Rosen Pro." }],
   [/^Automations are a Rosen Pro feature\.$/, { bg: "Автоматизациите са функция на Rosen Pro.", fr: "Les automatisations sont une fonction Rosen Pro.", ru: "Автоматизации — функция Rosen Pro." }],
+  [/^You can have up to (\d+) agents\.$/, { bg: "Можеш да имаш до $1 агента.", fr: "Tu peux avoir jusqu'à $1 agents.", ru: "Можно иметь до $1 агентов." }],
+  [/^You can have up to (\d+) goal agents \(🧠\)\.$/, { bg: "Можеш да имаш до $1 агента с цел (🧠).", fr: "Tu peux avoir jusqu'à $1 agents avec objectif (🧠).", ru: "Можно иметь до $1 агентов с целью (🧠)." }],
   [/^You can have up to (\d+) automations\.$/, { bg: "Можеш да имаш до $1 автоматизации.", fr: "Tu peux avoir jusqu'à $1 automatisations.", ru: "Можно иметь до $1 автоматизаций." }],
   [/^That time has already passed\.$/, { bg: "Това време вече е минало.", fr: "Cette heure est déjà passée.", ru: "Это время уже прошло." }],
   [/^Couldn't find that city\. Try another spelling\.$/, { bg: "Не намерих този град. Опитай друго изписване.", fr: "Ville introuvable. Essaie une autre orthographe.", ru: "Не удалось найти этот город. Попробуй другое написание." }],

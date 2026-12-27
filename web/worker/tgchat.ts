@@ -55,7 +55,7 @@ const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
 type Key = "notLinked" | "blocked" | "pro" | "cap" | "slow" | "onlyText" | "busy" | "failed" | "taskUsage" | "taskAdded" | "taskDue" | "taskFailed" | "noQuiz" | "quizFailed" | "notes" | "helpHead" | "helpChat" | "helpFoot" | "more";
 const T: Record<TgLang, Record<Key, string>> = {
   en: {
-    notLinked: "Hi! This Telegram chat isn't connected to a Rosen account yet. To chat with Rosen here, open Rosen → 🤖 Automations → 📨 Messaging apps and tap Connect Telegram: {url}",
+    notLinked: "Hi! This Telegram chat isn't connected to a Rosen account yet. To chat with Rosen here, open Rosen → 🤖 Agents → 📨 Messaging apps and tap Connect Telegram: {url}",
     blocked: "Rosen can't reply here right now because your Rosen account is restricted.",
     pro: "💎 Chatting with Rosen on Telegram is a Rosen Pro feature. You can still get your automations here. See Rosen Pro: {url}",
     cap: "You've reached today's limit of {n} Telegram messages to Rosen. It resets at midnight UTC, or keep chatting at {url}",
@@ -76,7 +76,7 @@ const T: Record<TgLang, Record<Key, string>> = {
     more: "… the rest is in Rosen:",
   },
   bg: {
-    notLinked: "Здравей! Този чат в Telegram още не е свързан с акаунт в Rosen. За да пишеш с Rosen тук, отвори Rosen → 🤖 Автоматизации → 📨 Приложения за съобщения и натисни „Свържи Telegram“: {url}",
+    notLinked: "Здравей! Този чат в Telegram още не е свързан с акаунт в Rosen. За да пишеш с Rosen тук, отвори Rosen → 🤖 Агенти → 📨 Приложения за съобщения и натисни „Свържи Telegram“: {url}",
     blocked: "Rosen не може да отговаря тук в момента, защото акаунтът ти в Rosen е ограничен.",
     pro: "💎 Чатът с Rosen в Telegram е функция на Rosen Pro. Автоматизациите ти пак ще идват тук. Виж Rosen Pro: {url}",
     cap: "Стигна днешния лимит от {n} съобщения до Rosen в Telegram. Нулира се в полунощ UTC, или продължи на {url}",
@@ -97,7 +97,7 @@ const T: Record<TgLang, Record<Key, string>> = {
     more: "… останалото е в Rosen:",
   },
   fr: {
-    notLinked: "Salut ! Ce chat Telegram n'est pas encore connecté à un compte Rosen. Pour discuter avec Rosen ici, ouvre Rosen → 🤖 Automatisations → 📨 Messageries et touche « Connecter Telegram » : {url}",
+    notLinked: "Salut ! Ce chat Telegram n'est pas encore connecté à un compte Rosen. Pour discuter avec Rosen ici, ouvre Rosen → 🤖 Agents → 📨 Messageries et touche « Connecter Telegram » : {url}",
     blocked: "Rosen ne peut pas répondre ici pour le moment, car ton compte Rosen est restreint.",
     pro: "💎 Discuter avec Rosen sur Telegram est une fonction Rosen Pro. Tes automatisations arrivent quand même ici. Voir Rosen Pro : {url}",
     cap: "Tu as atteint la limite du jour de {n} messages Telegram à Rosen. Elle repart à minuit UTC, ou continue sur {url}",
@@ -118,7 +118,7 @@ const T: Record<TgLang, Record<Key, string>> = {
     more: "… la suite est dans Rosen :",
   },
   ru: {
-    notLinked: "Привет! Этот чат Telegram ещё не подключён к аккаунту Rosen. Чтобы общаться с Rosen здесь, открой Rosen → 🤖 Автоматизации → 📨 Мессенджеры и нажми «Подключить Telegram»: {url}",
+    notLinked: "Привет! Этот чат Telegram ещё не подключён к аккаунту Rosen. Чтобы общаться с Rosen здесь, открой Rosen → 🤖 Агенты → 📨 Мессенджеры и нажми «Подключить Telegram»: {url}",
     blocked: "Rosen сейчас не может отвечать здесь, потому что твой аккаунт Rosen ограничен.",
     pro: "💎 Общение с Rosen в Telegram — функция Rosen Pro. Автоматизации всё равно будут приходить сюда. Подробнее о Rosen Pro: {url}",
     cap: "Ты достиг дневного лимита в {n} сообщений Rosen в Telegram. Он обнулится в полночь UTC, или продолжай на {url}",

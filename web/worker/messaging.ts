@@ -603,32 +603,32 @@ function sameText(a: string, b: string): boolean {
 const BOT: Record<BLang, { linked: string; expired: string; noCode: string; stopped: string; notLinked: string; help: string }> = {
   en: {
     linked: "✅ Connected to Rosen. Automations you turn on for Telegram will arrive here, and you can chat with Rosen right here (Rosen Pro). Send /help for commands, /stop to disconnect.",
-    expired: "That link has expired or was already used. In Rosen, open 🤖 Automations → 📨 Messaging apps and tap Connect Telegram again.",
-    noCode: "Hi! To connect, open Rosen → 🤖 Automations → 📨 Messaging apps and tap Connect Telegram.",
+    expired: "That link has expired or was already used. In Rosen, open 🤖 Agents → 📨 Messaging apps and tap Connect Telegram again.",
+    noCode: "Hi! To connect, open Rosen → 🤖 Agents → 📨 Messaging apps and tap Connect Telegram.",
     stopped: "Disconnected. Rosen won't send anything here any more.",
     notLinked: "This chat isn't connected to Rosen.",
     help: "I only deliver your Rosen automations. To chat with Rosen, open {url}",
   },
   bg: {
     linked: "✅ Свързан с Rosen. Автоматизациите, за които включиш Telegram, ще идват тук, а можеш и да пишеш с Rosen направо тук (Rosen Pro). Изпрати /help за командите, /stop, за да прекъснеш връзката.",
-    expired: "Тази връзка е изтекла или вече е използвана. В Rosen отвори 🤖 Автоматизации → 📨 Приложения за съобщения и пак натисни „Свържи Telegram“.",
-    noCode: "Здравей! За да се свържеш, отвори Rosen → 🤖 Автоматизации → 📨 Приложения за съобщения и натисни „Свържи Telegram“.",
+    expired: "Тази връзка е изтекла или вече е използвана. В Rosen отвори 🤖 Агенти → 📨 Приложения за съобщения и пак натисни „Свържи Telegram“.",
+    noCode: "Здравей! За да се свържеш, отвори Rosen → 🤖 Агенти → 📨 Приложения за съобщения и натисни „Свържи Telegram“.",
     stopped: "Връзката е прекъсната. Rosen няма да изпраща нищо тук.",
     notLinked: "Този чат не е свързан с Rosen.",
     help: "Аз само доставям автоматизациите ти от Rosen. За да пишеш с Rosen, отвори {url}",
   },
   fr: {
     linked: "✅ Connecté à Rosen. Les automatisations pour lesquelles tu actives Telegram arriveront ici, et tu peux discuter avec Rosen ici même (Rosen Pro). Envoie /help pour les commandes, /stop pour te déconnecter.",
-    expired: "Ce lien a expiré ou a déjà servi. Dans Rosen, ouvre 🤖 Automatisations → 📨 Messageries et touche « Connecter Telegram ».",
-    noCode: "Salut ! Pour te connecter, ouvre Rosen → 🤖 Automatisations → 📨 Messageries et touche « Connecter Telegram ».",
+    expired: "Ce lien a expiré ou a déjà servi. Dans Rosen, ouvre 🤖 Agents → 📨 Messageries et touche « Connecter Telegram ».",
+    noCode: "Salut ! Pour te connecter, ouvre Rosen → 🤖 Agents → 📨 Messageries et touche « Connecter Telegram ».",
     stopped: "Déconnecté. Rosen n'enverra plus rien ici.",
     notLinked: "Ce chat n'est pas connecté à Rosen.",
     help: "Je livre seulement tes automatisations Rosen. Pour discuter avec Rosen, ouvre {url}",
   },
   ru: {
     linked: "✅ Подключено к Rosen. Сюда будут приходить автоматизации, для которых ты включишь Telegram, а ещё можно общаться с Rosen прямо здесь (Rosen Pro). Отправь /help для списка команд, /stop, чтобы отключить.",
-    expired: "Эта ссылка устарела или уже использована. В Rosen открой 🤖 Автоматизации → 📨 Мессенджеры и снова нажми «Подключить Telegram».",
-    noCode: "Привет! Чтобы подключиться, открой Rosen → 🤖 Автоматизации → 📨 Мессенджеры и нажми «Подключить Telegram».",
+    expired: "Эта ссылка устарела или уже использована. В Rosen открой 🤖 Агенты → 📨 Мессенджеры и снова нажми «Подключить Telegram».",
+    noCode: "Привет! Чтобы подключиться, открой Rosen → 🤖 Агенты → 📨 Мессенджеры и нажми «Подключить Telegram».",
     stopped: "Отключено. Rosen больше ничего сюда не пришлёт.",
     notLinked: "Этот чат не подключён к Rosen.",
     help: "Я только доставляю твои автоматизации Rosen. Чтобы пообщаться с Rosen, открой {url}",
@@ -667,6 +667,12 @@ export async function handleTelegramWebhook(request: Request, env: Env, now = Da
   if (update?.callback_query) {
     // 📚 a tap on a study-quiz button
     try {
+      // 🧠 Agents: ✅ Send / ❌ Skip under a parked action, ↩️ Undo under a run report
+      if (String(update.callback_query?.data || "").startsWith("ag:")) {
+        const { handleAgentCallback } = await import("./agents");
+        const ag = await handleAgentCallback(env, new Firestore(env), update.callback_query, now);
+        return ag ? new Response(JSON.stringify(ag), { headers: { "content-type": "application/json" } }) : new Response("ok");
+      }
       // 🗓️ Reservations: ✅ Approve / ❌ Decline under a booking request
       if (String(update.callback_query?.data || "").startsWith("rv:")) {
         const rv = await handleResvCallback(env, new Firestore(env), update.callback_query, now);

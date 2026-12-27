@@ -19,7 +19,7 @@ const stats = {
   guestSessions: "Guest sessions started",
   searches: "Web searches",
   images: "Images generated",
-  automationRuns: "Automation runs",
+  automationRuns: "Agent runs",
   emails: "Emails sent",
   appMessages: "Sent to Discord / Telegram",
   routerChecks: "Auto-search checks",

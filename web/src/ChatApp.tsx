@@ -132,6 +132,7 @@ interface Message {
   version?: number; // which version is shown (0-based)
   stopped?: boolean; // QoL 12 Dec: ⏹ Stop generating cut this reply short
   ai?: string; // 🔀 admins only: which model answered (from the server's done line)
+  agent_run?: { agent_id: string; log_id: string }; // 🧠 an agent's run report that can still be ↩️ undone
 }
 
 
@@ -300,6 +301,18 @@ export default function ChatApp({
   const [backOnline, setBackOnline] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // 🧠 ↩️ Undo under an agent's run report: "busy" while it runs, then the note to show instead of the button
+  const [agentUndo, setAgentUndo] = useState<Record<string, string>>({});
+  async function undoAgentRun(m: Message) {
+    if (!m.agent_run) return;
+    setAgentUndo((u) => ({ ...u, [m.id]: "busy" }));
+    try {
+      await api(`/api/agents/${m.agent_run.agent_id}/undo/${m.agent_run.log_id}`, { method: "POST", body: "{}" });
+      setAgentUndo((u) => ({ ...u, [m.id]: t("agents.undone") }));
+    } catch (e: any) {
+      setAgentUndo((u) => ({ ...u, [m.id]: String(e?.message || "") || t("agents.undoFailed") }));
+    }
+  }
   const [searchOn, setSearchOn] = useState(false); // 🔎 stays on until tapped off, like ChatGPT
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -2040,6 +2053,17 @@ export default function ChatApp({
                   </div>
                 ) : (
                   <SpeakButton chatId={activeId || "guest"} message={m} />
+                )}
+                {m.agent_run && !m.streaming && (
+                  <div className="agent-undo">
+                    {agentUndo[m.id] && agentUndo[m.id] !== "busy" ? (
+                      <span className="muted small" role="status">{agentUndo[m.id]}</span>
+                    ) : (
+                      <button type="button" className="btn small-btn" disabled={agentUndo[m.id] === "busy"} onClick={() => undoAgentRun(m)}>
+                        {agentUndo[m.id] === "busy" ? t("agents.undoing") : t("agents.undo")}
+                      </button>
+                    )}
+                  </div>
                 )}
                 {m.sources && m.sources.length > 0 && (
                   <div className="sources">

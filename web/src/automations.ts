@@ -9,7 +9,9 @@
 
 import { addDaysYmd, occurrenceDates, ruleFromFields } from "./recurrence";
 
-export type AutoKind = "custom" | "briefing" | "weekly" | "study_daily" | "study_countdown" | "study_weekly";
+export type AutoKind = "custom" | "briefing" | "weekly" | "study_daily" | "study_countdown" | "study_weekly" | "agent";
+// 🧠 Agents Phase 1 (26 Dec 2026): "agent" = a goal + ticked tools + a schedule (src/agentCore.ts, worker/agents.ts).
+// Every other kind is a "simple scheduled agent" on the 🤖 Agents page and keeps working exactly as before.
 // 📚 Study Hub Phase 4 (16 Dec 2026): 📚 daily study reminder (+ 5-question mini quiz), ⏳ exam countdown, 📈 weekly study report.
 // Made by code from the user's decks (no card text goes to the AI); they count toward every limit below like any automation.
 export const STUDY_KINDS = ["study_daily", "study_countdown", "study_weekly"] as const;
@@ -42,7 +44,7 @@ export interface Automation {
   tz: string;
   city: AutoCity | null;
   search: boolean;
-  chat_id: string | null; // null = the 🤖 Automations chat
+  chat_id: string | null; // null = the 🤖 Agents chat (agents get their own chat)
   link: AutoLink | null; // a Calendar event / task this one-off job belongs to
   enabled: boolean;
   status: AutoStatus;
@@ -59,6 +61,15 @@ export interface Automation {
   // 📚 Phase 4 study automations: one deck (null = all decks / every deck with an exam) and, for ⏳, how many days before.
   deck_id: string | null;
   days_before: number;
+  // 🧠 Agents (kind "agent" only; missing on older automations)
+  agent?: {
+    tools: import("./agentCore").AgentToolGroup[];
+    auto_send: boolean;
+    webhook: string; // masked: "hooks.zapier.com/…" ("" = none). The full link never leaves the Worker.
+    watch_url: string;
+    memory: string; // the agent's own notes from its last run
+    last_summary: string;
+  };
 }
 
 /** Cost protection. All of these are enforced by the Worker; Max can change them here. */
@@ -79,7 +90,9 @@ export const AUTOMATION_LIMITS = {
   emailsPerDayTotal: 300, // 📧 result emails for the whole app per UTC day (Gmail ≈ 500/day, shared with sign-in codes)
 } as const;
 
-export const AUTOMATION_KINDS: AutoKind[] = ["custom", "briefing", "weekly", ...STUDY_KINDS];
+export const AUTOMATION_KINDS: AutoKind[] = ["custom", "briefing", "weekly", ...STUDY_KINDS, "agent"];
+/** Kinds whose user text is the main thing (a prompt / an agent goal) and that may run several times a day. */
+export const isFreeForm = (k: unknown) => k === "custom" || k === "agent";
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -126,7 +139,7 @@ export function cleanSchedule(raw: any, kind: AutoKind): Clean<Schedule> {
   const times = [...new Set((Array.isArray(raw?.times) ? raw.times : []).map((x: unknown) => String(x)))].sort() as string[];
   if (!times.length || !times.every((x) => TIME_RE.test(x))) return { ok: false, message: "Pick a time." };
   if (times.length > AUTOMATION_LIMITS.timesPerJob) return { ok: false, message: `An automation can run at most ${AUTOMATION_LIMITS.timesPerJob} times a day.` };
-  if (kind !== "custom" && times.length !== 1) return { ok: false, message: "Briefings and reports run once a day." };
+  if (!isFreeForm(kind) && times.length !== 1) return { ok: false, message: "Briefings and reports run once a day." };
   if (type === "once" && times.length !== 1) return { ok: false, message: "A one-time automation has one time." };
   // Recurring: at least an hour between two runs (also across midnight).
   if (type !== "once" && times.length > 1) {
@@ -176,6 +189,7 @@ export function cleanAutomation(body: any): Clean<AutomationInput> {
   const prompt = cleanPrompt(body?.prompt);
   if (prompt.length > AUTOMATION_LIMITS.prompt) return { ok: false, message: `Keep the prompt under ${AUTOMATION_LIMITS.prompt.toLocaleString("en-US")} characters.` };
   if (kind === "custom" && !prompt) return { ok: false, message: "Write what Rosen should do." };
+  if (kind === "agent" && !prompt) return { ok: false, message: "Write the agent's goal." };
   const s = cleanSchedule(body?.schedule, kind);
   if (!s.ok) return s;
   const tz = validTz(body?.tz);
@@ -208,7 +222,7 @@ export function cleanAutomation(body: any): Clean<AutomationInput> {
     value: {
       kind,
       title,
-      prompt: kind === "custom" ? prompt : prompt.slice(0, 300), // briefings: an optional short "also mention…" line
+      prompt: isFreeForm(kind) ? prompt : prompt.slice(0, 300), // briefings: an optional short "also mention…" line
       schedule: s.value,
       tz,
       city,

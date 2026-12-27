@@ -66,6 +66,7 @@ import { mentionsNote, readNoteChip } from "../src/studygen";
 import { handlePublicBooking, handleReservations } from "./reservations";
 import { adminListShares, continueShare, deleteShare, handlePublicShare, handleShares as handleChatShares, onChatDeleted } from "./sharechat";
 import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
+import { handleAgentRoutes } from "./agents"; // 🧠 Agents Phase 1: approvals, activity log, ↩️ undo
 import { handleShares } from "./shares";
 import { handleMessaging, handleTelegramWebhook, setupTelegram } from "./messaging"; // 📨 automations → Discord / Telegram
 import { handleTgChat } from "./tgchat"; // 💬 talk to Rosen on Telegram
@@ -715,7 +716,24 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
       }
       if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
     }
-    const r = await handleAutomations(db, { uid: user.uid, email: user.email }, method, auto[1] || "", body, (await readPro(db, user.uid)).pro, lang);
+    const r = await handleAutomations(db, { uid: user.uid, email: user.email }, method, auto[1] || "", body, (await readPro(db, user.uid)).pro, lang, undefined, agentHost(env));
+    return json(r.body, r.status);
+  }
+  // 🧠 Agents Phase 1: ✋ approvals (Approve = Pro), activity log, ↩️ undo. See worker/agents.ts.
+  const agentRoute = pathname.match(/^\/api\/agents(\/[A-Za-z0-9_/-]{1,140})$/);
+  if (agentRoute) {
+    let body: any = {};
+    if (method === "POST") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 2_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
+    }
+    const r = await handleAgentRoutes(db, env, { uid: user.uid, email: user.email }, method, agentRoute[1], body, (await readPro(db, user.uid)).pro, lang);
     return json(r.body, r.status);
   }
 
@@ -1257,7 +1275,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     const docs = await db.query(chatPath, "messages", {
       orderBy: [{ field: "sequence", direction: "ASCENDING" }],
       limit: 500,
-      select: ["role", "content", "type", "sequence", "sources", "attachment_count", "ui_state", "i18n", "versions", "version"], // image bytes load separately
+      select: ["role", "content", "type", "sequence", "sources", "attachment_count", "ui_state", "i18n", "versions", "version", "agent_run"], // image bytes load separately
     });
     return json({
       messages: docs.map((d) => ({
@@ -1271,6 +1289,10 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
         sources: Array.isArray(d.data.sources) ? d.data.sources : [],
         ui_state: d.data.ui_state && typeof d.data.ui_state === "object" && !Array.isArray(d.data.ui_state) ? d.data.ui_state : {},
         ...versionInfo(d.data), // 4.3w: ‹ 1/2 › when Rosen's reply has regenerated versions
+        // 🧠 an agent's run report: ↩️ Undo under it while the run can still be undone
+        ...(d.data.agent_run && typeof d.data.agent_run === "object" && d.data.agent_run.undo === true
+          ? { agent_run: { agent_id: String(d.data.agent_run.agent_id || ""), log_id: String(d.data.agent_run.log_id || "") } }
+          : {}),
       })),
     });
   }
@@ -2232,4 +2254,13 @@ async function pickVersion(db: Firestore, msgPath: string, index: unknown) {
     return fail("That message no longer exists.", 404);
   }
   return json({ ok: true, version: i, versions: list.length, content: list[i].content });
+}
+
+/** 🧠 Rosen's own host — agents may never call or watch it. */
+function agentHost(env: Env): string {
+  try {
+    return new URL(env.APP_URL || "https://app.rosen-ai.workers.dev").hostname;
+  } catch {
+    return "app.rosen-ai.workers.dev";
+  }
 }
