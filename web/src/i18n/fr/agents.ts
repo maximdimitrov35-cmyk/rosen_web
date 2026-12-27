@@ -53,6 +53,21 @@ const agents: Shape<typeof en> = {
   ranAgent: "Fait — regarde le chat de l'agent",
   ranNothing: "Rien à faire pour l'instant.",
   simpleBadge: "simple",
+  // ⚡ Phase 2 : « Réveille-moi quand… » (pas vérifié par un natif)
+  wakeLabel: "Réveille-moi quand…",
+  trig_reservation: "🗓️ Une nouvelle demande de réservation arrive (il peut proposer un horaire ; c'est toi qui approuves)",
+  trig_task_added: "✅ J'ajoute une tâche",
+  trig_task_overdue: "⏰ Une tâche passe en retard",
+  trig_event_added: "📅 J'ajoute un événement à l'agenda (ex. un contrôle)",
+  trig_telegram: "✈️ Je lui écris sur Telegram",
+  trig_page_change: "👀 La page surveillée change",
+  trigNeedsWatch: "Coche d'abord 👀 Surveiller une page.",
+  trigNeedsResv: "Coche d'abord 🗓️ Lire les demandes de réservation.",
+  trigTelegramHint: "Écris au bot : /agent <nom> <ce qu'il doit faire>",
+  eventsOnly: "Seulement quand il se passe quelque chose (sans horaire)",
+  eventsOnlyShort: "⚡ Seulement quand il se passe quelque chose",
+  wakesOn: "⚡ {n} réveils",
+  wakeHint: "Il se lance quelques minutes après l'événement : au plus une fois toutes les {min} min et {n} fois par jour, et ces lancements comptent dans tes lancements d'agents du jour. Ses propres changements ne le réveillent jamais.",
 };
 
 export default agents;

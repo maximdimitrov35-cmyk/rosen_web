@@ -15,15 +15,15 @@ export const TG_CHAT_LIMITS = {
 } as const;
 
 /** The commands, in the order Telegram shows them (setMyCommands) and the 📨 card lists them. */
-export const TG_COMMANDS = ["today", "task", "quiz", "help", "stop"] as const;
+export const TG_COMMANDS = ["today", "task", "quiz", "agent", "help", "stop"] as const;
 export type TgCommand = (typeof TG_COMMANDS)[number];
 
 /** Short command descriptions for Telegram's "/" menu (max 256 chars each; Telegram wants 1–256). */
 export const TG_COMMAND_TEXT: Record<TgLang, Record<TgCommand, string>> = {
-  en: { today: "Today's tasks and calendar", task: "Add a task, e.g. /task Buy milk tomorrow", quiz: "A quick study quiz from your due cards", help: "What I can do", stop: "Disconnect this chat from Rosen" },
-  bg: { today: "Задачите и календарът за днес", task: "Добави задача, напр. /task Купи мляко утре", quiz: "Бърз тест от картите за преговор", help: "Какво мога", stop: "Прекъсни връзката с Rosen" },
-  fr: { today: "Tâches et agenda du jour", task: "Ajoute une tâche, ex. /task Acheter du lait demain", quiz: "Un petit quiz avec tes cartes à réviser", help: "Ce que je sais faire", stop: "Déconnecter ce chat de Rosen" },
-  ru: { today: "Задачи и календарь на сегодня", task: "Добавить задачу, напр. /task Купить молоко завтра", quiz: "Быстрый тест по карточкам к повторению", help: "Что я умею", stop: "Отключить этот чат от Rosen" },
+  en: { today: "Today's tasks and calendar", task: "Add a task, e.g. /task Buy milk tomorrow", quiz: "A quick study quiz from your due cards", agent: "Tell a 🧠 agent what to do, e.g. /agent Planner move my study block to 6pm", help: "What I can do", stop: "Disconnect this chat from Rosen" },
+  bg: { today: "Задачите и календарът за днес", task: "Добави задача, напр. /task Купи мляко утре", quiz: "Бърз тест от картите за преговор", agent: "Кажи на 🧠 агент какво да направи, напр. /agent Planner премести ученето в 18:00", help: "Какво мога", stop: "Прекъсни връзката с Rosen" },
+  fr: { today: "Tâches et agenda du jour", task: "Ajoute une tâche, ex. /task Acheter du lait demain", quiz: "Un petit quiz avec tes cartes à réviser", agent: "Dis à un 🧠 agent quoi faire, ex. /agent Planner déplace ma révision à 18h", help: "Ce que je sais faire", stop: "Déconnecter ce chat de Rosen" },
+  ru: { today: "Задачи и календарь на сегодня", task: "Добавить задачу, напр. /task Купить молоко завтра", quiz: "Быстрый тест по карточкам к повторению", agent: "Скажи 🧠 агенту, что сделать, напр. /agent Planner перенеси учёбу на 18:00", help: "Что я умею", stop: "Отключить этот чат от Rosen" },
 };
 
 /** "/task@RosenAIBot buy milk" → { cmd: "task", arg: "buy milk" }. Anything that isn't one of ours → null. */

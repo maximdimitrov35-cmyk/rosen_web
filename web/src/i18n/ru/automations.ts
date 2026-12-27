@@ -128,6 +128,7 @@ const automations: Shape<typeof en> = {
   tgCmd_today: "задачи и календарь на сегодня",
   tgCmd_task: "добавить задачу, напр. /task Купить молоко завтра",
   tgCmd_quiz: "быстрый тест по карточкам к повторению",
+  tgCmd_agent: "скажи 🧠 агенту, что сделать (сначала отметь «Пишу ему в Telegram»)",
   tgCmd_help: "что умеет бот",
   tgCmd_stop: "отключить Telegram",
   app_failed: "{app}: в прошлый раз отправить не удалось.",

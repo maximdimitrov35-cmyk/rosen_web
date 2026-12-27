@@ -17,6 +17,7 @@
 //
 // Emails to customers only ever go out on an OWNER action (approve / ready / decline…), never on a public submit,
 // so a stranger can't use the form to make Rosen email someone. They share the app-wide automation mail counter.
+import { raiseAgentEvents, reservationEvent } from "./agentEvents"; // ⚡ Agents Phase 2
 import { Firestore, serverTime, toFields, type Doc, type Env } from "./firestore";
 import { readPro } from "./pro";
 import { ownerBlocked } from "./sharechat";
@@ -360,6 +361,7 @@ export async function handlePublicBooking(
     ]);
     const saved = await db.get(reqPath(o.pageId, id)).catch(() => null);
     if (saved) schedule(o.ctx, notifyOwner(env, db, o.pageId, page, saved, "dropoff"));
+    if (saved) schedule(o.ctx, raiseAgentEvents(db, env, ownerUid, [reservationEvent(saved, "dropoff")], { source: "customer", now: o.now, ctx: o.ctx })); // ⚡ agents may suggest a time (never approve)
     return ok({ id, key });
   }
 
@@ -405,6 +407,7 @@ export async function handlePublicBooking(
   }
   const fresh = await db.get(reqPath(o.pageId, m[1])).catch(() => null);
   if (fresh) schedule(o.ctx, notifyOwner(env, db, o.pageId, page, fresh, "pickup"));
+  if (fresh) schedule(o.ctx, raiseAgentEvents(db, env, ownerUid, [reservationEvent(fresh, "pickup")], { source: "customer", now: o.now, ctx: o.ctx }));
   return ok(customerOut(fresh || doc, st.title));
 }
 

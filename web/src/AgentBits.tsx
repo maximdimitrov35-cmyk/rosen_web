@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { useT, type TKey } from "./i18n";
-import { AGENT_LIMITS, AGENT_TOOL_GROUPS, type AgentApproval, type AgentLogEntry, type AgentToolGroup } from "./agentCore";
+import { AGENT_LIMITS, AGENT_TOOL_GROUPS, AGENT_TRIGGERS, type AgentApproval, type AgentLogEntry, type AgentToolGroup, type AgentTrigger } from "./agentCore";
 
 export interface AgentDraft {
   tools: AgentToolGroup[];
@@ -13,13 +13,19 @@ export interface AgentDraft {
   webhook_url: string; // what the user typed now ("" = keep the saved one)
   webhook_clear: boolean;
   watch_url: string;
+  triggers: AgentTrigger[]; // ⚡ Phase 2: "Wake me when…"
+  events_only: boolean; // no schedule, only events
 }
 
-export const emptyAgentDraft = (): AgentDraft => ({ tools: ["tasks", "calendar"], auto_send: false, webhook_saved: "", webhook_url: "", webhook_clear: false, watch_url: "" });
+export const emptyAgentDraft = (): AgentDraft => ({ tools: ["tasks", "calendar"], auto_send: false, webhook_saved: "", webhook_url: "", webhook_clear: false, watch_url: "", triggers: [], events_only: false });
+
+/** Which tool a trigger needs to make sense (the Worker checks page_change → watch and reservation → reservations). */
+export const TRIGGER_NEEDS: Partial<Record<AgentTrigger, AgentToolGroup>> = { page_change: "watch", reservation: "reservations" };
 
 /** What the Worker gets for the agent part of a save. The full webhook link is only sent when it was typed. */
 export function agentBody(a: AgentDraft): Record<string, unknown> {
-  const out: Record<string, unknown> = { tools: a.tools, auto_send: a.auto_send, watch_url: a.tools.includes("watch") ? a.watch_url.trim() : "" };
+  const triggers = a.triggers.filter((tr) => !TRIGGER_NEEDS[tr] || a.tools.includes(TRIGGER_NEEDS[tr]!));
+  const out: Record<string, unknown> = { tools: a.tools, auto_send: a.auto_send, watch_url: a.tools.includes("watch") ? a.watch_url.trim() : "", triggers, events_only: a.events_only && triggers.length > 0 };
   if (a.webhook_url.trim()) out.webhook_url = a.webhook_url.trim();
   else if (a.webhook_clear || !a.tools.includes("webhook")) out.webhook_url = null;
   return out;
@@ -62,6 +68,7 @@ export function AgentFields({ value, set }: { value: AgentDraft; set: (p: Partia
           <input type="url" inputMode="url" value={value.watch_url} maxLength={500} placeholder={t("agents.watchPh")} onChange={(e) => set({ watch_url: e.target.value })} />
         </label>
       )}
+      <TriggerFields value={value} set={set} />
       {(value.tools.includes("email") || value.tools.includes("webhook")) && (
         <label className="auto-check">
           <input type="checkbox" checked={value.auto_send} onChange={(e) => set({ auto_send: e.target.checked })} />
@@ -72,6 +79,37 @@ export function AgentFields({ value, set }: { value: AgentDraft; set: (p: Partia
         </label>
       )}
     </div>
+  );
+}
+
+/** ⚡ "Wake me when…": events that make the agent run straight away (besides, or instead of, its schedule). */
+export function TriggerFields({ value, set }: { value: AgentDraft; set: (p: Partial<AgentDraft>) => void }) {
+  const { t } = useT();
+  const toggle = (id: AgentTrigger, on: boolean) => set({ triggers: on ? AGENT_TRIGGERS.filter((x) => x === id || value.triggers.includes(x)) : value.triggers.filter((x) => x !== id) });
+  return (
+    <fieldset className="agent-tools agent-triggers">
+      <legend className="muted small">{t("agents.wakeLabel")}</legend>
+      {AGENT_TRIGGERS.map((id) => {
+        const need = TRIGGER_NEEDS[id];
+        const off = !!need && !value.tools.includes(need);
+        return (
+          <label key={id} className="auto-check">
+            <input type="checkbox" disabled={off} checked={!off && value.triggers.includes(id)} onChange={(e) => toggle(id, e.target.checked)} />{" "}
+            <span>
+              {t(`agents.trig_${id}` as TKey)}
+              {off && <span className="muted small auto-hint">{t(id === "page_change" ? "agents.trigNeedsWatch" : "agents.trigNeedsResv")}</span>}
+              {id === "telegram" && value.triggers.includes("telegram") && <span className="muted small auto-hint">{t("agents.trigTelegramHint")}</span>}
+            </span>
+          </label>
+        );
+      })}
+      {value.triggers.length > 0 && (
+        <label className="auto-check">
+          <input type="checkbox" checked={value.events_only} onChange={(e) => set({ events_only: e.target.checked })} /> <span>{t("agents.eventsOnly")}</span>
+        </label>
+      )}
+      <span className="muted small">{t("agents.wakeHint", { min: Math.round(AGENT_LIMITS.eventCooldownSeconds / 60), n: AGENT_LIMITS.eventRunsPerAgentPerDay })}</span>
+    </fieldset>
   );
 }
 

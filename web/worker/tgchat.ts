@@ -35,7 +35,9 @@ import { ACTIVE_FIELD, countGroq, countMessage } from "./statsAdmin";
 import { isNotesRequest } from "./detect";
 import { namedNormalNotes } from "./studygen";
 import { mentionsNote, readNoteChip } from "../src/studygen";
-import { loadPlainPlanner } from "./automations";
+import { listJobs, loadPlainPlanner } from "./automations";
+import { listensTo, raiseAgentEvents, taskEvents } from "./agentEvents"; // ⚡ Agents Phase 2: /agent
+import { AGENT_LIMITS, matchAgent, parseAgentCommand } from "../src/agentCore";
 import { briefingStudyFor, telegramQuizFor } from "./studyauto";
 import { computeBriefing } from "../src/automations";
 import { isTz } from "../src/study";
@@ -52,7 +54,7 @@ const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
 // ---------------------------------------------------------------------------------------------------
 // Fixed texts (en/bg/fr/ru; not native-checked — Bulgarian wording is Max's call).
 
-type Key = "notLinked" | "blocked" | "pro" | "cap" | "slow" | "onlyText" | "busy" | "failed" | "taskUsage" | "taskAdded" | "taskDue" | "taskFailed" | "noQuiz" | "quizFailed" | "notes" | "helpHead" | "helpChat" | "helpFoot" | "more";
+type Key = "notLinked" | "blocked" | "pro" | "cap" | "slow" | "onlyText" | "busy" | "failed" | "taskUsage" | "taskAdded" | "taskDue" | "taskFailed" | "noQuiz" | "quizFailed" | "notes" | "helpHead" | "helpChat" | "helpFoot" | "more" | "agentNone" | "agentWhich" | "agentUsage" | "agentSent" | "agentCap";
 const T: Record<TgLang, Record<Key, string>> = {
   en: {
     notLinked: "Hi! This Telegram chat isn't connected to a Rosen account yet. To chat with Rosen here, open Rosen → 🤖 Agents → 📨 Messaging apps and tap Connect Telegram: {url}",
@@ -74,6 +76,11 @@ const T: Record<TgLang, Record<Key, string>> = {
     helpChat: "Chatting needs Rosen Pro. Your automations still arrive here either way.",
     helpFoot: "Only text for now. Up to {n} messages a day. Everything is saved in your 💬 Telegram chat in Rosen.",
     more: "… the rest is in Rosen:",
+    agentNone: "None of your 🧠 agents listen to Telegram yet. In Rosen → 🤖 Agents, edit an agent and tick \"I message it on Telegram\": {url}",
+    agentWhich: "Which agent? Start with its name, e.g. /agent {example} move my study block to 6pm. Your agents: {names}",
+    agentUsage: "Tell the agent what to do after its name, e.g. /agent {example} move my study block to 6pm",
+    agentSent: "🧠 Sent to {name}. It will report back here when it's done.",
+    agentCap: "🧠 {name} can't take more messages right now (it's resting or used up today's event runs). Try again later.",
   },
   bg: {
     notLinked: "Здравей! Този чат в Telegram още не е свързан с акаунт в Rosen. За да пишеш с Rosen тук, отвори Rosen → 🤖 Агенти → 📨 Приложения за съобщения и натисни „Свържи Telegram“: {url}",
@@ -95,6 +102,11 @@ const T: Record<TgLang, Record<Key, string>> = {
     helpChat: "Чатът изисква Rosen Pro. Автоматизациите ти идват тук и без него.",
     helpFoot: "Засега само текст. До {n} съобщения на ден. Всичко се пази в чата 💬 Telegram в Rosen.",
     more: "… останалото е в Rosen:",
+    agentNone: "Никой от твоите 🧠 агенти още не слуша Telegram. В Rosen → 🤖 Агенти редактирай агент и отметни „Пиша му в Telegram“: {url}",
+    agentWhich: "Кой агент? Започни с името му, напр. /agent {example} премести ученето в 18:00. Твоите агенти: {names}",
+    agentUsage: "Напиши какво да направи агентът след името му, напр. /agent {example} премести ученето в 18:00",
+    agentSent: "🧠 Изпратено до {name}. Ще ти пише тук, когато е готов.",
+    agentCap: "🧠 {name} не може да приеме още съобщения в момента (почива или е изчерпал днешните си събуждания). Опитай по-късно.",
   },
   fr: {
     notLinked: "Salut ! Ce chat Telegram n'est pas encore connecté à un compte Rosen. Pour discuter avec Rosen ici, ouvre Rosen → 🤖 Agents → 📨 Messageries et touche « Connecter Telegram » : {url}",
@@ -116,6 +128,11 @@ const T: Record<TgLang, Record<Key, string>> = {
     helpChat: "Le chat demande Rosen Pro. Tes automatisations arrivent ici dans tous les cas.",
     helpFoot: "Texte seulement pour l'instant. Jusqu'à {n} messages par jour. Tout est gardé dans ton chat 💬 Telegram sur Rosen.",
     more: "… la suite est dans Rosen :",
+    agentNone: "Aucun de tes 🧠 agents n'écoute Telegram pour l'instant. Dans Rosen → 🤖 Agents, modifie un agent et coche « Je lui écris sur Telegram » : {url}",
+    agentWhich: "Quel agent ? Commence par son nom, ex. /agent {example} déplace ma séance de révision à 18h. Tes agents : {names}",
+    agentUsage: "Écris ce que l'agent doit faire après son nom, ex. /agent {example} déplace ma séance de révision à 18h",
+    agentSent: "🧠 Envoyé à {name}. Il te répondra ici quand ce sera fait.",
+    agentCap: "🧠 {name} ne peut pas recevoir plus de messages pour l'instant (pause ou réveils du jour épuisés). Réessaie plus tard.",
   },
   ru: {
     notLinked: "Привет! Этот чат Telegram ещё не подключён к аккаунту Rosen. Чтобы общаться с Rosen здесь, открой Rosen → 🤖 Агенты → 📨 Мессенджеры и нажми «Подключить Telegram»: {url}",
@@ -137,6 +154,11 @@ const T: Record<TgLang, Record<Key, string>> = {
     helpChat: "Для чата нужен Rosen Pro. Автоматизации приходят сюда в любом случае.",
     helpFoot: "Пока только текст. До {n} сообщений в день. Всё сохраняется в чате 💬 Telegram в Rosen.",
     more: "… остальное в Rosen:",
+    agentNone: "Ни один из твоих 🧠 агентов пока не слушает Telegram. В Rosen → 🤖 Агенты отредактируй агента и отметь «Пишу ему в Telegram»: {url}",
+    agentWhich: "Какой агент? Начни с его имени, напр. /agent {example} перенеси учёбу на 18:00. Твои агенты: {names}",
+    agentUsage: "Напиши, что сделать, после имени агента, напр. /agent {example} перенеси учёбу на 18:00",
+    agentSent: "🧠 Отправлено агенту {name}. Он ответит здесь, когда закончит.",
+    agentCap: "🧠 {name} сейчас не может принять больше сообщений (отдыхает или исчерпал сегодняшние пробуждения). Попробуй позже.",
   },
 };
 const LOCALE: Record<TgLang, string> = { en: "en-US", bg: "bg-BG", fr: "fr-FR", ru: "ru-RU" };
@@ -229,6 +251,16 @@ export async function handleTgChat(env: Env, ctx: { waitUntil(p: Promise<unknown
   if (m.text === null) return inline(m, tgText(lang, "onlyText", { url }));
 
   const tz = isTz(String(account.data.msg_tg_tz || "")) ? String(account.data.msg_tg_tz) : "UTC";
+  // ⚡ "/agent <name> <message>" wakes one of the owner's 🧠 agents (Agents Phase 2). Everything else: as before.
+  const agentCmd = parseAgentCommand(m.text);
+  if (agentCmd) {
+    try {
+      return inline(m, await agentMessage(env, ctx, db, uid, agentCmd.arg, lang, m.updateId ? String(m.updateId) : String(m.now), m.now, url));
+    } catch (err) {
+      console.error("Telegram /agent failed", String(err).slice(0, 160));
+      return inline(m, tgText(lang, "failed"));
+    }
+  }
   try {
     if (cmd?.cmd === "today") {
       const { tasks, events } = await loadPlainPlanner(db, uid);
@@ -243,6 +275,7 @@ export async function handleTgChat(env: Env, ctx: { waitUntil(p: Promise<unknown
       const t = parseTaskText(cmd.arg, m.now, tz);
       const r = await createTask(db, uid, { text: t.text, deadline: t.deadline, has_time: t.has_time, priority: "none" });
       if (!r.ok) return inline(m, tgText(lang, "taskFailed", { why: r.message }));
+      ctx.waitUntil(raiseAgentEvents(db, env, uid, taskEvents(r.data, true, m.now), { source: "owner", now: m.now, ctx })); // ⚡
       let reply = tgText(lang, "taskAdded", { text: t.text });
       if (t.deadline) {
         const when = new Intl.DateTimeFormat(LOCALE[lang], { timeZone: tz, weekday: "short", month: "short", day: "numeric", ...(t.has_time ? { hour: "numeric", minute: "2-digit" } : {}) }).format(new Date(t.deadline));
@@ -268,6 +301,19 @@ export async function handleTgChat(env: Env, ctx: { waitUntil(p: Promise<unknown
     chatReply(env, db, { uid, account: account.data, chatId: m.chatId, content, lang, tz, now: m.now }).catch((err) => console.error("Telegram chat reply failed", String(err).slice(0, 160))),
   );
   return quiet();
+}
+
+/** /agent: finds the agent by name and queues the message as a ⚡ telegram event (the agent replies on Telegram). */
+export async function agentMessage(env: Env, ctx: { waitUntil(p: Promise<unknown>): void }, db: Firestore, uid: string, arg: string, lang: TgLang, msgId: string, now: number, url: string): Promise<string> {
+  const jobs = await listJobs(db, uid);
+  const agents = jobs.filter((j) => listensTo(j.data, "telegram")).map((j) => ({ id: j.id, title: String(j.data.title || "") }));
+  if (!agents.length) return tgText(lang, "agentNone", { url });
+  const example = agents[0].title;
+  const hit = matchAgent(agents, arg);
+  if (!hit) return tgText(lang, "agentWhich", { example, names: agents.map((a) => a.title).join(", ") });
+  if (!hit.message) return tgText(lang, "agentUsage", { example: hit.agent.title });
+  const woke = await raiseAgentEvents(db, env, uid, [{ type: "telegram", id: msgId, text: hit.message.slice(0, AGENT_LIMITS.telegramMessageChars) }], { source: "owner", now, ctx, only: hit.agent.id });
+  return woke.includes(hit.agent.id) ? tgText(lang, "agentSent", { name: hit.agent.title }) : tgText(lang, "agentCap", { name: hit.agent.title });
 }
 
 async function unlink(db: Firestore, userPath: string) {

@@ -67,6 +67,7 @@ import { handlePublicBooking, handleReservations } from "./reservations";
 import { adminListShares, continueShare, deleteShare, handlePublicShare, handleShares as handleChatShares, onChatDeleted } from "./sharechat";
 import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
 import { handleAgentRoutes } from "./agents"; // 🧠 Agents Phase 1: approvals, activity log, ↩️ undo
+import { calendarEvent, raiseAgentEvents, taskEvents } from "./agentEvents"; // ⚡ Agents Phase 2: the owner's own adds wake agents
 import { handleShares } from "./shares";
 import { handleMessaging, handleTelegramWebhook, setupTelegram } from "./messaging"; // 📨 automations → Discord / Telegram
 import { handleTgChat } from "./tgchat"; // 💬 talk to Rosen on Telegram
@@ -854,8 +855,16 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     }
     if (kind === "tasks") {
       if (!id && method === "GET") return json({ tasks: await listTasks(db, user.uid) });
-      if (!id && method === "POST") return reply(await createTask(db, user.uid, body));
-      if (id && method === "PATCH") return reply(await updateTask(db, user.uid, id, body));
+      if (!id && method === "POST") {
+        const r = await createTask(db, user.uid, body);
+        if (r.ok) ctx.waitUntil(raiseAgentEvents(db, env, user.uid, taskEvents(r.data, true, Date.now()), { source: "owner", now: Date.now(), ctx }));
+        return reply(r);
+      }
+      if (id && method === "PATCH") {
+        const r = await updateTask(db, user.uid, id, body);
+        if (r.ok && "deadline" in body) ctx.waitUntil(raiseAgentEvents(db, env, user.uid, taskEvents(r.data, false, Date.now()), { source: "owner", now: Date.now(), ctx }));
+        return reply(r);
+      }
       if (id && method === "DELETE") {
         await deleteTask(db, user.uid, id);
         return json({ ok: true });
@@ -870,7 +879,9 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
           const { share_id: _s, ...rest } = body;
           return reply(await createCalendarEvent(db, env, share.owner, { ...rest, calendar_id: share.calendarId }, lang));
         }
-        return reply(await createCalendarEvent(db, env, me, body, lang));
+        const r = await createCalendarEvent(db, env, me, body, lang);
+        if (r.ok) ctx.waitUntil(raiseAgentEvents(db, env, user.uid, [calendarEvent(r.data)], { source: "owner", now: Date.now(), ctx }));
+        return reply(r);
       }
       if (id && method === "PATCH") {
         // Editing an event on a calendar shared with you (edit/manage permission).

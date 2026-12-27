@@ -126,6 +126,7 @@ const ns = {
   tgCmd_today: "today's tasks and calendar",
   tgCmd_task: "add a task, e.g. /task Buy milk tomorrow",
   tgCmd_quiz: "a quick quiz from your due cards",
+  tgCmd_agent: "tell a 🧠 agent what to do (tick \"I message it on Telegram\" first)",
   tgCmd_help: "what the bot can do",
   tgCmd_stop: "disconnect Telegram",
   app_failed: "{app}: couldn't send it last time.",

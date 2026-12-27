@@ -34,7 +34,9 @@ import { appUrl } from "./automail";
 import { deckQuizBlock } from "../src/studygen";
 import { discordQuiz, emailQuizLine } from "../src/studyauto";
 // 🧠 Agents Phase 1 (26 Dec 2026): kind "agent" lives in this same collection and queue; the engine is worker/agents.ts.
-import { AGENT_ACCOUNT_FIELDS, agentFieldsFrom, agentOut, deleteAgentExtras, ensureAgentChat, pruneLog, runAgent, usageOf, type AgentRun } from "./agents";
+import { AGENT_ACCOUNT_FIELDS, agentFieldsFrom, agentOut, checkWatchedPage, deleteAgentExtras, ensureAgentChat, pruneLog, runAgent, usageOf, type AgentRun } from "./agents";
+import { agentDueAt, cooldownUntil, liveEvents, watchDueAt } from "./agentEvents"; // ⚡ Agents Phase 2
+import { eventRunsOf, pendingOf, type PendingTrigger } from "../src/agentCore";
 import { AGENT_LIMITS } from "../src/agentCore";
 import {
   AUTOMATION_LIMITS as L,
@@ -195,8 +197,8 @@ export async function handleAutomations(
     if (c.value.chat_id && !(await chatExists(db, uid, c.value.chat_id))) return no("That chat no longer exists.", 404);
     if (c.value.link && !(await linkExists(db, uid, c.value.link))) return no("That calendar item no longer exists.", 404);
     if (c.value.deck_id && !(await deckExists(db, uid, c.value.deck_id))) return no("That deck no longer exists.", 404);
-    const next = nextRun(c.value.schedule, c.value.tz, now);
-    if (next === null) return no("That time has already passed.");
+    const next = agentF?.events_only ? null : nextRun(c.value.schedule, c.value.tz, now); // ⚡ "only on events" = no schedule
+    if (next === null && !agentF?.events_only) return no("That time has already passed.");
     const f = await fieldsFrom(c, null, lang);
     if (typeof f === "string") return no(f);
     if (agentF) {
@@ -205,7 +207,9 @@ export async function handleAutomations(
       Object.assign(f, agentF, { agent_memory: "", search: false, email_result: false });
     } else if (!c.value.chat_id) await ensureAutomationsChat(db, uid);
     const id = db.newId();
-    const fields = { ...f, uid, email: String(user.email || "").toLowerCase(), enabled: true, status: "active", attempts: 0, due_at: new Date(next), next_run_at: new Date(next).toISOString(), last_status: null, last_run_at: null };
+    const fields: Record<string, any> = { ...f, uid, email: String(user.email || "").toLowerCase(), enabled: true, status: "active", attempts: 0, next_run_at: next ? new Date(next).toISOString() : null, last_status: null, last_run_at: null };
+    const due = agentF ? agentDueAt({ ...fields, kind: "agent" }, next, now) : next;
+    if (due !== null) fields.due_at = new Date(due);
     await db.commit([
       { update: { name: db.docName(`${AUTOMATIONS}/${id}`), fields: toFields(fields as any) }, currentDocument: { exists: false }, updateTransforms: [serverTime("created_at"), serverTime("updated_at")] },
     ]);
@@ -260,6 +264,19 @@ export async function handleAutomations(
       if (typeof a === "string") return no(a);
       Object.assign(fields, a, { chat_id: old.chat_id, search: false, email_result: false, agent_sig: null }); // edited → next run decides again
     } else if (!c.value.chat_id) await ensureAutomationsChat(db, uid);
+  }
+  if (old.kind === "agent") {
+    // ⚡ agents: schedule optional ("only on events"); due_at = next run, next waiting event or next 👀 check
+    const merged: Record<string, any> = { ...doc.data, ...fields, enabled: true, status: "active" };
+    const next = merged.events_only === true ? null : nextRun(schedule, tz, now);
+    if (next === null && merged.events_only !== true) return no("That time has already passed.");
+    fields = { ...fields, enabled: true, status: "active", attempts: 0, next_run_at: next ? new Date(next).toISOString() : null };
+    const due = agentDueAt({ ...merged, ...fields }, next, now);
+    if (user.email) fields.email = String(user.email).toLowerCase();
+    const mask = [...Object.keys(fields), "due_at"]; // due_at in the mask but not in fields → removed
+    if (due !== null) fields.due_at = new Date(due);
+    await db.commit([{ update: { name: doc.name, fields: toFields(fields as any) }, updateMask: { fieldPaths: [...new Set(mask)] }, currentDocument: { exists: true }, updateTransforms: [serverTime("updated_at")] }]);
+    return ok({ automation: jobOut((await db.get(path))!) });
   }
   const next = nextRun(schedule, tz, now);
   if (next === null) return no("That time has already passed.");
@@ -342,6 +359,7 @@ const AUTOMATION_NOTE =
 /** Writes the end state of one run: next occurrence back in the queue, or out of the queue when finished. */
 type More = { jobFields?: Record<string, any>; userFields?: Record<string, any>; writes?: any[] };
 async function finish(db: Firestore, job: Doc, j: Automation, occurrence: number, now: number, lastStatus: string, ran: boolean, usage?: { uid: string; day: string; runs: number }, more: More = {}) {
+  if (job.data.kind === "agent") return finishAgent(db, job, j, occurrence, now, lastStatus, ran, more);
   const next = j.schedule.type === "once" ? null : nextRun(j.schedule, j.tz, Math.max(now, occurrence));
   const fields: Record<string, any> = {
     last_status: lastStatus,
@@ -449,16 +467,54 @@ export async function runOne(db: Firestore, env: Env, job: Doc, now: number, met
 
 const ACCOUNT_FIELDS = [...new Set(["ui_language", "auto_day", "auto_runs", "auto_mail_day", "auto_mails", ...MSG_FIELDS, ...AGENT_ACCOUNT_FIELDS])];
 
-/** 🧠 One due agent (cron). Its runs have their own daily cap; a run where nothing changed is skipped and not counted. */
+/** 🧠 One due agent (cron, or ⚡ right after an event). Its runs have their own daily cap; a scheduled run where nothing
+ * changed is skipped and not counted. ⚡ Phase 2: the agent may be due because of a waiting event or a 👀 page check
+ * instead of its schedule — then the schedule (next_run_at) stays as it is. */
 async function runAgentJob(db: Firestore, env: Env, job: Doc, j: Automation, uid: string, occurrence: number, now: number, account: Record<string, any> | undefined, lastTry: boolean, meter: Meter): Promise<string> {
   const lang: BLang = isLang(account?.ui_language) ? account!.ui_language : "en";
   const day = localParts(now, j.tz).ymd;
+  const d = job.data;
+  const nr = Date.parse(j.next_run_at || "");
+  const schedDue = d.events_only !== true && Number.isFinite(nr) && nr <= now;
+  const usage = usageOf(account, day);
+  const spend = { n: 4, max: AGENT_LIMITS.subrequests };
+  const extra: Record<string, any> = {};
+  let events = await liveEvents(db, uid, d, now);
+  // 👀 between runs: a cheap page check (no AI). A change becomes a ⚡ page_change event.
+  const w = watchDueAt(d, now);
+  if (!schedDue && !events.length && w !== null && w <= now) {
+    const r = await checkWatchedPage(env, { url: String(d.watch_url || ""), before: typeof d.watch_hash === "string" ? d.watch_hash : null, usage, spend });
+    extra.watch_checked_at = new Date(now).toISOString();
+    if (r.hash && typeof d.watch_hash !== "string") extra.watch_hash = r.hash; // first look: nothing to compare with yet
+    if (r.changed) events = [{ type: "page_change", id: "page", text: `${String(d.watch_url).slice(0, 200)} changed since the last check`, at: new Date(now).toISOString() }];
+    if (!r.changed) {
+      await finishAgent(db, job, j, occurrence, now, "", false, { jobFields: extra, userFields: r.checked ? { agent_usage: { ...usage } } : {} });
+      return "idle";
+    }
+  }
+  if (!schedDue && !events.length) {
+    await finishAgent(db, job, j, occurrence, now, "", false, { jobFields: extra });
+    return "idle";
+  }
+  const eventRun = events.length > 0 && !schedDue;
+  if (eventRun) {
+    const until = cooldownUntil(d);
+    if (now < until) {
+      // ⏳ cooldown: wait (events stay queued and are handled together)
+      await db.commit([{ update: { name: job.name, fields: toFields({ due_at: new Date(until), attempts: 0, ...extra }) }, updateMask: { fieldPaths: ["due_at", "attempts", ...Object.keys(extra)] } }]);
+      return "cooldown";
+    }
+    if (eventRunsOf(d, day) >= AGENT_LIMITS.eventRunsPerAgentPerDay) {
+      await finishAgent(db, job, j, occurrence, now, "", false, { jobFields: extra }); // today's event runs are used up: events dropped
+      return "event_cap";
+    }
+  }
   let r: AgentRun;
   try {
-    r = await runAgent({ db, env, uid, email: String(job.data.email || ""), job: j, raw: job.data, account, lang, now, usage: usageOf(account, day), msgCount: { d: 0, t: 0 }, globalMail: { sent: meter.globalSent ?? null, add: 0 }, spend: { n: 4, max: AGENT_LIMITS.subrequests }, manual: false });
+    r = await runAgent({ db, env, uid, email: String(d.email || ""), job: j, raw: d, account, lang, now, usage, msgCount: { d: 0, t: 0 }, globalMail: { sent: meter.globalSent ?? null, add: 0 }, spend, manual: false, events });
   } catch (err) {
     console.error("Agent run failed", job.id, String(err).slice(0, 200));
-    await finish(db, job, j, occurrence, now, "error", false);
+    await finish(db, job, j, occurrence, now, "error", false, undefined, { jobFields: { ...extra, ...(eventRun ? { last_event_at: new Date(now).toISOString() } : {}) } });
     return "error";
   }
   if (r.status === "busy" && !lastTry) {
@@ -466,10 +522,50 @@ async function runAgentJob(db: Firestore, env: Env, job: Doc, j: Automation, uid
     return "busy";
   }
   const ran = r.status === "ok" || r.status === "nothing";
-  await finish(db, job, j, occurrence, now, r.status === "busy" ? "busy" : r.status, ran, undefined, { jobFields: r.jobFields, userFields: r.userFields, writes: r.writes });
+  const evFields = eventRun && r.status !== "agent_cap" ? { last_event_at: new Date(now).toISOString(), event_runs: { day, n: eventRunsOf(d, day) + 1 } } : {};
+  await finish(db, job, j, occurrence, now, r.status === "busy" ? "busy" : r.status, ran, undefined, { jobFields: { ...extra, ...r.jobFields, ...evFields }, userFields: r.userFields, writes: r.writes });
   if (r.logId) await pruneLog(db, job.id);
   if (r.status === "ok") meter.runs++;
   return r.status === "busy" ? "missed" : r.status;
+}
+
+/**
+ * ⚡ The end state of an agent run (or a check that didn't run). The schedule moves on only when its time had come;
+ * events that were waiting at `now` are used up (new ones that arrived during the run stay); due_at = the earliest of
+ * the next scheduled run, the next waiting event and the next 👀 check. lastStatus "" = keep the shown last status.
+ */
+export function agentQueueFields(data: Record<string, any>, j: Automation, freshPending: PendingTrigger[], occurrence: number, now: number, lastStatus: string, jobFields: Record<string, any> = {}): { fields: Record<string, any>; remove: string[] } {
+  const nr = Date.parse(j.next_run_at || "");
+  const evOnly = data.events_only === true;
+  const schedDue = !evOnly && Number.isFinite(nr) && nr <= now;
+  const next = evOnly ? null : schedDue ? (j.schedule.type === "once" ? null : nextRun(j.schedule, j.tz, Math.max(now, occurrence))) : Number.isFinite(nr) ? nr : null;
+  const listening = Array.isArray(data.triggers) && data.triggers.length > 0;
+  const pending = freshPending.filter((t) => Date.parse(t.at) > now);
+  const fields: Record<string, any> = {
+    attempts: 0,
+    next_run_at: next ? new Date(next).toISOString() : null,
+    status: next || listening ? "active" : ["ok", "nothing", "unchanged", ""].includes(lastStatus) ? "done" : "missed",
+    pending_triggers: pending as any,
+    ...jobFields,
+  };
+  if (lastStatus) fields.last_status = lastStatus;
+  // a page_change agent that couldn't run still waits a full check interval (no tight retry loop)
+  if (listening && data.triggers.includes("page_change") && !fields.watch_checked_at && !["ok", "nothing", "unchanged"].includes(lastStatus)) fields.watch_checked_at = new Date(now).toISOString();
+  const due = agentDueAt({ ...data, ...fields }, next, now);
+  if (due !== null) fields.due_at = new Date(due);
+  return { fields, remove: due === null ? ["due_at"] : [] };
+}
+
+async function finishAgent(db: Firestore, job: Doc, j: Automation, occurrence: number, now: number, lastStatus: string, ran: boolean, more: More = {}) {
+  const fresh = await db.get(job.name.split("/documents/")[1], ["pending_triggers"]).catch(() => null); // events that came in during the run stay
+  const { fields, remove } = agentQueueFields(job.data, j, pendingOf(fresh?.data || job.data), occurrence, now, lastStatus, more.jobFields || {});
+  if (ran) fields.last_run_at = new Date(now).toISOString();
+  const userFields = { ...(more.userFields || {}) };
+  await db.commit([
+    { update: { name: job.name, fields: toFields(fields as any) }, updateMask: { fieldPaths: [...Object.keys(fields), ...remove] }, currentDocument: { exists: true }, updateTransforms: [serverTime("updated_at")] },
+    ...(Object.keys(userFields).length ? [{ update: { name: db.docName(`users/${String(job.data.uid)}`), fields: toFields(userFields) }, updateMask: { fieldPaths: Object.keys(userFields) } }] : []),
+    ...(more.writes || []),
+  ]);
 }
 
 const mailMore = (mail: MailResult, apps?: AppsResult): More => ({
@@ -735,7 +831,7 @@ export async function runAutomationNow(
     // 🧠 ▶️ Run now on an agent: always decides (no nothing-changed skip), same caps, approvals and report as the cron.
     let r: AgentRun;
     try {
-      r = await runAgent({ db, env, uid, email: user.email || String(job.data.email || ""), job: j, raw: job.data, account: account?.data, lang, now, usage: usageOf(account?.data, day), msgCount: { d: 0, t: 0 }, globalMail: { sent: null, add: 0 }, spend: { n: 3, max: AGENT_LIMITS.subrequests }, manual: true });
+      r = await runAgent({ db, env, uid, email: user.email || String(job.data.email || ""), job: j, raw: job.data, account: account?.data, lang, now, usage: usageOf(account?.data, day), msgCount: { d: 0, t: 0 }, globalMail: { sent: null, add: 0 }, spend: { n: 3, max: AGENT_LIMITS.subrequests }, manual: true, events: dueNow ? await liveEvents(db, uid, job.data, now) : [] });
     } catch (err) {
       console.error("Agent run now failed", id, String(err).slice(0, 200));
       await unclaim();
@@ -749,15 +845,19 @@ export async function runAutomationNow(
       await unclaim();
       return no("Something went wrong running this agent. Try again later.", 502);
     }
-    const af: Record<string, any> = { ...r.jobFields, last_status: r.status, last_run_at: new Date(now).toISOString() };
-    const remove: string[] = [];
-    if (j.schedule.type === "once" && j.enabled && j.status === "active") {
+    let af: Record<string, any> = { ...r.jobFields, last_status: r.status, last_run_at: new Date(now).toISOString() };
+    let remove: string[] = [];
+    if (dueNow) {
+      // ⚡ this run also handled what was due (schedule and/or waiting events) — same end state as the cron
+      const q = agentQueueFields(job.data, j, pendingOf(job.data), Date.parse(j.next_run_at || "") || now, now, r.status, af);
+      af = q.fields;
+      remove = q.remove;
+    } else if (j.schedule.type === "once" && j.enabled && j.status === "active" && job.data.events_only !== true) {
       Object.assign(af, { status: "done", next_run_at: null, attempts: 0 });
-      remove.push("due_at");
-    } else if (dueNow) {
-      const next = nextRun(j.schedule, j.tz, now);
-      Object.assign(af, { attempts: 0, next_run_at: next ? new Date(next).toISOString() : null, status: next ? "active" : "done" });
-      if (next) af.due_at = new Date(next);
+      const listening = Array.isArray(job.data.triggers) && job.data.triggers.length > 0;
+      const due = listening ? agentDueAt({ ...job.data, ...af }, null, now) : null; // ⚡ still listens for events
+      if (listening) af.status = "active";
+      if (due !== null) af.due_at = new Date(due);
       else remove.push("due_at");
     }
     await db.commit([

@@ -55,7 +55,7 @@ export function fmtWhen(iso: string | null, locale?: string) {
 
 function draftFrom(a: Automation | null, kind: AutoKind, t: (k: TKey) => string): Draft {
   if (a)
-    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "", email_result: a.email_result === true, send_discord: a.send_discord === true, send_telegram: a.send_telegram === true, deck_id: a.deck_id || "", days_before: a.days_before || COUNTDOWN_DAYS.default, agent: a.agent ? { tools: a.agent.tools, auto_send: a.agent.auto_send, webhook_saved: a.agent.webhook, webhook_url: "", webhook_clear: false, watch_url: a.agent.watch_url || "" } : emptyAgentDraft() };
+    return { id: a.id, kind: a.kind, title: a.title, prompt: a.prompt, type: a.schedule.type, times: a.schedule.times.length ? a.schedule.times : ["08:00"], days: a.schedule.days, date: a.schedule.date || todayIn(a.tz), city: a.city?.name || "", search: a.search, chat_id: a.chat_id || "", email_result: a.email_result === true, send_discord: a.send_discord === true, send_telegram: a.send_telegram === true, deck_id: a.deck_id || "", days_before: a.days_before || COUNTDOWN_DAYS.default, agent: a.agent ? { tools: a.agent.tools, auto_send: a.agent.auto_send, webhook_saved: a.agent.webhook, webhook_url: "", webhook_clear: false, watch_url: a.agent.watch_url || "", triggers: a.agent.triggers || [], events_only: a.agent.events_only === true } : emptyAgentDraft() };
   const tz = browserTz();
   if (isStudyKind(kind)) return studyDraft(kind, "", t);
   if (kind === "briefing") return { id: null, kind, title: t("automations.briefingName"), prompt: "", type: "daily", times: ["07:00"], days: [], date: todayIn(tz), city: "", search: false, chat_id: "", email_result: false, send_discord: false, send_telegram: false, deck_id: "", days_before: COUNTDOWN_DAYS.default, agent: emptyAgentDraft() };
@@ -230,7 +230,8 @@ export default function AutomationsPage({ chats, onBack, onMenu }: { chats: { id
                       {a.enabled && a.status === "missed" && <span className="auto-status warn">{t("automations.statusMissed")}</span>}
                     </div>
                     <div className="muted small">
-                      {scheduleText(a, t)}
+                      {a.agent?.events_only ? t("agents.eventsOnlyShort") : scheduleText(a, t)}
+                      {a.agent && (a.agent.triggers || []).length > 0 && !a.agent.events_only && <> · {t("agents.wakesOn", { n: (a.agent.triggers || []).length })}</>}
                       {a.link && <> · {t("automations.linked")}</>}
                       {a.city && <> · ☁️ {a.city.name}</>}
                       {a.search && <> · 🔎</>}
@@ -339,6 +340,7 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
   const isAgent = draft.kind === "agent";
   const custom = draft.kind === "custom" || isAgent; // 🧠 agents schedule like a custom prompt
+  const noSched = isAgent && draft.agent.events_only && draft.agent.triggers.length > 0; // ⚡ "only when something happens"
   const study = isStudyKind(draft.kind);
   // 📚 the deck picker (loaded once when a study automation is being edited)
   const [decks, setDecks] = useState<{ id: string; name: string; emoji: string; exam_date: string }[] | null>(null);
@@ -387,7 +389,7 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
         <textarea className="memory-textarea" rows={isAgent ? 4 : custom ? 3 : 2} maxLength={isAgent ? AGENT_GOAL_MAX : L.prompt} value={draft.prompt} placeholder={isAgent ? t("agents.goalPh") : custom ? t("automations.promptPh") : ""} onChange={(e) => set({ prompt: e.target.value })} />
       </label>
       {isAgent && <AgentFields value={draft.agent} set={(p) => set({ agent: { ...draft.agent, ...p } })} />}
-      {custom && (
+      {custom && !noSched && (
         <label className="auto-field">
           {t("automations.repeatLabel")}
           <select value={draft.type} onChange={(e) => set({ type: e.target.value as RepeatType, times: draft.times.slice(0, e.target.value === "once" ? 1 : L.timesPerJob) })}>
@@ -397,13 +399,13 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
           </select>
         </label>
       )}
-      {draft.type === "once" && (
+      {!noSched && draft.type === "once" && (
         <label className="auto-field">
           {t("automations.dateLabel")}
           <input type="date" value={draft.date} onChange={(e) => set({ date: e.target.value })} />
         </label>
       )}
-      {draft.type === "weekly" && (
+      {!noSched && draft.type === "weekly" && (
         <div className="auto-field">
           {t("automations.daysLabel")}
           <div className="auto-days" role="group" aria-label={t("automations.daysLabel")}>
@@ -424,6 +426,7 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
           </div>
         </div>
       )}
+      {!noSched && (
       <div className="auto-field">
         {t("automations.timesLabel")}
         <div className="auto-times">
@@ -441,6 +444,7 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
         </div>
         <span className="muted small">{t("automations.tzNote", { tz })}</span>
       </div>
+      )}
       {draft.kind !== "weekly" && !study && !isAgent && (
         <label className="auto-field">
           {t("automations.cityLabel")}
@@ -479,7 +483,7 @@ function Editor({ draft, setDraft, chats, busy, onSave, onCancel, tz, msg }: { d
           ))}
         </select>
       </label>}
-      {next && <p className="small">{t("automations.next", { when: fmtWhen(next, locale) })}</p>}
+      {next && !noSched && <p className="small">{t("automations.next", { when: fmtWhen(next, locale) })}</p>}
       <div className="memory-editor-row">
         <button type="button" className="btn primary" disabled={busy} onClick={onSave}>{busy ? t("common.saving") : t("common.save")}</button>
         <button type="button" className="link small" onClick={onCancel}>{t("common.cancel")}</button>

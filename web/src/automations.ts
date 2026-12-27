@@ -69,6 +69,9 @@ export interface Automation {
     watch_url: string;
     memory: string; // the agent's own notes from its last run
     last_summary: string;
+    // ⚡ Phase 2: what wakes it besides its schedule, and whether it has a schedule at all
+    triggers: import("./agentCore").AgentTrigger[];
+    events_only: boolean;
   };
 }
 

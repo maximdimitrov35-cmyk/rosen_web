@@ -51,6 +51,21 @@ const agents = {
   ranAgent: "Done — check the agent's chat",
   ranNothing: "Nothing to do right now.",
   simpleBadge: "simple",
+  // ⚡ Phase 2: "Wake me when…"
+  wakeLabel: "Wake me when…",
+  trig_reservation: "🗓️ A new reservation request comes in (it can suggest a time; you still approve)",
+  trig_task_added: "✅ I add a task",
+  trig_task_overdue: "⏰ A task becomes overdue",
+  trig_event_added: "📅 I add a calendar event (e.g. a test)",
+  trig_telegram: "✈️ I message it on Telegram",
+  trig_page_change: "👀 The watched page changes",
+  trigNeedsWatch: "Tick 👀 Watch a page first.",
+  trigNeedsResv: "Tick 🗓️ Read reservation requests first.",
+  trigTelegramHint: "Send the bot: /agent <name> <what to do>",
+  eventsOnly: "Only when something happens (no schedule)",
+  eventsOnlyShort: "⚡ Only when something happens",
+  wakesOn: "⚡ {n} wake-ups",
+  wakeHint: "It runs within a few minutes of the event: at most once every {min} min and {n} times a day, and these runs count toward your daily agent runs. Its own changes never wake it.",
 };
 
 export default agents;

@@ -128,6 +128,7 @@ const automations: Shape<typeof en> = {
   tgCmd_today: "tâches et agenda du jour",
   tgCmd_task: "ajoute une tâche, ex. /task Acheter du lait demain",
   tgCmd_quiz: "un petit quiz avec tes cartes à réviser",
+  tgCmd_agent: "dis à un 🧠 agent quoi faire (coche d'abord « Je lui écris sur Telegram »)",
   tgCmd_help: "ce que sait faire le bot",
   tgCmd_stop: "déconnecter Telegram",
   app_failed: "{app} : l'envoi a échoué la dernière fois.",
