@@ -1629,7 +1629,7 @@ export default function ChatApp({
       <aside className="sidebar">
         <div className="sidebar-top">
           <div className="brand">РОСЕН<span className="dot" /></div>
-          <span className="beta">5.2w</span>
+          <span className="beta">5.2</span>
         </div>
         {/* 🗓️ Reservations (26 Dec 2026): Max wanted it at the very top, just below the title. Guests too (they can open booking links). */}
         <button
