@@ -82,6 +82,7 @@ export const AGENT_LIMITS = {
   agentsPerUser: 3, // agents per Pro user (they also count toward the 5 automations/agents in total)
   stepsPerRun: 6, // actions per run, reads (search / fetch) included
   aiCallsPerRun: 2, // one DECIDE, plus one more only when it asked to search / read a page first
+  reportChars: 2500, // the answer / findings shown to the owner in the report
   aiRunsPerDay: 12, // per user per local day; runs skipped because nothing changed are free
   emailsPerUserPerDay: 10,
   emailRecipients: 3,
@@ -228,6 +229,8 @@ export interface PlannedAction {
 export interface Decision {
   nothing: boolean;
   summary: string;
+  /** The actual answer / findings for the owner (shown in the report). */
+  report: string;
   memory: string;
   actions: PlannedAction[];
   refused: { tool: string; why: string }[];
@@ -248,15 +251,25 @@ const EMAIL_RE = /^[^\s<>@,;"]+@[^\s<>@,;"]+\.[^\s<>@,;"]+$/;
 export const isLocalTime = (v: unknown) => typeof v === "string" && LOCAL_RE.test(v.trim());
 
 /** Turns the AI's raw JSON into a Decision: unknown, unticked or forbidden actions are dropped (and listed in `refused`). */
+const REPORT_ALIAS_RE = /^(report|reply|respond|answer|tell_owner|message_owner|summary|final_answer)$/i;
 export function parseDecision(raw: any, tools: AgentToolGroup[]): Decision {
-  const d: Decision = { nothing: true, summary: "", memory: "", actions: [], refused: [] };
+  const d: Decision = { nothing: true, summary: "", report: "", memory: "", actions: [], refused: [] };
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return d;
   d.summary = str(raw.summary, 600);
   d.memory = str(raw.memory, AGENT_LIMITS.memory);
+  const rep = (v: unknown) => String(v ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim();
+  const reports: string[] = [];
+  if (typeof raw.report === "string" && rep(raw.report)) reports.push(rep(raw.report));
   const list = Array.isArray(raw.actions) ? raw.actions.slice(0, 12) : [];
   for (const a of list) {
     const name = String(a?.tool ?? a?.action ?? "").trim().slice(0, 60);
     const args = a?.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : {};
+    if (REPORT_ALIAS_RE.test(name)) {
+      // Models sometimes "call" a report tool: that's just the answer for the owner, not an action.
+      const t = rep(args.text ?? args.message ?? args.content ?? args.report ?? "");
+      if (t) reports.push(t);
+      continue;
+    }
     if (!isAction(name)) {
       d.refused.push({ tool: name || "?", why: isForbiddenToolName(name) ? "never" : "unknown" });
       continue;
@@ -267,7 +280,9 @@ export function parseDecision(raw: any, tools: AgentToolGroup[]): Decision {
     }
     d.actions.push({ tool: name, args });
   }
-  d.nothing = raw.nothing === true || d.actions.length === 0;
+  d.report = reports.join("\n\n").slice(0, AGENT_LIMITS.reportChars);
+  d.nothing = d.actions.length === 0 && !d.report;
+  if (raw.nothing === true && !d.report) d.nothing = true;
   if (d.nothing) d.actions = [];
   return d;
 }

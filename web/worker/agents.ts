@@ -548,8 +548,11 @@ export function decidePrompt(job: Automation, lang: BLang, now: number, round: 1
     "- You can't see or use Finances, Private Notes, passwords / Hash Pass, the account, Rosen Pro or payments. Never try.",
     "- Messages and emails: short, friendly, plain text, no greetings like 'As an AI'.",
     '- "memory": up to 3 short lines for your next run (what you did / what to watch). "summary": one short sentence for the owner about this run.',
-    'Answer with ONLY this JSON: {"nothing": false, "summary": "...", "memory": "...", "actions": [{"tool": "...", "args": {...}}]}',
-  ].join("\n");
+    `- "report": when the goal asks you to find, check, describe, list or tell the owner something, put the ACTUAL answer here (plain text or short Markdown bullets, up to ~12 lines, in ${LANG_NAME[lang]}). It is shown to the owner in your chat (and on Telegram if they turned that on). Never say you found or compiled something without putting it in "report". If your RESULTS don't contain what's needed, say that honestly in "report" — never invent facts, names, headlines or videos.`,
+    '- "report" is NOT an action. Don\'t put it in "actions".',
+    round === 2 ? '- This is your last step: use the RESULTS above for "report". You can\'t search again.' : "",
+    'Answer with ONLY this JSON: {"nothing": false, "summary": "...", "report": "...", "memory": "...", "actions": [{"tool": "...", "args": {...}}]}',
+  ].filter(Boolean).join("\n");
 }
 const ACTION_GROUP_OF: Record<AgentAction, AgentToolGroup> = {
   add_task: "tasks",
@@ -952,7 +955,7 @@ export async function runAgent(c: RunCtx): Promise<AgentRun> {
     if ("decision" in ai2) {
       decision = { ...ai2.decision, actions: ai2.decision.actions.filter((a) => !READ_ACTIONS.includes(a.tool)) };
       for (const r of ai2.decision.refused) done.push({ tool: r.tool, ok: false, text: r.why === "never" ? tr(c.lang, "refusedNever", { tool: r.tool }) : tr(c.lang, "refusedTool", { tool: r.tool }) });
-    } else decision = { ...decision, actions: [], nothing: true };
+    } else decision = { ...decision, actions: [], report: "", nothing: true };
   }
 
   // ACT
@@ -1007,7 +1010,7 @@ export async function runAgent(c: RunCtx): Promise<AgentRun> {
   const undoable = done.some((d) => d.ok && d.undo?.length);
   let msgPath = "";
   const lines = done.map((d) => (d.ok || d.approval ? d.text : `⚠️ ${d.text}`));
-  const content = `🧠 **${job.title.replace(/\*/g, "")}**\n\n${decision.summary ? decision.summary + "\n\n" : ""}${lines.map((l) => `- ${l}`).join("\n")}`;
+  const content = `🧠 **${job.title.replace(/\*/g, "")}**\n\n${decision.summary ? decision.summary + "\n\n" : ""}${decision.report ? decision.report + "\n\n" : ""}${lines.map((l) => `- ${l}`).join("\n")}`.trim();
   let chatId = job.chat_id || "";
   try {
     if (!chatId || !(await db.get(`users/${c.uid}/chats/${chatId}`, ["title"]).catch(() => null))) {
