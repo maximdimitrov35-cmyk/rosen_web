@@ -63,6 +63,7 @@ import { handleDeckShares } from "./deckshares"; // 📚 Study Hub Phase 4
 import { handleStudyPlans, studyPlanChatFor } from "./studyplan"; // 📚 Study Hub Phase 3
 import { deckQuizFor, handleStudyAi, namedNormalNotes, recordDeckQuiz, studyContextFor } from "./studygen"; // 📚 Study Hub Phase 2
 import { mentionsNote, readNoteChip } from "../src/studygen";
+import { handlePublicBooking, handleReservations } from "./reservations";
 import { adminListShares, continueShare, deleteShare, handlePublicShare, handleShares as handleChatShares, onChatDeleted } from "./sharechat";
 import { handleAutomations, runAutomationNow, runDueAutomations } from "./automations";
 import { handleShares } from "./shares";
@@ -152,6 +153,8 @@ export default {
     const url = new URL(request.url);
     // 🔗 Shared chat pages (/s/<id>): the normal app page, plus "don't index" and "don't leak the link as a referrer".
     if (/^\/s\/[A-Za-z0-9_-]{22,64}\/?$/.test(url.pathname)) return sharedPage(request, env, url);
+    // 🗓️ Public booking pages (/b/<id>): same treatment as shared chats (the link is the key).
+    if (/^\/b\/[A-Za-z0-9_-]{22,64}\/?$/.test(url.pathname)) return sharedPage(request, env, url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     const lang = reqLang(request);
     try {
@@ -222,6 +225,37 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     // Signed-in viewers: only used to say "this is your own link" (no view counted, no Continue button).
     const viewer = request.headers.get("authorization") ? await verifyUser(request, env).catch(() => null) : null;
     const r = await handlePublicShare(db, pubShare[1], method, pubShare[2] || "", body, viewer?.uid || null);
+    return json(r.body, r.status, false, { "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" });
+  }
+
+  // 🗓️ Reservations, public part: anyone with a booking link (no account) can read the menu and send
+  // drop-off / pick-up requests. Rate limits, honeypot and duplicate protection live in worker/reservations.ts.
+  const pubBook = pathname.match(/^\/api\/book\/([A-Za-z0-9_-]{1,64})(\/request|\/req\/[A-Za-z0-9]{1,40}\/(?:view|pickup|cancel))?$/);
+  if (pubBook) {
+    const db = new Firestore(env);
+    let body: any = {};
+    if (method === "POST") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 8_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
+    }
+    const viewer = method === "GET" && request.headers.get("authorization") ? await verifyUser(request, env).catch(() => null) : null;
+    const r = await handlePublicBooking(db, env, {
+      pageId: pubBook[1],
+      rest: pubBook[2] || "",
+      method,
+      body,
+      ip: request.headers.get("cf-connecting-ip") || "",
+      lang,
+      viewerUid: viewer?.uid || null,
+      now: Date.now(),
+      ctx,
+    });
     return json(r.body, r.status, false, { "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" });
   }
 
@@ -577,6 +611,24 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, url:
     }
     const r = await handleChatShares(db, { uid: user.uid, name: user.name }, method, sharesRoute[1] || "", body, url.searchParams, (await readPro(db, user.uid)).pro);
     return json(r.body, r.status);
+  }
+
+  // 🗓️ Reservations, owner part: settings + 🧾 Menu, the requests inbox and its actions. Open to every account.
+  const resvRoute = pathname.match(/^\/api\/reservations(\/page|\/requests\/[A-Za-z0-9]{1,40})?$/);
+  if (resvRoute) {
+    let body: any = {};
+    if (method === "POST" || method === "PUT") {
+      const text = await request.text().catch(() => "");
+      if (text.length > 30_000) return fail("That's too much.", 413);
+      try {
+        body = JSON.parse(text || "{}");
+      } catch {
+        return fail("That doesn't look right.");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) return fail("That doesn't look right.");
+    }
+    const r = await handleReservations(db, env, { uid: user.uid, email: user.email, name: user.name }, method, resvRoute[1] || "", body, lang);
+    return json(r.body, r.status, false, { "cache-control": "no-store" });
   }
 
   // 🖼️ Canvas (Phase 1): documents and code next to the chat. Signed-in only, no AI calls (edits come through chat). See worker/canvas.ts.

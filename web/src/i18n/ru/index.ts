@@ -29,5 +29,6 @@ import studyauto from "./studyauto";
 import calfeed from "./calfeed";
 import canvas from "./canvas";
 import voice from "./voice";
+import reservations from "./reservations";
 
-export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro, projects, templates, automations, shares, stats, tts, changelog, study, sharechat, studyplan, studyauto, calfeed, canvas, voice };
+export default { common, settings, app, login, guide, admin, chat, fastask, tasks, calendar, planner, finances, notes, vault, blocks, personality, pro, projects, templates, automations, shares, stats, tts, changelog, study, sharechat, studyplan, studyauto, calfeed, canvas, voice, reservations };

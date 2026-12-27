@@ -9,8 +9,10 @@ import { useT } from "./i18n";
 import { setBilling, setPro, type BillingInfo, type Limits, type ProInfo } from "./pro";
 import { ProReturnToast, readProReturn, type ProReturn } from "./ProReturn";
 import { shareIdFromPath } from "./shareCore";
+import { bookingIdFromPath } from "./resvCore";
 
 const SharedChatPage = lazy(() => import("./SharedChatPage")); // 🔗 /s/<id> (loaded only there)
+const BookingPage = lazy(() => import("./BookingPage")); // 🗓️ /b/<id> public booking page (no account needed)
 
 export interface Me {
   uid: string;
@@ -140,6 +142,14 @@ export default function App() {
         <h2>{t("app.almostThere")}</h2>
         <p className="muted">{t("app.notConfigured")}</p>
       </Center>
+    );
+  // 🗓️ A booking link: its own page, for anyone (customers don't need an account).
+  const bookingId = bookingIdFromPath(location.pathname);
+  if (bookingId)
+    return (
+      <Suspense fallback={<Center><div className="spinner" /></Center>}>
+        <BookingPage id={bookingId} />
+      </Suspense>
     );
   // 🔗 A shared chat link: its own page, for guests and signed-in viewers alike.
   const shareId = shareIdFromPath(location.pathname);

@@ -71,6 +71,7 @@ import { cancelVoiceSpeech, createCapture, speakVoiceReply, unlockVoiceAudio, vo
 import { HandsFreeButton, VoiceBar } from "./VoiceBar";
 const CanvasPanel = lazy(() => import("./CanvasPanel"));
 const CanvasPage = lazy(() => import("./CanvasPage"));
+const ReservationsPage = lazy(() => import("./ReservationsPage")); // 🗓️ Reservations (owner page)
 import type { Template } from "./templates";
 
 interface Chat {
@@ -312,7 +313,7 @@ export default function ChatApp({
   const [preparing, setPreparing] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
-  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory" | "project" | "automations" | "study" | "canvas">("chat");
+  const [view, setView] = useState<"chat" | "admin" | "tasks" | "calendar" | "updates" | "vault" | "memory" | "project" | "automations" | "study" | "canvas" | "reservations">("chat");
   // 4.3w Rosen Pro: limits follow the server's answer in /api/me (guests: free, and no Pro features).
   const { pro, limits } = usePro();
   // 🖼️ Canvas Phase 1: the open Canvas (signed-in only; guests never get one, nothing is saved for them)
@@ -1630,6 +1631,15 @@ export default function ChatApp({
           <div className="brand">РОСЕН<span className="dot" /></div>
           <span className="beta">5.2w</span>
         </div>
+        {/* 🗓️ Reservations (26 Dec 2026): Max wanted it at the very top, just below the title. Guests too (they can open booking links). */}
+        <button
+          type="button"
+          className={`btn resv-btn ${view === "reservations" ? "on" : ""}`}
+          aria-current={view === "reservations" ? "page" : undefined}
+          onClick={() => goTo("reservations")}
+        >
+          {t("reservations.nav")}
+        </button>
         <button className="btn new-chat" onClick={newChat}>
           <span className="plus">＋</span> {t("chat.newChat")}
         </button>
@@ -1827,6 +1837,8 @@ export default function ChatApp({
           />
         ) : view === "canvas" ? (
           <CanvasPage ctrl={isGuest ? null : canvas} guest={isGuest} onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} onOpened={() => setView("chat")} />
+        ) : view === "reservations" ? (
+          <ReservationsPage guest={isGuest} onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} onSignUp={isGuest ? onSignOut : undefined} />
         ) : view === "study" ? (
           <StudyHubPage guest={isGuest} onBack={() => setView("chat")} onMenu={() => setSidebarOpen(true)} />
         ) : view === "vault" && !isGuest ? (

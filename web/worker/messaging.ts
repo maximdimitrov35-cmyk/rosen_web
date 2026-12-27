@@ -16,6 +16,7 @@
 // Cost: no Groq tokens. 1 subrequest per message part (max 2 parts per app), +1 retry at most on a short 429 / bad HTML.
 // A cron tick (3 jobs) or one ▶️ Run now makes at most MSG_LIMITS.callsPerTick (8) Discord/Telegram requests in total.
 import { Firestore, serverTime, toFields, type Env } from "./firestore";
+import { handleResvCallback } from "./reservations";
 import { appUrl } from "./automail";
 import { parseReply } from "../src/blocks";
 import { MSG_LIMITS as L, cleanDiscordWebhook, maskDiscordWebhook, type MessagingState, type MsgChannel, type MsgStatus } from "../src/messaging";
@@ -666,6 +667,11 @@ export async function handleTelegramWebhook(request: Request, env: Env, now = Da
   if (update?.callback_query) {
     // 📚 a tap on a study-quiz button
     try {
+      // 🗓️ Reservations: ✅ Approve / ❌ Decline under a booking request
+      if (String(update.callback_query?.data || "").startsWith("rv:")) {
+        const rv = await handleResvCallback(env, new Firestore(env), update.callback_query, now);
+        return rv ? new Response(JSON.stringify(rv), { headers: { "content-type": "application/json" } }) : new Response("ok");
+      }
       const call = await handleQuizCallback(env, new Firestore(env), update.callback_query, now);
       return call ? new Response(JSON.stringify(call), { headers: { "content-type": "application/json" } }) : new Response("ok");
     } catch (err) {
